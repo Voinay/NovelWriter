@@ -1,0 +1,168 @@
+//! `2.0` 声画分镜、多语种音色与双方向配乐归一化子模块。
+//!
+//! 被 `drama::normalizer` 聚合导出，专注处理 `voice_casting.json`、`drama_pack.json` 与 `music_pack.json`。
+
+use serde_json::{json, Value};
+
+/// 归一化 `drama/voice_casting.json`（自动补齐 `styled_assets` 新角色、多语种/方言标签与试音词）。
+pub fn normalize_voice_cast(
+    raw: Option<Value>,
+    story_bible: &Value,
+    styled_assets: Option<&Value>,
+) -> Value {
+    let mut doc = raw.unwrap_or_else(|| json!({ "characters": [] }));
+    let mut list = doc.get("characters").and_then(Value::as_array).cloned().unwrap_or_default();
+    if list.is_empty() {
+        list = story_bible.get("characters").and_then(Value::as_array).cloned().unwrap_or_default();
+    }
+
+    if let Some(char_sheets) = styled_assets.and_then(|s| s.get("character_sheets")).and_then(Value::as_array) {
+        for sheet in char_sheets {
+            let s_name = sheet.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            if s_name.is_empty() {
+                continue;
+            }
+            let exists = list.iter().any(|c| {
+                c.get("name").or_else(|| c.get("character_name")).and_then(Value::as_str).unwrap_or("").trim() == s_name
+            });
+            if !exists {
+                list.push(json!({
+                    "character_id": sheet.get("asset_id").and_then(Value::as_str).unwrap_or(""),
+                    "name": s_name,
+                    "role": sheet.get("role").and_then(Value::as_str).unwrap_or(""),
+                    "speech_style": sheet.get("appearance").and_then(Value::as_str).unwrap_or("")
+                }));
+            }
+        }
+    }
+
+    let normalized: Vec<Value> = list
+        .into_iter()
+        .enumerate()
+        .map(|(idx, mut item)| {
+            let name = item.get("name").or_else(|| item.get("character_name")).and_then(Value::as_str).unwrap_or("角色").to_string();
+            let cid = item.get("character_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("char-{:03}", idx + 1));
+            let dialect = item.get("language_or_dialect").or_else(|| item.get("dialect_tag")).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or("中文·普通话").to_string();
+            let design_prompt = item
+                .get("voice_design_prompt")
+                .or_else(|| item.pointer("/minimax_speech_2_8/voice_design_prompt"))
+                .or_else(|| item.get("vocal_persona_tag"))
+                .or_else(|| item.get("speech_style"))
+                .and_then(Value::as_str)
+                .unwrap_or("自然口语声线，吐字清晰，贴合角色年龄与地域特征")
+                .to_string();
+            let primary_line = item
+                .pointer("/voice_samples/primary_timbre/transcript")
+                .or_else(|| item.get("audition_line"))
+                .or_else(|| item.get("speech_style"))
+                .and_then(Value::as_str)
+                .unwrap_or("这单事情咱们先把规矩摆在桌面上讲清楚。")
+                .to_string();
+
+            item["character_id"] = json!(cid);
+            item["name"] = json!(name);
+            item["dialect_tag"] = json!(dialect);
+            item["language_or_dialect"] = json!(dialect);
+            item["voice_design_prompt"] = json!(design_prompt);
+            if item.get("doubao_tts_2_0").is_none() {
+                item["doubao_tts_2_0"] = json!({"voice_id": "zh_male_yangguangqingnian_emo_v2_mars_bigtts", "voice_label": "清爽阳光青年·多情感", "speed": 1.0});
+            }
+            if item.get("minimax_speech_2_8").is_none() {
+                item["minimax_speech_2_8"] = json!({"voice_id": "male-qn-qingse", "voice_label": "青涩接地气青年男声", "speed": 1.0, "emotion": "neutral"});
+            }
+            if item.get("voice_samples").is_none() {
+                item["voice_samples"] = json!({
+                    "primary_timbre": {
+                        "clip_id": format!("voice-char-{:03}-timbre", idx + 1),
+                        "kind": "timbre",
+                        "label": "主干参考声纹",
+                        "minimax_emotion": "neutral",
+                        "vocal_bracket": format!("（人声自然清晰，{}口音）", dialect),
+                        "transcript": primary_line
+                    },
+                    "emotion_clips": []
+                });
+            }
+            item
+        })
+        .collect();
+
+    doc["characters"] = json!(normalized);
+    doc
+}
+
+/// 归一化 `drama/drama_pack.json`（补齐 `dialogue_mode` 与松耦合 `bgm_cue_sheet`）。
+pub fn normalize_drama_pack(raw: Option<Value>) -> Option<Value> {
+    let mut doc = raw?;
+    if let Some(eps) = doc.get_mut("episodes").and_then(Value::as_array_mut) {
+        for ep in eps.iter_mut() {
+            let title = ep.get("title").or_else(|| ep.get("episode_title")).and_then(Value::as_str).unwrap_or("分集剧本").to_string();
+            let script = ep.get("episode_script").or_else(|| ep.get("dehydrated_script")).and_then(Value::as_str).unwrap_or("").to_string();
+            let outline = ep.get("episode_outline").or_else(|| ep.get("one_line_conflict")).and_then(Value::as_str).unwrap_or("").to_string();
+            let blocks = ep.get("video_15s_blocks").or_else(|| ep.get("blocks_15s")).and_then(Value::as_array).cloned().unwrap_or_default();
+
+            ep["title"] = json!(title);
+            ep["episode_script"] = json!(script);
+            ep["episode_outline"] = json!(outline);
+            if ep.get("dialogue_mode").is_none() {
+                ep["dialogue_mode"] = json!("audio_video_sync");
+            }
+            if ep.get("bgm_cue_sheet").is_none() {
+                let mut cues = Vec::new();
+                let mut cursor_sec = 0u64;
+                for (i, b) in blocks.iter().enumerate() {
+                    let dur = b.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
+                    let end_sec = cursor_sec + dur;
+                    let beat = b.get("beat_summary").or_else(|| b.get("summary")).and_then(Value::as_str).unwrap_or("镜头推进");
+                    let anchor: String = beat.chars().take(34).collect();
+                    let (action, note) = if i == 0 {
+                        ("铺底渐入 (-12dB)", "开场3秒带入氛围，不盖过环境音")
+                    } else if i + 1 == blocks.len() {
+                        ("反转骤停 → 尾钩重音 (-8dB)", "章末钩子前硬切静音1.5秒，再推悬念尾音")
+                    } else {
+                        ("人声闪避 (-16dB)", "对白密集段开启剪映“智能闪避”压低配乐")
+                    };
+                    cues.push(json!({
+                        "time_range": format!("{:02}:{:02}-{:02}:{:02}", cursor_sec / 60, cursor_sec % 60, end_sec / 60, end_sec % 60),
+                        "block_id": format!("S{:02}", i + 1),
+                        "anchor_quote": anchor,
+                        "action": action,
+                        "note": note
+                    }));
+                    cursor_sec = end_sec;
+                }
+                ep["bgm_cue_sheet"] = json!({
+                    "recommended_mood": "市井悬疑冷暖反差纯器乐（独立音轨，可自由替换任意本地音乐）",
+                    "ducking_db": -16,
+                    "cues": cues
+                });
+            }
+            ep["video_15s_blocks"] = json!(blocks);
+        }
+    }
+    Some(doc)
+}
+
+/// 归一化 `drama/music_pack.json`（保留 `musical_dna`、Suno `chirp-v6` 与 MiniMax `music-01` 双载荷）。
+pub fn normalize_music_pack(raw: Option<Value>) -> Option<Value> {
+    let mut doc = raw?;
+    if doc.get("selected_direction_id").is_none() {
+        doc["selected_direction_id"] = json!("A");
+    }
+    if let Some(dirs) = doc.get_mut("directions").and_then(Value::as_array_mut) {
+        for dir in dirs.iter_mut() {
+            if dir.get("musical_dna").is_none() {
+                let instr = dir.get("instrumentation_palette").and_then(Value::as_str).unwrap_or("pizzicato strings, acoustic guitar, light percussion");
+                let bpm_txt = dir.get("bpm_and_key").and_then(Value::as_str).unwrap_or("108 BPM");
+                dir["musical_dna"] = json!({
+                    "lead_instruments": [instr],
+                    "key_and_mode": bpm_txt,
+                    "default_bpm": 108,
+                    "style_anchor_en": instr,
+                    "mixing_notes": "对白期间自动压低 -16dB；反转点急停静音。"
+                });
+            }
+        }
+    }
+    Some(doc)
+}

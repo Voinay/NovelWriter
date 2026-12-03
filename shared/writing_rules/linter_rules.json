@@ -1,0 +1,57 @@
+{
+  "schema_version": "nw-writing-rules/3.2",
+  "light_model_keywords": ["flash", "mini", "lite", "nano", "haiku", "8b", "7b"],
+  "zh_ai_slop_patterns": [
+    {"pattern": "嘴角[微轻]?[微轻]?(?:勾起|一勾|勾|上扬|噙着|扯出)[^，。！？\\n]{0,10}", "label": "高频AI神态套话（嘴角微勾...）"},
+    {"pattern": "眼[神眸底]中?闪过一丝[^，。！？\\n]{0,12}", "label": "高频AI眼神套话（眼神闪过一丝...）"},
+    {"pattern": "空气仿佛[^，。！？\\n]{0,10}凝固", "label": "廉价氛围总结（空气仿佛凝固）"},
+    {"pattern": "心中五味杂陈|五味杂陈", "label": "抽象心理总结词（五味杂陈）"},
+    {"pattern": "不由得|不禁[感暗微轻]", "label": "高频AI过渡虚词（不由得/不禁）"},
+    {"pattern": "心中暗道|暗自[思忖盘算感叹吃惊]", "label": "上帝视角直接总结心理（心中暗道/暗自...）"},
+    {"pattern": "不易察觉[地的]?", "label": "不可拍摄的微观修饰词（不易察觉）"},
+    {"pattern": "深吸[了]?一口气", "label": "过度使用的情绪占位动作（深吸一口气）"},
+    {"pattern": "不是[^，。！？\\n]{1,14}，?而是[^，。！？\\n]{1,16}", "label": "高频AI对称排比句式（不是X而是Y）"},
+    {"pattern": "这不是比喻|不是比喻", "label": "AI自我解释赘句（不是比喻）"}
+  ],
+  "intl_ai_slop_patterns": [
+    {"pattern": "(?i)shiver\\s+ran\\s+down\\s+(his|her|their)\\s+spine", "label": "AI cliche (shiver ran down spine)"},
+    {"pattern": "(?i)breath\\s+(he|she|they)\\s+didn'?t\\s+know\\s+(he|she|they)\\s+(was|were)\\s+holding", "label": "AI cliche (breath they didn't know)"},
+    {"pattern": "(?i)eyes\\s+darkened\\s+with", "label": "AI cliche (eyes darkened with)"},
+    {"pattern": "(?i)\\ba\\s+testament\\s+to\\b", "label": "AI cliche (a testament to)"},
+    {"pattern": "(?i)couldn'?t\\s+help\\s+but\\s+feel\\s+a\\s+sense\\s+of", "label": "AI cliche (couldn't help but feel)"}
+  ],
+  "zh_wiki_lecture_patterns": [
+    {"pattern": "原理跟[^，。\\n]{2,15}一样|工作原理|原理很简单|原理是", "label": "作者插播原理说明书"},
+    {"pattern": "所谓的?[^，。\\n]{1,10}[，,]其?实?就是", "label": "百科词条式解释旁白"},
+    {"pattern": "最远只能走到[^，。\\n]{2,12}，再往外就会", "label": "直接照抄大纲规则说明"},
+    {"pattern": "这是一套靠采集[^。\\n]{6,40}修行方式", "label": "照抄大纲设定集旁白"},
+    {"pattern": "按照[^，。\\n]{2,10}的规矩，凡是", "label": "百科规矩宣讲旁白"},
+    {"pattern": "在这个世界里[，,]", "label": "背景板百科起手式"},
+    {"pattern": "名字的寓意在后期|在后续卷|当前主线是", "label": "大纲元叙事穿帮词"}
+  ],
+  "intl_wiki_lecture_patterns": [
+    {"pattern": "(?i)\\bin\\s+simple\\s+terms,", "label": "Wiki lecture (in simple terms)"},
+    {"pattern": "(?i)\\bin\\s+this\\s+world,\\s+there\\s+(is|exists)\\s+a\\s+rule", "label": "Wiki worldbuilding dump"}
+  ],
+  "cam_jargon_patterns": [
+    "△|◈|【镜头|【物件细节|【同场人物|【环境定场|画面切[到向回]",
+    "镜头(?:贴地|推近|拉远|推进|切到|切换|一转|给到|摇向|扫过|切回|定格)",
+    "特写镜头|全景镜头|中景镜头|近景镜头|大特写|画外音|\\bBGM\\b",
+    "(?i:\\[(?:close-up|camera\\s+pans|voiceover|sfx|cut\\s+to)\\])"
+  ],
+  "negation_pivot_regex": "(?:不[是像]|并非|没有)[^，。！？\\n]{1,18}?(?:[，。]\\s*|——+|--+)(?:而是|是|却|从|被|直接|自己)",
+  "announcer_line_regex": "^[\\u4e00-\\u9fff]{2,5}。$",
+  "announcer_action_stop_chars": "了着过没不他她我你这那门手脚眼笑哭走跑站坐看听说动停开闭来去拿放掉落地空静声",
+  "mind_mouth_tic_regex": "心里[：:][^\\n]{2,45}?嘴上[：:]",
+  "action_tic_patterns": {
+    "nail_finger_tic": "指甲[^，。！？\\n]{0,10}?(?:掐|抠|嵌|抓|陷)|掐进掌心|抠着桌面|抠门框",
+    "stomach_misery_tic": "干呕|胃酸|酸水|凉包子翻涌",
+    "paper_flip_tic": "翻过来[^，。！？\\n]{0,10}?背面空白",
+    "bite_pen_tic": "笔帽[^，。！？\\n]{0,8}?咬|咬扁"
+  },
+  "allowed_latin_acronyms": [
+    "APP", "MAC", "POLO", "A4", "ID", "LOGO", "LED", "WiFi", "WIFI", "VIP",
+    "KTV", "PVC", "CEO", "DNA", "B超", "CT", "T恤", "SIM", "USB", "GPS",
+    "OK", "PPT", "PDF", "ATM", "ICU", "POS", "SUV", "PPR", "AA", "RPG", "BUG"
+  ]
+}

@@ -1,0 +1,6 @@
+/* index.css —— 全局样式唯一聚合入口（对齐 AI-Canvas 规范：仅聚合 Tailwind 与 CSS Partials）。 */
+
+@import "tailwindcss";
+@import "./styles/base.css";
+@import "./styles/ui-kit.css";
+@import "./styles/panels.css";

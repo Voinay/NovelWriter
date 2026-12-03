@@ -1,0 +1,269 @@
+/**
+ * ExportHubPanel.tsx —— 工作区 ⑤「导出中心」（上下分区：标准通用创作导出 vs AI-Canvas 深度融合专区）。
+ *
+ * 严格保持独立创作软件定位：
+ * - 上半区输出完全独立通用的 TXT/MD/CSV/JSON 及本地参考音频文件夹，供任何团队或工具使用；
+ * - 下半区专门提供与 `AI-Canvas-tauri` 深度绑定的 `.aicanvas`（整剧预排线包）与 `.aicassets` 一键导入通道。
+ */
+
+import React, { useState } from "react";
+
+import {
+  ExternalLink,
+  FolderOpen,
+  FolderOutput,
+  PackageCheck,
+} from "lucide-react";
+
+import { useI18n } from "../../i18n";
+import { revealOrOpenExport } from "../../services/studioService";
+import { useStudioStore } from "../../store/useStudioStore";
+
+import type { AiCanvasExportOptions, GeneralExportOptions } from "../../types";
+
+export const ExportHubPanel: React.FC = () => {
+  const activeDetail = useStudioStore((s) => s.activeDetail);
+  const busyLabel = useStudioStore((s) => s.busyLabel);
+  const lastGeneralReceipt = useStudioStore((s) => s.lastGeneralReceipt);
+  const lastExportReceipt = useStudioStore((s) => s.lastExportReceipt);
+  const triggerGeneralExport = useStudioStore((s) => s.triggerGeneralExport);
+  const triggerExportBundle = useStudioStore((s) => s.triggerExportBundle);
+  const pushToast = useStudioStore((s) => s.pushToast);
+  const { t } = useI18n();
+
+  const [genOpts, setGenOpts] = useState<GeneralExportOptions>({
+    includeNovel: true,
+    includeScripts: true,
+    includeSettingsAndAudio: true,
+  });
+
+  const [aiOpts, setAiOpts] = useState<AiCanvasExportOptions>({
+    bgmDirectionChoice: "AB",
+    videoAspectRatio: "9:16",
+    includeLocalVoiceClips: true,
+  });
+
+  if (!activeDetail) {
+    return (
+      <div className="h-full flex items-center justify-center text-sm text-[var(--studio-text-muted)]">
+        请先在左侧书架选择一部作品。
+      </div>
+    );
+  }
+
+  const stdDir = lastGeneralReceipt?.outputDir ?? activeDetail.standardExportDir ?? null;
+  const aicanvasPath =
+    lastExportReceipt?.aicanvasPath ?? activeDetail.aicanvasArchivePath ?? null;
+
+  const handleOpenPath = async (path: string, openApp: boolean) => {
+    try {
+      await revealOrOpenExport(path, openApp);
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <div className="ui-scroll h-full p-6">
+      <div className="max-w-4xl mx-auto space-y-6">
+        <div>
+          <h1 className="serif-heading text-2xl font-bold m-0">
+            {t(
+              `《${activeDetail.overview.seriesTitle}》 · 作品交付与跨平台导出中心`,
+              `${activeDetail.overview.seriesTitle} · Standalone & AI-Canvas Export Hub`,
+            )}
+          </h1>
+          <p className="m-0 mt-1 text-xs text-[var(--studio-text-secondary)]">
+            {t(
+              "上半区输出完全独立通用的四大松耦合文件夹；下半区为 AI-Canvas 深度融合一键开拍归档包。",
+              "Export decoupled standalone folders for any editor/platform, or build a native AI-Canvas bundle below.",
+            )}
+          </p>
+        </div>
+
+        {/* 上半区：独立通用标准创作交付包 */}
+        <section className="ui-card p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="ui-badge">{t("通用独立交付", "Standalone Pack")}</span>
+              <h2 className="serif-heading text-lg font-bold m-0 mt-1">
+                {t(
+                  "📦 标准通用创作材料包（不绑定特定下游软件）",
+                  "📦 Standard Decoupled Production Pack (Platform-Agnostic)",
+                )}
+              </h2>
+            </div>
+          </div>
+
+          <p className="m-0 text-xs text-[var(--studio-text-secondary)] leading-relaxed">
+            导出四大松耦合明文文件夹（`01_小说原稿与章节简要`、`02_分集音画同步剧本与分镜`、`03_设定与角色参考声纹库`、`04_后期BGM与剪映卡点时间建议单`），既适合网页版即梦/可灵音画直出，也方便在剪映/Premiere 自由替换自有音乐与声纹。
+          </p>
+
+          <div className="flex flex-wrap gap-4 text-xs">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={genOpts.includeNovel}
+                onChange={(e) => setGenOpts({ ...genOpts, includeNovel: e.target.checked })}
+              />
+              <span>包含小说全本与单章 (.txt / .md)</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={genOpts.includeScripts}
+                onChange={(e) => setGenOpts({ ...genOpts, includeScripts: e.target.checked })}
+              />
+              <span>包含分集剧本与分镜总表 (.txt / .csv / .json)</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={genOpts.includeSettingsAndAudio}
+                onChange={(e) =>
+                  setGenOpts({ ...genOpts, includeSettingsAndAudio: e.target.checked })
+                }
+              />
+              <span>包含人物道具设定、捏音色表、BGM 与参考音频文件</span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={Boolean(busyLabel)}
+              onClick={() => void triggerGeneralExport(genOpts)}
+              className="ui-btn ui-btn--primary"
+            >
+              <FolderOutput className="w-4 h-4" />
+              <span>导出标准通用材料包</span>
+            </button>
+
+            {stdDir && (
+              <button
+                type="button"
+                onClick={() => void handleOpenPath(stdDir, true)}
+                className="ui-btn"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>在 Finder 打开通用导出文件夹</span>
+              </button>
+            )}
+          </div>
+        </section>
+
+        {/* 下半区：AI-Canvas 深度融合专区 */}
+        <section className="ui-card p-5 space-y-4 border-[var(--studio-accent)]">
+          <div>
+            <span className="ui-badge ui-badge--accent">{t("深度融合专区", "AI-Canvas Bridge")}</span>
+            <h2 className="serif-heading text-lg font-bold m-0 mt-1">
+              {t(
+                "🎬 AI-Canvas 一键傻瓜出片专属导入包 (`.aicanvas` + `.aicassets`)",
+                "🎬 AI-Canvas One-Click Series Archive (`.aicanvas` + `.aicassets`)",
+              )}
+            </h2>
+          </div>
+
+          <p className="m-0 text-xs text-[var(--studio-text-secondary)] leading-relaxed">
+            专为 `AI-Canvas-tauri` 定制的原生 `formatVersion: 2` 归档。在 AI-Canvas 启动页导入 `.aicanvas` 后，将自动创建整部多集工程、挂载全部角色（含已上传的主音色参考音频）、#808080 道具、四视图场景，并在每集画布预连好分镜表、视频生成块与配乐节点。
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label className="block font-semibold mb-1">预置进画布的配乐方案</label>
+              <select
+                value={aiOpts.bgmDirectionChoice}
+                onChange={(e) =>
+                  setAiOpts({
+                    ...aiOpts,
+                    bgmDirectionChoice: e.target.value as "A" | "B" | "AB",
+                  })
+                }
+                className="ui-select text-xs"
+              >
+                <option value="AB">方向 A + B 双轨并存（画布内二选一）</option>
+                <option value="A">仅挂载方向 A 配乐节点</option>
+                <option value="B">仅挂载方向 B 配乐节点</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">默认视频生成节点画幅</label>
+              <select
+                value={aiOpts.videoAspectRatio}
+                onChange={(e) =>
+                  setAiOpts({
+                    ...aiOpts,
+                    videoAspectRatio: e.target.value as "9:16" | "16:9",
+                  })
+                }
+                className="ui-select text-xs"
+              >
+                <option value="9:16">9:16 竖屏短剧</option>
+                <option value="16:9">16:9 横屏漫剧/番剧</option>
+              </select>
+            </div>
+
+            <div className="flex items-end pb-1.5">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={aiOpts.includeLocalVoiceClips}
+                  onChange={(e) =>
+                    setAiOpts({ ...aiOpts, includeLocalVoiceClips: e.target.checked })
+                  }
+                />
+                <span>将本地参考音频封入角色卡 `voiceClips`</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={Boolean(busyLabel)}
+              onClick={() => void triggerExportBundle(aiOpts)}
+              className="ui-btn ui-btn--primary"
+            >
+              <PackageCheck className="w-4 h-4" />
+              <span>🚀 打包生成 .aicanvas + .aicassets</span>
+            </button>
+
+            {aicanvasPath && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenPath(aicanvasPath, false)}
+                  className="ui-btn"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>在 Finder 定位归档包</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenPath(aicanvasPath, true)}
+                  className="ui-btn"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>直接唤起 AI-Canvas 打开</span>
+                </button>
+              </>
+            )}
+          </div>
+
+          {lastExportReceipt && (
+            <div className="p-3 rounded-lg bg-[var(--studio-elevated)] text-xs space-y-1 font-mono">
+              <div>
+                归档完成：{lastExportReceipt.assetCount} 项定妆资产 · {lastExportReceipt.episodeCount} 集预排线画布 ·{" "}
+                {lastExportReceipt.packedVoiceClips} 条内嵌参考音频
+              </div>
+              <div className="text-[var(--studio-text-muted)] truncate">
+                SHA-256: {lastExportReceipt.archiveSha256}
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};

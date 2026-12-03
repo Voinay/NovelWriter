@@ -1,0 +1,230 @@
+/**
+ * Header.tsx —— 独立五工作区顶部导航栏、中/英双语界面一键切换与全局设定抽屉入口。
+ */
+
+import React, { useEffect, useState } from "react";
+
+import {
+  BookMarked,
+  BookOpen,
+  Check,
+  Clapperboard,
+  FolderOutput,
+  Globe,
+  KeyRound,
+  Moon,
+  Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  Sparkles,
+  Sun,
+  X,
+} from "lucide-react";
+
+import { useI18n } from "../i18n";
+import { useStudioStore } from "../store/useStudioStore";
+
+import type { StudioStage } from "../types";
+
+const STAGE_ITEMS: Array<{
+  id: StudioStage;
+  zh: string;
+  en: string;
+  shortcut: string;
+  Icon: typeof Sparkles;
+}> = [
+  { id: "setup", zh: "① 立项与总纲", en: "① Setup & Bible", shortcut: "⌘1", Icon: Sparkles },
+  { id: "novel", zh: "② 小说连载台", en: "② Serial Novel", shortcut: "⌘2", Icon: BookOpen },
+  { id: "script", zh: "③ 剧本与分镜台", en: "③ Script & Shots", shortcut: "⌘3", Icon: Clapperboard },
+  { id: "assets", zh: "④ 角色·道具·声乐", en: "④ Cast & Audio", shortcut: "⌘4", Icon: Palette },
+  { id: "export", zh: "⑤ 导出中心", en: "⑤ Export Hub", shortcut: "⌘5", Icon: FolderOutput },
+];
+
+export const Header: React.FC = () => {
+  const activeStage = useStudioStore((s) => s.activeStage);
+  const setActiveStage = useStudioStore((s) => s.setActiveStage);
+  const theme = useStudioStore((s) => s.theme);
+  const toggleTheme = useStudioStore((s) => s.toggleTheme);
+  const activeDetail = useStudioStore((s) => s.activeDetail);
+  const progressEvent = useStudioStore((s) => s.progressEvent);
+  const bibleUpdatedHint = useStudioStore((s) => s.bibleUpdatedHint);
+  const setBibleDrawerOpen = useStudioStore((s) => s.setBibleDrawerOpen);
+  const setSettingsModalOpen = useStudioStore((s) => s.setSettingsModalOpen);
+  const showBookshelf = useStudioStore((s) => s.showBookshelf);
+  const toggleBookshelf = useStudioStore((s) => s.toggleBookshelf);
+  const renameProject = useStudioStore((s) => s.renameProject);
+  const { uiLang, toggleUiLang, t, contentLangBadge } = useI18n();
+
+  const overview = activeDetail?.overview;
+  const [renaming, setRenaming] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [savingTitle, setSavingTitle] = useState(false);
+
+  useEffect(() => {
+    setRenaming(false);
+    setDraftTitle(overview?.seriesTitle ?? "");
+  }, [overview?.slug, overview?.seriesTitle]);
+
+  const handleCommitTitle = async () => {
+    if (!overview || savingTitle) return;
+    const clean = draftTitle.trim();
+    if (!clean || clean === overview.seriesTitle) {
+      setRenaming(false);
+      return;
+    }
+    setSavingTitle(true);
+    const ok = await renameProject(overview.slug, clean);
+    setSavingTitle(false);
+    if (ok) setRenaming(false);
+  };
+
+  return (
+    <header className="shrink-0">
+      <div className="studio-header gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={toggleBookshelf}
+            className="ui-btn ui-btn--ghost p-1.5"
+            title={showBookshelf ? t("收起作品书架", "Collapse bookshelf") : t("展开作品书架", "Expand bookshelf")}
+            aria-label={showBookshelf ? t("收起作品书架", "Collapse bookshelf") : t("展开作品书架", "Expand bookshelf")}
+          >
+            {showBookshelf ? (
+              <PanelLeftClose className="w-4 h-4" />
+            ) : (
+              <PanelLeftOpen className="w-4 h-4 text-[var(--studio-accent)]" />
+            )}
+          </button>
+          <span className="serif-heading text-base font-bold tracking-tight truncate">
+            NovelWriter Studio
+          </span>
+          {overview &&
+            (renaming ? (
+              <form
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  void handleCommitTitle();
+                }}
+                className="flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={80}
+                  value={draftTitle}
+                  disabled={savingTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setRenaming(false);
+                  }}
+                  aria-label={t("修改当前作品书名", "Rename current book title")}
+                  className="ui-input py-0.5 px-2 text-xs w-40"
+                />
+                <button
+                  type="submit"
+                  disabled={savingTitle}
+                  className="ui-btn ui-btn--primary p-1"
+                  title={t("保存书名", "Save title")}
+                >
+                  <Check className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={savingTitle}
+                  onClick={() => setRenaming(false)}
+                  className="ui-btn ui-btn--ghost p-1"
+                  title={t("取消", "Cancel")}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftTitle(overview.seriesTitle);
+                  setRenaming(true);
+                }}
+                className="ui-badge ui-badge--accent border-0 cursor-pointer hover:opacity-90 max-w-48"
+                title={t("点击直接修改作品书名", "Click to rename book title")}
+              >
+                <span className="truncate">
+                  {t(`《${overview.seriesTitle}》`, overview.seriesTitle)}
+                </span>
+                <Pencil className="w-3 h-3 shrink-0 opacity-75" />
+              </button>
+            ))}
+          {overview?.contentLanguage && overview.contentLanguage !== "zh-CN" && (
+            <span className="ui-badge">{contentLangBadge(overview.contentLanguage)}</span>
+          )}
+        </div>
+
+        <div className="ui-tabs" role="tablist" aria-label={t("五大创作工作区", "5 Workspaces")}>
+          {STAGE_ITEMS.map(({ id, zh, en, shortcut, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={activeStage === id}
+              onClick={() => setActiveStage(id)}
+              className="ui-tab"
+              title={`${shortcut}`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{t(zh, en)}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {activeDetail && (
+            <button
+              type="button"
+              onClick={() => setBibleDrawerOpen(true)}
+              className={`ui-btn ${bibleUpdatedHint ? "ui-btn--primary" : ""}`}
+              title={t("随时修改创作语种、人物、道具与防吃书规则 (⌘B)", "Edit language, cast, props & rules anytime (⌘B)")}
+            >
+              <BookMarked className="w-3.5 h-3.5" />
+              <span>{t("设定与规则", "Story Bible")}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleUiLang}
+            className="ui-btn text-xs px-2.5"
+            title={t("切换软件界面语言（不影响小说创作语种）", "Switch UI language (independent of novel output language)")}
+          >
+            <Globe className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
+            <span>{uiLang === "zh" ? "EN" : "中文"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="ui-btn ui-btn--ghost"
+            aria-label={t("切换浅色与深色主题", "Toggle light/dark theme")}
+            title={theme === "light" ? t("切换深色模式", "Dark Mode") : t("切换浅色模式", "Light Mode")}
+          >
+            {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+          </button>
+
+          <button type="button" onClick={() => setSettingsModalOpen(true)} className="ui-btn">
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>{t("模型密钥", "API Keys")}</span>
+          </button>
+        </div>
+      </div>
+
+      {progressEvent && (
+        <div className="progress-track" role="progressbar" aria-valuenow={progressEvent.percent}>
+          <div
+            className="progress-fill"
+            style={{ width: `${Math.min(100, Math.max(5, progressEvent.percent))}%` }}
+          />
+        </div>
+      )}
+    </header>
+  );
+};

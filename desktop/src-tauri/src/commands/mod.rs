@@ -1,0 +1,5 @@
+//! Tauri IPC 命令路由层入口 —— 按「小说与设定域」与「剧本声画与导出域」拆分，保持单文件精简。
+
+pub mod drama_cmds;
+pub mod novel_cmds;
+pub mod premise_cmds;

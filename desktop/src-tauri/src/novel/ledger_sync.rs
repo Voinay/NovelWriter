@@ -1,0 +1,230 @@
+//! 连载单章 v3.2 曲线差异化盲读门控、去毒场记卡与跨幕滚动硬账本提取器。
+//!
+//! 关键边界：
+//! 1. `evaluate_chapter_decision_only` 按 `opening_curve` 动态装配盲读评估问题并惩罚规则教程复读/结尾悬念过载；
+//! 2. 当 Decision 端点不可用（`degraded: true`）时显式标记 `"degraded": true`，严禁伪造高分；
+//! 3. `extract_mini_continuity` 彻底移除硬编码数值示例，锚定原书核心机制、合同金额与配角已用口癖。
+
+use serde_json::{json, Value};
+use std::fs;
+use std::path::Path;
+
+use crate::novel::auditor::{scan_readability_for_lang, ReadabilityReport};
+use crate::novel::llm::LLMClient;
+use crate::novel::storage::{atomic_write_json, clean_chapter_title, collect_chapter_titles};
+use crate::novel::writing_rules::{resolve_engine_playbook, resolve_opening_curve};
+use crate::response::AppResult;
+
+/// 对单章正文执行 v3.2 曲线差异化四维 Decision 盲读打分（严禁降级伪造假分）。
+pub async fn evaluate_chapter_decision_only(
+    client: &LLMClient,
+    ch_num: u32,
+    engine_label: &str,
+    opening_curve: &str,
+    text: &str,
+) -> Value {
+    let curve_hint = json!({"opening_curve": opening_curve});
+    let curve = resolve_opening_curve(Some(&client.workspace_root), &curve_hint, &[], "", "");
+    let q1_inst = if curve.decision_q1.is_empty() {
+        format!("【活人声音与丝滑代入感（类型：{engine_label}）】主角和配角是否像带着指纹的活人？现场呼吸是否自然好读、毫无AI播报腔与设定说明书感？")
+    } else {
+        format!("（类型：{engine_label}）{}", curve.decision_q1)
+    };
+    let q2_raw = if ch_num == 1 { &curve.decision_q2_ch1 } else { &curve.decision_q2_later };
+    let q2_inst = if q2_raw.is_empty() {
+        "【反制式惊喜感与破局说服力】场景发展是否有‘意料之外、情理之中’的职业野路子解法或连锁反差？前文铺垫是否扎实、不靠临时机械降神或回合制放技能？".to_string()
+    } else {
+        q2_raw.clone()
+    };
+
+    let questions = json!({
+        "living_voice_and_immersion": {
+            "type": "score",
+            "instructions": q1_inst,
+            "criteria": [
+                "像工具人或设定说明书，读着累且抽离",
+                "能读懂但腔调偏平、笑点/张力不足或有明显AI生成腔",
+                "人物鲜活有烟火气和独特说话味道，读起来顺滑轻松",
+                "独一份的活人叙述声音，细节长在生活里，让人立刻喜欢上主角"
+            ]
+        },
+        "unpredictability_and_logic": {
+            "type": "score",
+            "instructions": q2_inst,
+            "criteria": [
+                "极度制式速通（如一节课全掌握/回合制放技能/遗书倒设定），或关键逻辑/合同算术牵强穿帮",
+                "中规中矩，走向基本在预料之中或依赖巧合/异能代劳",
+                "节奏扎实、打破常规预期，解法自然长在主角行动与规则里，有说服力",
+                "拍案叫绝！伏笔与机制在关键时刻炸出爆笑名场面或神转折，张力拉满"
+            ]
+        },
+        "page_turner_hook_pull": {
+            "type": "score",
+            "instructions": "【信息吝啬与章末钩子拉力】信息是否克制地藏在物件/人物关系里（章末悬念克制在 1~2 个、不堆砌新问题抢余味），读完最后一行时是不是抓心挠肝想立刻点下一章？",
+            "criteria": [
+                "圆滑平淡或把底牌倒光了，看完毫无点下一章的欲望",
+                "只有常规换地图预告，或结尾堆砌过多杂乱悬念抢走余味",
+                "开篇抓人、中段有递进，章末留下极强好奇或克制冷钩",
+                "上头停不下来！微钩与跨章暗线层层咬住，非立刻看下一章不可"
+            ]
+        },
+        "formulaic_or_loredump_risk": {
+            "type": "noul",
+            "instructions": "本章是否存在‘规则反复演示像教程、速通实验说明书感、结尾堆砌3个以上互不相关的新悬念、强行塞伪系统面板说明、遗书/长对白一次性倒世界观、动作/句式机械复读’的毛病？（越低越好！）"
+        },
+        "verdict": {
+            "type": "choice",
+            "instructions": format!("作为极其挑剔的起点/番茄白金主编，第 {ch_num} 章是否达到让人一口气读完并立刻追更的放行标准？"),
+            "criteria": {
+                "pass": "活人感强、节奏贴合题材曲线、逻辑立得住、钩子够狠，立刻放行",
+                "revise": "有明显短板（太温吞、速通没爆点、规则重复演示、逻辑跳步或结尾过载），需重写",
+                "reject": "AI流水账或严重穿帮，打回"
+            }
+        }
+    });
+
+    let sample: String = text.chars().take(5000).collect();
+    let dec = client.decide(&format!("v31_eval_ch{ch_num:02}"), &sample, &questions).await;
+    if dec.get("degraded").and_then(Value::as_bool) == Some(true) {
+        return json!({
+            "degraded": true,
+            "model": "degraded",
+            "living_voice_and_immersion": Value::Null,
+            "unpredictability_and_logic": Value::Null,
+            "page_turner_hook_pull": Value::Null,
+            "formulaic_or_loredump_risk": Value::Null,
+            "verdict": "degraded_unverified",
+            "composite": 0.0
+        });
+    }
+
+    let round3 = |p: &str, def: f64| -> f64 {
+        dec.pointer(p).and_then(Value::as_f64).map(|v| (v * 1000.0).round() / 1000.0).unwrap_or(def)
+    };
+    let voice = round3("/answers/living_voice_and_immersion/score", 0.0);
+    let unp = round3("/answers/unpredictability_and_logic/score", 0.0);
+    let hook = round3("/answers/page_turner_hook_pull/score", 0.0);
+    let risk = round3("/answers/formulaic_or_loredump_risk/noul", 0.5);
+    let verdict = dec.pointer("/answers/verdict/choice").and_then(Value::as_str).unwrap_or("revise");
+    let composite = ((voice * 1.4 + unp * 1.4 + hook * 1.4 - risk * 3.5) * 1000.0).round() / 1000.0;
+    let model = format!(
+        "{}:{}",
+        dec.get("provider").and_then(Value::as_str).unwrap_or("decision"),
+        dec.get("model").and_then(Value::as_str).unwrap_or("model")
+    );
+
+    json!({
+        "degraded": false,
+        "model": model,
+        "living_voice_and_immersion": voice,
+        "unpredictability_and_logic": unp,
+        "page_turner_hook_pull": hook,
+        "formulaic_or_loredump_risk": risk,
+        "effortless_immersion": voice,
+        "charm_humor_and_payoff": hook,
+        "synopsis_summary_feel": risk,
+        "verdict": verdict,
+        "composite": composite
+    })
+}
+
+/// 组装落盘用的单章综合质检 JSON（兼容手动改稿与写书闭环）。
+pub async fn evaluate_chapter(
+    client: &LLMClient,
+    ch_num: u32,
+    text: &str,
+    bible: &Value,
+    lang: &str,
+) -> Value {
+    let scan: ReadabilityReport = scan_readability_for_lang(text, bible, ch_num == 1, lang);
+    let (dna, engine_label, _, _) = resolve_engine_playbook(Some(&client.workspace_root), bible, "");
+    let curve = resolve_opening_curve(Some(&client.workspace_root), bible, &[], "", &dna);
+    let decision = evaluate_chapter_decision_only(client, ch_num, &engine_label, &curve.id, text).await;
+    json!({
+        "chapter_num": ch_num,
+        "readability": scan,
+        "decision": decision
+    })
+}
+
+/// 用廉价 `fast` 槽提取去示例污染的 v3.2 场记卡（忠于正文，锚定核心能力、合同金额与配角已用口癖）。
+pub async fn extract_mini_continuity(
+    client: &LLMClient,
+    ch_num: u32,
+    ch_text: &str,
+    core_ability_anchor: &str,
+) -> Option<Value> {
+    let anchor_line = if core_ability_anchor.trim().is_empty() {
+        String::new()
+    } else {
+        format!("【本书核心能力/规则锚点（正文若尚未全展请如实记当前已知边界）】：{core_ability_anchor}\n")
+    };
+    let sys = format!(
+        "你是极严谨的连载连续性场记。请严格只依据第 {ch_num} 章实际正文提炼结构化硬事实承接卡 JSON Object。\n\
+严禁脑补或照抄正文里不存在的数值、百分比或系统面板！\n\
+{anchor_line}\
+{{\"chapter_num\": {ch_num}, \"current_clock_and_day\": \"第N天+具体时段/时刻\", \"ability_known_so_far\": \"截至本章主角实际摸清的能力用法、限制与升级线索（忠于正文）\", \"contract_and_money_state\": \"关键合同条款、待验收/未到账金额、违约扣款与余额现状（无则空串）\", \"prop_owner_and_exact_location\": [str], \"known_character_names\": [str], \"spoken_key_lines_and_gags\": [\"已说过的核心台词/笑料及配角夸张动作口癖（下章严禁原样复用）\"], \"ending_exact_moment\": str}}"
+    );
+    client
+        .call_json("fast", &format!("v31_cont_ch{ch_num:02}"), &sys, ch_text, Some(1200))
+        .await
+        .ok()
+}
+
+/// 从最近已写章节提取防吃书硬账本（走 `fast` 槽）并落盘。
+pub async fn refresh_rolling_ledger(
+    client: &LLMClient,
+    proj_dir: &Path,
+    written_nums: &[u32],
+) -> AppResult<Value> {
+    let last_ch = *written_nums.last().unwrap_or(&1);
+    let titles = collect_chapter_titles(proj_dir);
+    let mut recent_digest = String::new();
+    for n in written_nums.iter().rev().take(3).rev() {
+        let txt = fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{n:03}.md"))).unwrap_or_default();
+        let chars: Vec<char> = txt.chars().collect();
+        let tail: String = chars[chars.len().saturating_sub(950)..].iter().collect();
+        recent_digest.push_str(&format!("【第{n}章《{}》末尾节选】：\n{tail}\n\n", titles.get(n).cloned().unwrap_or_default()));
+    }
+    let ledger_sys = "你是连载连续性与升级账本督导。请从前文提取不可违背的硬设定账本（包括主角核心能力边界、合同/待验收金额、已知人物姓名、伏笔线索）与已用喜剧包袱/配角动作口癖黑名单（严禁后文重复）。严格输出 JSON Object：\
+{\"exact_last_ending_moment\": str, \"hard_continuity_facts\": [str], \"character_voice_anchors\": [{\"name\": str, \"voice_and_habit\": str}], \"used_gags_and_plots_blacklist\": [str]}";
+    let ledger = client
+        .call_json("fast", &format!("ledger_upto_{last_ch:02}"), ledger_sys, &recent_digest, Some(2600))
+        .await?;
+    atomic_write_json(&proj_dir.join("state").join(format!("rolling_ledger_ch01_to_{last_ch:02}.json")), &ledger)?;
+    Ok(ledger)
+}
+
+/// 组装跨章累积硬事实账本摘要（防第 3 章失忆第 1 章）。
+pub fn build_prior_summary(base_ledger: &str, mini_cards: &[Value]) -> String {
+    if mini_cards.is_empty() {
+        base_ledger.to_string()
+    } else if base_ledger.is_empty() {
+        serde_json::to_string_pretty(mini_cards).unwrap_or_default()
+    } else {
+        format!(
+            "{base_ledger}\n\n【近期各章结构化硬事实累积卡】：\n{}",
+            serde_json::to_string_pretty(mini_cards).unwrap_or_default()
+        )
+    }
+}
+
+/// 从细纲数组中提取指定章号的规范化细纲与下一章标题。
+pub fn pick_chapter_plan<'a>(plans: &'a [Value], ch_num: u32, fallback_idx: usize) -> (Value, Option<&'a str>) {
+    let mut cp = plans
+        .iter()
+        .find(|p| p.get("chapter_num").and_then(Value::as_u64) == Some(ch_num as u64))
+        .or_else(|| plans.get(fallback_idx))
+        .cloned()
+        .unwrap_or_else(|| json!({"chapter_num": ch_num, "title": format!("第{ch_num}章")}));
+    if let Some(obj) = cp.as_object_mut() {
+        let t = obj.get("title").and_then(Value::as_str).unwrap_or("");
+        obj.insert("title".into(), Value::String(clean_chapter_title(t)));
+    }
+    let next_t = plans
+        .iter()
+        .find(|p| p.get("chapter_num").and_then(Value::as_u64) == Some((ch_num + 1) as u64))
+        .and_then(|p| p.get("title"))
+        .and_then(Value::as_str);
+    (cp, next_t)
+}

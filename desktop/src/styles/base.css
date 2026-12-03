@@ -1,0 +1,86 @@
+/* base.css —— 双主题语义设计令牌（宣纸墨蓝 Light / 子夜玄墨 Dark）。
+ * 严禁强制覆盖样式优先级，所有面板与按钮颜色均引用本文件 CSS 变量。
+ */
+
+:root,
+[data-theme="light"] {
+  --studio-bg: #f5f4ed;
+  --studio-sidebar: #eceae0;
+  --studio-surface: #faf9f5;
+  --studio-elevated: #efede3;
+  --studio-border: #d8d4c7;
+  --studio-border-strong: #bdb7a5;
+
+  --studio-text: #1f1d18;
+  --studio-text-secondary: #534f46;
+  --studio-text-muted: #7b766a;
+
+  --studio-accent: #1b365d;
+  --studio-accent-hover: #142847;
+  --studio-accent-soft: rgba(27, 54, 93, 0.09);
+  --studio-accent-contrast: #faf9f5;
+
+  --studio-success: #1f5f43;
+  --studio-success-soft: rgba(31, 95, 67, 0.11);
+  --studio-warn: #8a5614;
+  --studio-warn-soft: rgba(138, 86, 20, 0.12);
+  --studio-danger: #992e2e;
+  --studio-danger-soft: rgba(153, 46, 46, 0.12);
+
+  --studio-vinyl-surface: #1b1e24;
+  --studio-vinyl-text: #f3f1ea;
+
+  --font-serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", Charter, Georgia, serif;
+  --font-sans: "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", Menlo, monospace;
+
+  --ease-out-Quint: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+[data-theme="dark"] {
+  --studio-bg: #13161b;
+  --studio-sidebar: #0e1116;
+  --studio-surface: #1a1e25;
+  --studio-elevated: #222730;
+  --studio-border: #2c333f;
+  --studio-border-strong: #3d4656;
+
+  --studio-text: #ebe9e1;
+  --studio-text-secondary: #b7b3a8;
+  --studio-text-muted: #827f75;
+
+  --studio-accent: #7da6e8;
+  --studio-accent-hover: #97b9f0;
+  --studio-accent-soft: rgba(125, 166, 232, 0.14);
+  --studio-accent-contrast: #0f141c;
+
+  --studio-success: #5cc995;
+  --studio-success-soft: rgba(92, 201, 149, 0.14);
+  --studio-warn: #eab364;
+  --studio-warn-soft: rgba(234, 179, 100, 0.15);
+  --studio-danger: #f07575;
+  --studio-danger-soft: rgba(240, 117, 117, 0.15);
+
+  --studio-vinyl-surface: #0c0e12;
+  --studio-vinyl-text: #f1efe8;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--studio-bg);
+  color: var(--studio-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}

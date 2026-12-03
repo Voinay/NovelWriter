@@ -1,0 +1,196 @@
+//! `2.0` 剧集多模态视觉资产归一化器 —— 消除历史格式差异并自动清洗脏数据，100% 兼容磁盘数据。
+//!
+//! 声画分镜与多语种音色归一化由子模块 `normalizer_audio` 提供并在此统一重导出。
+
+use regex::Regex;
+use serde_json::{json, Value};
+
+pub use crate::drama::normalizer_audio::{
+    normalize_drama_pack, normalize_music_pack, normalize_voice_cast,
+};
+
+/// 解析并清洗可能被序列化为 Python dict 字符串的名称与描述。
+pub fn clean_python_dict_string(raw: &str) -> (String, Option<String>) {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('{') && trimmed.contains("'name'") {
+        let name_re = Regex::new(r"'name'\s*:\s*'([^']+)'").ok();
+        let rule_re = Regex::new(r"'(?:visual_and_rule|description)'\s*:\s*'([^']+)'").ok();
+        let parsed_name = name_re
+            .and_then(|r| r.captures(trimmed))
+            .and_then(|c| c.get(1).map(|m| m.as_str().trim().to_string()));
+        let parsed_desc = rule_re
+            .and_then(|r| r.captures(trimmed))
+            .and_then(|c| c.get(1).map(|m| m.as_str().trim().to_string()));
+        if let Some(nm) = parsed_name {
+            return (nm, parsed_desc);
+        }
+    }
+    (trimmed.to_string(), None)
+}
+
+/// 归一化 `drama/styled_assets.json`（统一输出干净的 `character_sheets`、`scene_sheets`、`prop_sheets`）。
+pub fn normalize_styled_assets(
+    raw: Option<Value>,
+    story_bible: &Value,
+    greenlight_card: Option<&Value>,
+) -> Value {
+    let style_default = "写实电影光影质感，细腻材质纹理";
+    let Some(mut doc) = raw else {
+        let char_sheets: Vec<Value> = story_bible
+            .get("characters")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(idx, c)| {
+                let name = c.get("name").and_then(Value::as_str).unwrap_or("角色");
+                let traits = c.get("vivid_traits").and_then(Value::as_str).unwrap_or("");
+                json!({
+                    "asset_id": format!("char-{:03}", idx + 1),
+                    "name": name,
+                    "aliases": c.get("aliases").cloned().unwrap_or_else(|| json!([])),
+                    "role": c.get("role").and_then(Value::as_str).unwrap_or(""),
+                    "is_object_speaker": false,
+                    "appearance": traits,
+                    "wardrobe_default": "贴合角色身份的日常实穿常服",
+                    "aspect_ratio": "4:5",
+                    "primary_sheet_prompt": format!("4:5竖版上二下三人物设定图，{name}，{traits}"),
+                    "outfit_variants": [],
+                    "weapon_ids": []
+                })
+            })
+            .collect();
+
+        let scene_sheets: Vec<Value> = greenlight_card
+            .and_then(|g| g.get("reusable_canvas_scenes"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(idx, s)| {
+                let name = s.get("name").and_then(Value::as_str).unwrap_or("主场景");
+                let anchor = s.get("visual_anchor").and_then(Value::as_str).unwrap_or("");
+                json!({
+                    "asset_id": format!("scene-{:03}", idx + 1),
+                    "name": name,
+                    "place_type": "内景",
+                    "time_of_day": "夜晚",
+                    "spatial_notes": anchor,
+                    "four_view_prompt": format!("16:9四宫格场景设定图（无人物），{name}，{anchor}"),
+                    "reverse_angle_prompt": format!("180度反打立面视角，{name}，{anchor}"),
+                    "aspect_ratio": "16:9"
+                })
+            })
+            .collect();
+
+        let prop_sheets: Vec<Value> = greenlight_card
+            .and_then(|g| g.get("signature_props"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(idx, p)| {
+                let name = p.get("name").and_then(Value::as_str).unwrap_or("关键道具");
+                let desc = p.get("visual_and_rule").and_then(Value::as_str).unwrap_or("");
+                json!({
+                    "asset_id": format!("prop-{:03}", idx + 1),
+                    "name": name,
+                    "is_weapon": false,
+                    "owner_name": "",
+                    "neutral_gray_808080_required": true,
+                    "scale_cm_note": "约成年人手掌可握尺寸（约15~20cm）",
+                    "description": desc,
+                    "image_generation_prompt": format!("1:1道具设定图，#808080中性灰背景，{name}，{desc}"),
+                    "aspect_ratio": "1:1"
+                })
+            })
+            .collect();
+
+        return json!({
+            "schema_version": "nw-styled-assets/2.0",
+            "from_bible_seed": true,
+            "visual_style_anchor": style_default,
+            "character_sheets": char_sheets,
+            "scene_sheets": scene_sheets,
+            "prop_sheets": prop_sheets
+        });
+    };
+
+    if doc.get("character_sheets").is_none() {
+        let mapped: Vec<Value> = doc.get("characters").and_then(Value::as_array).cloned().unwrap_or_default()
+            .into_iter().enumerate()
+            .map(|(i, c)| json!({
+                "asset_id": c.get("asset_id").or_else(|| c.get("id")).and_then(Value::as_str).unwrap_or(&format!("char-{:03}", i + 1)),
+                "name": c.get("name").and_then(Value::as_str).unwrap_or("角色"),
+                "aliases": c.get("aliases").cloned().unwrap_or_else(|| json!([])),
+                "role": c.get("role").and_then(Value::as_str).unwrap_or(""),
+                "is_object_speaker": c.get("is_object_speaker").and_then(Value::as_bool).unwrap_or(false),
+                "appearance": c.get("appearance").and_then(Value::as_str).unwrap_or(""),
+                "wardrobe_default": c.get("wardrobe_default").and_then(Value::as_str).unwrap_or("日常常服"),
+                "aspect_ratio": "4:5",
+                "primary_sheet_prompt": c.get("primary_sheet_prompt").or_else(|| c.get("prompt")).and_then(Value::as_str).unwrap_or(""),
+                "outfit_variants": c.get("outfit_variants").or_else(|| c.get("wardrobe_variants")).cloned().unwrap_or_else(|| json!([])),
+                "weapon_ids": c.get("weapon_ids").cloned().unwrap_or_else(|| json!([]))
+            })).collect();
+        doc["character_sheets"] = json!(mapped);
+    }
+
+    if doc.get("scene_sheets").is_none() {
+        let mapped: Vec<Value> = doc.get("scenes").and_then(Value::as_array).cloned().unwrap_or_default()
+            .into_iter().enumerate()
+            .map(|(i, s)| json!({
+                "asset_id": s.get("asset_id").or_else(|| s.get("id")).and_then(Value::as_str).unwrap_or(&format!("scene-{:03}", i + 1)),
+                "name": s.get("name").and_then(Value::as_str).unwrap_or("场景"),
+                "place_type": s.get("place_type").and_then(Value::as_str).unwrap_or("内景"),
+                "time_of_day": s.get("time_of_day").and_then(Value::as_str).unwrap_or("夜晚"),
+                "spatial_notes": s.get("spatial_notes").or_else(|| s.get("environment")).and_then(Value::as_str).unwrap_or(""),
+                "four_view_prompt": s.get("four_view_prompt").or_else(|| s.get("prompt")).and_then(Value::as_str).unwrap_or(""),
+                "reverse_angle_prompt": s.get("reverse_angle_prompt").or_else(|| s.get("reverse_angle_anchor")).and_then(Value::as_str).unwrap_or(""),
+                "aspect_ratio": "16:9"
+            })).collect();
+        doc["scene_sheets"] = json!(mapped);
+    }
+
+    if doc.get("prop_sheets").is_none() {
+        let mapped: Vec<Value> = doc.get("props").and_then(Value::as_array).cloned().unwrap_or_default()
+            .into_iter().enumerate()
+            .map(|(i, p)| {
+                let is_weapon = p.get("is_weapon").and_then(Value::as_bool).unwrap_or_else(|| p.get("prop_type").and_then(Value::as_str) == Some("weapon"));
+                json!({
+                    "asset_id": p.get("asset_id").or_else(|| p.get("id")).and_then(Value::as_str).unwrap_or(&format!("prop-{:03}", i + 1)),
+                    "name": p.get("name").and_then(Value::as_str).unwrap_or("道具"),
+                    "is_weapon": is_weapon,
+                    "owner_name": p.get("owner_name").or_else(|| p.get("owner_character")).and_then(Value::as_str).unwrap_or(""),
+                    "neutral_gray_808080_required": p.get("neutral_gray_808080_required").and_then(Value::as_bool).unwrap_or(true),
+                    "scale_cm_note": p.get("scale_cm_note").and_then(Value::as_str).unwrap_or(""),
+                    "description": p.get("description").and_then(Value::as_str).unwrap_or(""),
+                    "image_generation_prompt": p.get("image_generation_prompt").or_else(|| p.get("prompt")).and_then(Value::as_str).unwrap_or(""),
+                    "aspect_ratio": "1:1"
+                })
+            }).collect();
+        doc["prop_sheets"] = json!(mapped);
+    }
+
+    if let Some(props) = doc.get_mut("prop_sheets").and_then(Value::as_array_mut) {
+        for p in props.iter_mut() {
+            let raw_name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let (clean_nm, parsed_desc) = clean_python_dict_string(&raw_name);
+            if clean_nm != raw_name {
+                p["name"] = json!(clean_nm);
+                if let Some(d) = parsed_desc {
+                    if p.get("description").and_then(Value::as_str).unwrap_or("").is_empty() {
+                        p["description"] = json!(d);
+                    }
+                    let old_prompt = p.get("image_generation_prompt").and_then(Value::as_str).unwrap_or("");
+                    if old_prompt.contains(&raw_name) {
+                        p["image_generation_prompt"] = json!(old_prompt.replace(&raw_name, &format!("{}（{}）", clean_nm, d)));
+                    }
+                }
+            }
+        }
+    }
+    doc
+}

@@ -1,0 +1,90 @@
+name: Release Desktop Installers
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  quality-gate:
+    name: Quality Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --extra dev && uv run pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - working-directory: desktop
+        run: npm ci && npm run check && npm run build
+
+  publish-tauri:
+    name: Build ${{ matrix.label }}
+    needs: quality-gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS Apple Silicon (arm64)
+            platform: macos-latest
+            args: "--target aarch64-apple-darwin --bundles dmg"
+            rust_target: aarch64-apple-darwin
+          - label: macOS Intel (x64)
+            platform: macos-latest
+            args: "--target x86_64-apple-darwin --bundles dmg"
+            rust_target: x86_64-apple-darwin
+          - label: Windows (MSI + NSIS EXE)
+            platform: windows-latest
+            args: "--target x86_64-pc-windows-msvc --bundles msi,nsis"
+            rust_target: x86_64-pc-windows-msvc
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Install frontend dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build and attach installers
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_SIGNING_IDENTITY: "-"
+        with:
+          projectPath: desktop
+          tagName: v__VERSION__
+          releaseName: "NovelWriter Studio v__VERSION__"
+          releaseBody: |
+            ## NovelWriter Studio v__VERSION__
+
+            ### Included Installers
+            - **macOS (Apple Silicon / M-series)**: `*_aarch64.dmg` (ad-hoc signed)
+            - **macOS (Intel / x64)**: `*_x64.dmg` (ad-hoc signed)
+            - **Windows (x64)**: `*_x64_en-US.msi` and `*_x64-setup.exe` (NSIS)
+
+            > macOS note: Since builds are ad-hoc signed without Apple notarization, if macOS Gatekeeper warns on first launch, run `xattr -cr "/Applications/NovelWriter Studio.app"` or right-click → Open.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

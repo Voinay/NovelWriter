@@ -1,0 +1,35 @@
+[package]
+name = "novelwriter-studio"
+version = "0.3.2"
+description = "NovelWriter Studio — Commercial Serial Novel Engine & AI-Canvas Pre-Production Desktop App"
+authors = ["NovelWriter Contributors"]
+license = "MIT"
+edition = "2021"
+default-run = "novelwriter-studio"
+
+[lib]
+name = "novelwriter_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# 对齐 AI-Canvas-tauri 构建策略：保留未变化 crate 编译缓存，不落体积庞大的增量中间文件。
+# test 继承 dev；debug = 1 保留行号级回溯信息并显著降低磁盘占用。
+[profile.dev]
+incremental = false
+debug = 1
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+regex = "1"
+sha2 = "0.10"
+flate2 = "1.0"
+tar = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+dotenvy = "0.15"
+base64 = "0.22"

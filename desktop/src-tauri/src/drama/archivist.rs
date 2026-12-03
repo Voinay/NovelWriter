@@ -1,0 +1,340 @@
+//! 专职「单章场记与资产账本 Agent（Chapter Archivist Agent）」—— 写一章记一章，百章百万字不漏不串。
+//!
+//! 架构设计（O(1) 单章恒定上下文开销）：
+//! 1. 每次仅读取 **单章 100% 完整正文（绝不截断）** + **极轻量已有资产花名册索引（仅 ID/名称/别名/归属）**；
+//! 2. 增量产出《第 N 章资产变更单》：新增人物/器物角色、角色换装追加、新增场景、单件原子化道具（严禁合并打包）；
+//! 3. 同步写入单章剧情简要（`state/chapter_summaries.json`）与单章实际出场资产清单（`drama/archivist_ledger.json`），
+//!    保证后续改编任意单集剧本时精准挂载本章出场角色、换装与道具，绝不跨章串戏。
+
+use serde_json::{json, Value};
+use std::fs;
+use std::path::Path;
+use tauri::AppHandle;
+
+use crate::drama::asset_stylist::{
+    build_character_card, build_prop_card, build_scene_card, default_visual_style,
+};
+use crate::drama::normalizer::{normalize_styled_assets, normalize_voice_cast};
+use crate::novel::chapter_index::upsert_chapter_synopsis_record;
+use crate::novel::detail::{get_project_detail, ProjectDetail};
+use crate::novel::languages::default_voice_tag_for_lang;
+use crate::novel::llm::{emit_progress, LLMClient};
+use crate::novel::presets::load_creation_profile;
+use crate::novel::storage::{
+    atomic_write_json, collect_chapter_titles, list_chapter_numbers, read_json_opt, utc_now_iso,
+};
+use crate::response::{AppError, AppResult};
+use crate::security::path_policy::resolve_project_dir;
+
+fn names_match(existing_name: &str, aliases: &[String], candidate: &str) -> bool {
+    let clean_cand = candidate.trim();
+    if clean_cand.is_empty() {
+        return false;
+    }
+    if existing_name.trim() == clean_cand
+        || existing_name.contains(clean_cand)
+        || clean_cand.contains(existing_name.trim())
+    {
+        return true;
+    }
+    aliases.iter().any(|a| {
+        let t = a.trim();
+        !t.is_empty() && (t == clean_cand || t.contains(clean_cand) || clean_cand.contains(t))
+    })
+}
+
+fn next_asset_id(prefix: &str, arr: &[Value]) -> String {
+    let max_n = arr
+        .iter()
+        .filter_map(|v| v.get("asset_id").and_then(Value::as_str))
+        .filter_map(|id| id.strip_prefix(&format!("{prefix}-")))
+        .filter_map(|num_s| num_s.parse::<usize>().ok())
+        .max()
+        .unwrap_or(arr.len());
+    format!("{prefix}-{:03}", max_n + 1)
+}
+
+fn build_compact_roster(styled_assets: &Value) -> Value {
+    let chars: Vec<Value> = styled_assets
+        .get("character_sheets")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| {
+            json!({
+                "asset_id": c.get("asset_id").and_then(Value::as_str).unwrap_or(""),
+                "name": c.get("name").and_then(Value::as_str).unwrap_or(""),
+                "aliases": c.get("aliases").cloned().unwrap_or_else(|| json!([])),
+                "role": c.get("role").and_then(Value::as_str).unwrap_or("")
+            })
+        })
+        .collect();
+    let scenes: Vec<Value> = styled_assets
+        .get("scene_sheets")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| {
+            json!({
+                "asset_id": s.get("asset_id").and_then(Value::as_str).unwrap_or(""),
+                "name": s.get("name").and_then(Value::as_str).unwrap_or("")
+            })
+        })
+        .collect();
+    let props: Vec<Value> = styled_assets
+        .get("prop_sheets")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| {
+            json!({
+                "asset_id": p.get("asset_id").and_then(Value::as_str).unwrap_or(""),
+                "name": p.get("name").and_then(Value::as_str).unwrap_or(""),
+                "owner_name": p.get("owner_name").and_then(Value::as_str).unwrap_or("")
+            })
+        })
+        .collect();
+    json!({ "characters": chars, "scenes": scenes, "props": props })
+}
+
+/// 对单个已落盘章节执行专职场记清点，增量合并进项目总资产库、音色表与章节简要账本。
+pub async fn sync_single_chapter_archivist(
+    client: &LLMClient,
+    proj_dir: &Path,
+    chapter_num: u32,
+    chapter_title: &str,
+    chapter_text: &str,
+) -> AppResult<()> {
+    if chapter_text.trim().is_empty() {
+        return Ok(());
+    }
+    let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
+    let greenlight = read_json_opt(&proj_dir.join("greenlight_card.json"));
+    let profile = load_creation_profile(proj_dir, &bible);
+    let assets_path = proj_dir.join("drama").join("styled_assets.json");
+    let mut styled = normalize_styled_assets(read_json_opt(&assets_path), &bible, greenlight.as_ref());
+    let v_style = styled
+        .get("visual_style_anchor")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| default_visual_style(&profile))
+        .to_string();
+
+    let roster = build_compact_roster(&styled);
+    let default_lang_tag = default_voice_tag_for_lang(&profile.content_language);
+    let sys = format!(
+        "你是影视剧组专职「单章场记与连续性资产督导（Chapter Archivist Agent）」。当前作品创作语种代码为 `{}`（角色默认配音语种参考：`{default_lang_tag}`）。\n\
+请完整阅读本章正文，对照《已有资产花名册》，输出本章《增量资产变更单与出场账本》：\n\
+【硬性铁律】：\n\
+1. 识别别名防重：若本章人物是花名册已有角色的外号/本名，严禁重复建新角色，归入已有角色并在 `aliases` 补充；\n\
+2. 零遗漏角色：本章新出场的有名人物、关键配角或开口植物器物角色（设 `is_object_speaker: true`）全部收入 `new_characters`，并标注其口音语种 `language_or_dialect`（默认 `{default_lang_tag}`，若有特定方言或跨国口音则如实标注）；\n\
+3. 换装追踪：若已有角色在本章换了新服饰，写入 `character_outfit_updates`；\n\
+4. 原子化单件道具：每件关键实物道具/法器/载具必须单独列一条 `new_props`（严禁把多件物品合并成一条！）；\n\
+5. 用与本章正文一致的语言提炼 2～3 句话 `synopsis`（本章剧情简要）与 1 句话 `hook_note`（章末悬念钩子）。\n\
+严格输出单个 JSON Object：\n\
+{{\n\
+  \"synopsis\": str,\n\
+  \"hook_note\": str,\n\
+  \"present_character_names\": [str],\n\
+  \"present_scene_names\": [str],\n\
+  \"present_prop_names\": [str],\n\
+  \"new_characters\": [\n\
+    {{\"name\": str, \"aliases\": [str], \"role\": str, \"is_object_speaker\": false, \"language_or_dialect\": str, \"appearance\": str, \"wardrobe_default\": str, \"audition_line\": str}}\n\
+  ],\n\
+  \"character_outfit_updates\": [\n\
+    {{\"name\": str, \"variant_name\": str, \"outfit_prompt\": str}}\n\
+  ],\n\
+  \"new_scenes\": [\n\
+    {{\"name\": str, \"place_type\": \"内景|外景\", \"time_of_day\": str, \"spatial_notes\": str}}\n\
+  ],\n\
+  \"new_props\": [\n\
+    {{\"name\": str, \"is_weapon\": bool, \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}\n\
+  ]\n\
+}}",
+        profile.content_language
+    );
+
+    let user = format!(
+        "【已有资产花名册（请核对防重）】：\n{}\n\n【第 {chapter_num} 章《{chapter_title}》完整正文】：\n{chapter_text}",
+        serde_json::to_string_pretty(&roster).unwrap_or_default()
+    );
+    let delta = client
+        .call_json("fast", &format!("archivist_ch{chapter_num:03}"), &sys, &user, Some(4800))
+        .await?;
+
+    if let Some(syn) = delta.get("synopsis").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+        let hk = delta.get("hook_note").and_then(Value::as_str).unwrap_or("");
+        let _ = upsert_chapter_synopsis_record(proj_dir, chapter_num, syn, hk);
+    }
+
+    // 1. 增量合并新增角色与换装
+    let mut char_arr = styled.get("character_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut new_voice_seeds = Vec::new();
+    if let Some(new_chars) = delta.get("new_characters").and_then(Value::as_array) {
+        for nc in new_chars {
+            let nm = nc.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            if nm.is_empty() {
+                continue;
+            }
+            let matched = char_arr.iter_mut().find(|existing| {
+                let ex_nm = existing.get("name").and_then(Value::as_str).unwrap_or("");
+                let ex_al: Vec<String> = existing.get("aliases").and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                    .unwrap_or_default();
+                names_match(ex_nm, &ex_al, nm)
+            });
+            if matched.is_none() {
+                let cid = next_asset_id("char", &char_arr);
+                char_arr.push(build_character_card(&cid, nc, &v_style));
+                new_voice_seeds.push((cid, nc.clone()));
+            }
+        }
+    }
+    if let Some(updates) = delta.get("character_outfit_updates").and_then(Value::as_array) {
+        for up in updates {
+            let target_nm = up.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            let v_name = up.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
+            let v_prompt = up.get("outfit_prompt").and_then(Value::as_str).unwrap_or("").trim();
+            if target_nm.is_empty() || v_name.is_empty() || v_prompt.is_empty() {
+                continue;
+            }
+            if let Some(ch) = char_arr.iter_mut().find(|c| {
+                let ex_nm = c.get("name").and_then(Value::as_str).unwrap_or("");
+                let ex_al: Vec<String> = c.get("aliases").and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                    .unwrap_or_default();
+                names_match(ex_nm, &ex_al, target_nm)
+            }) {
+                let mut vars = ch.get("outfit_variants").and_then(Value::as_array).cloned().unwrap_or_default();
+                if !vars.iter().any(|v| v.get("variant_name").and_then(Value::as_str) == Some(v_name)) {
+                    vars.push(json!({ "variant_name": v_name, "outfit_prompt": v_prompt }));
+                    ch["outfit_variants"] = json!(vars);
+                }
+            }
+        }
+    }
+
+    // 2. 增量合并场景
+    let mut scene_arr = styled.get("scene_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(new_scenes) = delta.get("new_scenes").and_then(Value::as_array) {
+        for ns in new_scenes {
+            let nm = ns.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            if !nm.is_empty() && !scene_arr.iter().any(|s| names_match(s.get("name").and_then(Value::as_str).unwrap_or(""), &[], nm)) {
+                let sid = next_asset_id("scene", &scene_arr);
+                scene_arr.push(build_scene_card(&sid, ns, &v_style));
+            }
+        }
+    }
+
+    // 3. 增量合并单件独立道具（若仍含斜杠合并则自动拆分为独立道具）
+    let mut prop_arr = styled.get("prop_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(new_props) = delta.get("new_props").and_then(Value::as_array) {
+        for np in new_props {
+            let raw_nm = np.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            for sub_nm in raw_nm.split(['／', '/']).map(str::trim).filter(|s| !s.is_empty()) {
+                if !prop_arr.iter().any(|p| names_match(p.get("name").and_then(Value::as_str).unwrap_or(""), &[], sub_nm)) {
+                    let pid = next_asset_id("prop", &prop_arr);
+                    let mut single = np.clone();
+                    single["name"] = json!(sub_nm);
+                    prop_arr.push(build_prop_card(&pid, &single, &v_style));
+                }
+            }
+        }
+    }
+
+    styled["from_bible_seed"] = json!(false);
+    styled["updated_at"] = json!(utc_now_iso());
+    styled["character_sheets"] = json!(char_arr);
+    styled["scene_sheets"] = json!(scene_arr);
+    styled["prop_sheets"] = json!(prop_arr);
+    atomic_write_json(&assets_path, &styled)?;
+
+    // 4. 同步补齐新角色到 voice_casting.json（保留已有角色音色不变）
+    let cast_path = proj_dir.join("drama").join("voice_casting.json");
+    let mut voice_cast = normalize_voice_cast(read_json_opt(&cast_path), &bible, Some(&styled));
+    if let Some(vc_chars) = voice_cast.get_mut("characters").and_then(Value::as_array_mut) {
+        for (cid, seed) in &new_voice_seeds {
+            if let Some(target) = vc_chars.iter_mut().find(|v| v.get("character_id").and_then(Value::as_str) == Some(cid)) {
+                if let Some(lang) = seed.get("language_or_dialect").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    target["dialect_tag"] = json!(lang);
+                    target["language_or_dialect"] = json!(lang);
+                }
+                if let Some(line) = seed.get("audition_line").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    target["voice_samples"]["primary_timbre"]["transcript"] = json!(line);
+                }
+            }
+        }
+    }
+    atomic_write_json(&cast_path, &voice_cast)?;
+
+    // 5. 记录单章出场资产 ID 水位线账本
+    let ledger_path = proj_dir.join("drama").join("archivist_ledger.json");
+    let mut ledger = read_json_opt(&ledger_path).unwrap_or_else(|| json!({"schema_version": "nw-archivist/2.0", "synced_chapters": [], "chapter_appearances": {}}));
+    let mut synced: Vec<u32> = ledger.get("synced_chapters").and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as u32).collect())
+        .unwrap_or_default();
+    if !synced.contains(&chapter_num) {
+        synced.push(chapter_num);
+        synced.sort_unstable();
+    }
+    ledger["synced_chapters"] = json!(synced);
+    ledger["updated_at"] = json!(utc_now_iso());
+    ledger["chapter_appearances"][chapter_num.to_string()] = json!({
+        "present_character_names": delta.get("present_character_names").cloned().unwrap_or_else(|| json!([])),
+        "present_scene_names": delta.get("present_scene_names").cloned().unwrap_or_else(|| json!([])),
+        "present_prop_names": delta.get("present_prop_names").cloned().unwrap_or_else(|| json!([]))
+    });
+    atomic_write_json(&ledger_path, &ledger)?;
+    Ok(())
+}
+
+/// 逐章运行场记 Agent 补齐尚未入账的章节（或强制全量逐章重扫），支持任意百章/千章规模。
+pub async fn sync_project_archivist(
+    app: Option<&AppHandle>,
+    workspace_root: &Path,
+    slug: &str,
+    force_rescan: bool,
+) -> AppResult<ProjectDetail> {
+    let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
+    let all_nums = list_chapter_numbers(&proj_dir);
+    if all_nums.is_empty() {
+        return Err(AppError::invalid("当前项目尚无已落盘章节，无需执行场记清点"));
+    }
+
+    let ledger_path = proj_dir.join("drama").join("archivist_ledger.json");
+    let already_synced: Vec<u32> = if force_rescan {
+        Vec::new()
+    } else {
+        read_json_opt(&ledger_path)
+            .and_then(|d| d.get("synced_chapters").and_then(Value::as_array).cloned())
+            .map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as u32).collect())
+            .unwrap_or_default()
+    };
+
+    let todo: Vec<u32> = all_nums.into_iter().filter(|n| !already_synced.contains(n)).collect();
+    if todo.is_empty() {
+        return get_project_detail(workspace_root, slug);
+    }
+
+    let titles = collect_chapter_titles(&proj_dir);
+    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
+    for (idx, ch_num) in todo.iter().enumerate() {
+        let pct = 10 + (((idx + 1) * 85) / todo.len()) as u8;
+        let t = titles.get(ch_num).cloned().unwrap_or_else(|| format!("第{ch_num}章"));
+        emit_progress(
+            app,
+            slug,
+            "archivist",
+            &format!("🧭 专职场记 Agent 正在清点第 {ch_num} 章《{t}》（{}/{}）人物、换装与道具...", idx + 1, todo.len()),
+            pct,
+        );
+        let text = fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{ch_num:03}.md"))).unwrap_or_default();
+        sync_single_chapter_archivist(&client, &proj_dir, *ch_num, &t, &text).await?;
+    }
+
+    emit_progress(app, slug, "idle", "专职场记已完成逐章人物、换装、独立道具与剧情简要入账！", 100);
+    get_project_detail(workspace_root, slug)
+}

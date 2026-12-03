@@ -1,0 +1,111 @@
+/* panels.css —— 出版级衬线正文阅读排版、黑胶配乐试听台与模态遮罩样式。 */
+
+.studio-shell {
+  display: grid;
+  grid-template-columns: 272px minmax(0, 1fr);
+  height: 100vh;
+  width: 100vw;
+  background-color: var(--studio-bg);
+}
+
+.studio-shell--sidebar-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.studio-sidebar {
+  background-color: var(--studio-sidebar);
+  border-right: 1px solid var(--studio-border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.studio-header {
+  height: 54px;
+  border-bottom: 1px solid var(--studio-border);
+  background-color: var(--studio-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  flex-shrink: 0;
+}
+
+.serif-heading {
+  font-family: var(--font-serif);
+  letter-spacing: -0.01em;
+}
+
+.novel-prose {
+  font-family: var(--font-serif);
+  font-size: 17px;
+  line-height: 1.92;
+  color: var(--studio-text);
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.novel-prose p {
+  margin: 0 0 1.15em;
+  text-indent: 2em;
+  text-align: justify;
+}
+
+.vinyl-card {
+  background-color: var(--studio-vinyl-surface);
+  color: var(--studio-vinyl-text);
+  border-radius: 12px;
+  border: 1px solid var(--studio-border-strong);
+  padding: 16px;
+}
+
+.vinyl-disc {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: radial-gradient(
+    circle,
+    #d8b26e 0%,
+    #d8b26e 18%,
+    #111318 20%,
+    #252932 46%,
+    #111318 72%,
+    #2b303b 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  flex-shrink: 0;
+}
+
+.neutral-gray-swatch {
+  background-color: #808080;
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background-color: rgba(12, 14, 18, 0.48);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.progress-track {
+  height: 3px;
+  width: 100%;
+  background-color: var(--studio-elevated);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background-color: var(--studio-accent);
+  transition: width 240ms var(--ease-out-Quint);
+}

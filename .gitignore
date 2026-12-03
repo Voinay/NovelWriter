@@ -1,0 +1,39 @@
+# Secrets & Local Credentials (NEVER commit)
+.env
+.env.*
+!.env.example
+desktop_settings.json
+*.pem
+*.key
+
+# Local user novels, exports, logs & drafts
+projects/
+exports/
+prototype/
+test/
+docs/archive/
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+
+# Node / Vite / Tauri
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

@@ -1,0 +1,119 @@
+/**
+ * AssetsStudioPanel.tsx —— 工作区 ④「角色·道具·声乐设定中心」主容器。
+ *
+ * 独立于特定下游导出工具，集中管理与编辑作品的人物造型、场景道具、三通道角色音色与配乐词曲。
+ */
+
+import React, { useState } from "react";
+
+import { BookMarked, Clapperboard, Compass, Mic, Music, Sparkles, Users } from "lucide-react";
+
+import { BgmStudioEditor } from "./BgmStudioEditor";
+import { CharacterSheetEditor } from "./CharacterSheetEditor";
+import { ScenePropEditor } from "./ScenePropEditor";
+import { VoiceStudioEditor } from "./VoiceStudioEditor";
+
+import { useI18n } from "../../i18n";
+import { useStudioStore } from "../../store/useStudioStore";
+
+type AssetTab = "characters" | "scenes_props" | "voices" | "bgm";
+
+export const AssetsStudioPanel: React.FC = () => {
+  const activeDetail = useStudioStore((s) => s.activeDetail);
+  const busyLabel = useStudioStore((s) => s.busyLabel);
+  const triggerSyncArchivist = useStudioStore((s) => s.triggerSyncArchivist);
+  const triggerCompileDrama = useStudioStore((s) => s.triggerCompileDrama);
+  const setBibleDrawerOpen = useStudioStore((s) => s.setBibleDrawerOpen);
+  const { t } = useI18n();
+
+  const [tab, setTab] = useState<AssetTab>("characters");
+
+  if (!activeDetail) {
+    return (
+      <div className="h-full flex items-center justify-center text-sm text-[var(--studio-text-muted)]">
+        请先在左侧书架选择一部作品。
+      </div>
+    );
+  }
+
+  const charCount = activeDetail.styledAssets.character_sheets.length;
+  const spCount =
+    activeDetail.styledAssets.scene_sheets.length +
+    activeDetail.styledAssets.prop_sheets.length;
+  const voiceCount = activeDetail.voiceCast.characters.length;
+  const bgmCount = activeDetail.musicPack?.directions.length ?? 0;
+
+  return (
+    <div className="ui-scroll h-full p-6">
+      <div className="max-w-6xl mx-auto space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="serif-heading text-xl font-bold m-0">
+              {t(
+                `《${activeDetail.overview.seriesTitle}》 · 角色、场景道具与声乐设定中心`,
+                `${activeDetail.overview.seriesTitle} · Cast, Props, Voices & BGM`,
+              )}
+            </h1>
+            <p className="m-0 mt-1 text-xs text-[var(--studio-text-secondary)]">
+              {t(
+                "全部视觉提示词、#808080 灰底尺寸、多语种自建音色库、参考声纹与主题曲歌词均可在此微调保存。",
+                "Edit character sheets, #808080 atomic props, multilingual custom voices, and BGM packs.",
+              )}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setBibleDrawerOpen(true)} className="ui-btn text-xs">
+              <BookMarked className="w-3.5 h-3.5" />
+              <span>{t("改原著设定与规则", "Edit Bible")}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={Boolean(busyLabel) || activeDetail.chapterIndex.length === 0}
+              onClick={() => void triggerSyncArchivist(false)}
+              className="ui-btn text-xs"
+            >
+              <Compass className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
+              <span>{t("🧭 专职场记逐章补全角色/道具", "🧭 Sync Chapter Archivist")}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={Boolean(busyLabel) || activeDetail.chapterIndex.length === 0}
+              onClick={() => void triggerCompileDrama()}
+              className="ui-btn ui-btn--primary text-xs"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{t("✨ AI 生成/刷新全剧声画设定", "✨ Compile Full Drama Pack")}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="ui-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === "characters"} onClick={() => setTab("characters")} className="ui-tab">
+            <Users className="w-3.5 h-3.5" />
+            <span>{t(`角色造型与换装 (${charCount})`, `Characters (${charCount})`)}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "scenes_props"} onClick={() => setTab("scenes_props")} className="ui-tab">
+            <Clapperboard className="w-3.5 h-3.5" />
+            <span>{t(`场景与 #808080 道具 (${spCount})`, `Scenes & Props (${spCount})`)}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "voices"} onClick={() => setTab("voices")} className="ui-tab">
+            <Mic className="w-3.5 h-3.5" />
+            <span>{t(`多语种音色与自建库 (${voiceCount})`, `Voices & Custom Lib (${voiceCount})`)}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "bgm"} onClick={() => setTab("bgm")} className="ui-tab">
+            <Music className="w-3.5 h-3.5" />
+            <span>{t(`双方向 BGM 与主题曲 (${bgmCount})`, `BGM & Songs (${bgmCount})`)}</span>
+          </button>
+        </div>
+
+        {tab === "characters" && <CharacterSheetEditor />}
+        {tab === "scenes_props" && <ScenePropEditor />}
+        {tab === "voices" && <VoiceStudioEditor />}
+        {tab === "bgm" && <BgmStudioEditor />}
+      </div>
+    </div>
+  );
+};

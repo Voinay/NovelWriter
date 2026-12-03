@@ -1,0 +1,221 @@
+/* ui-kit.css —— 通用控件原子类（按钮、卡片、输入框、胶囊徽标、页签与滚动容器）。
+ * 对齐 AI-Canvas `ui-*` 体系与减少动态效果无障碍保护。
+ */
+
+.ui-scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--studio-border-strong) transparent;
+}
+
+.ui-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ui-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--studio-border-strong);
+  border-radius: 999px;
+}
+
+.studio-page-scroll {
+  overflow-y: scroll;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  scrollbar-color: var(--studio-border-strong) var(--studio-elevated);
+}
+
+.studio-page-scroll::-webkit-scrollbar {
+  width: 9px;
+}
+
+.studio-page-scroll::-webkit-scrollbar-track {
+  background-color: var(--studio-elevated);
+  border-left: 1px solid var(--studio-border);
+}
+
+.studio-page-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--studio-border-strong);
+  border-radius: 999px;
+  border: 2px solid var(--studio-elevated);
+}
+
+.studio-page-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--studio-text-muted);
+}
+
+.ui-card {
+  background-color: var(--studio-surface);
+  border: 1px solid var(--studio-border);
+  border-radius: 10px;
+}
+
+.ui-card--interactive {
+  transition:
+    border-color 180ms var(--ease-out-Quint),
+    background-color 180ms var(--ease-out-Quint),
+    transform 160ms var(--ease-out-Quint);
+}
+
+.ui-card--interactive:hover {
+  border-color: var(--studio-border-strong);
+}
+
+.ui-card--selected {
+  border-color: var(--studio-accent);
+  background-color: var(--studio-accent-soft);
+}
+
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+  border: 1px solid var(--studio-border);
+  background-color: var(--studio-surface);
+  color: var(--studio-text);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    transform 150ms var(--ease-out-Quint),
+    background-color 150ms var(--ease-out-Quint),
+    border-color 150ms var(--ease-out-Quint);
+}
+
+.ui-btn:hover:not(:disabled) {
+  background-color: var(--studio-elevated);
+  border-color: var(--studio-border-strong);
+}
+
+.ui-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.ui-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ui-btn--primary {
+  background-color: var(--studio-accent);
+  border-color: var(--studio-accent);
+  color: var(--studio-accent-contrast);
+}
+
+.ui-btn--primary:hover:not(:disabled) {
+  background-color: var(--studio-accent-hover);
+  border-color: var(--studio-accent-hover);
+}
+
+.ui-btn--ghost {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--studio-text-secondary);
+}
+
+.ui-btn--ghost:hover:not(:disabled) {
+  background-color: var(--studio-elevated);
+  border-color: transparent;
+  color: var(--studio-text);
+}
+
+.ui-input,
+.ui-textarea,
+.ui-select {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--studio-border);
+  background-color: var(--studio-surface);
+  color: var(--studio-text);
+  padding: 8px 11px;
+  font-size: 13.5px;
+  outline: none;
+  transition: border-color 150ms var(--ease-out-Quint);
+}
+
+.ui-input:focus,
+.ui-textarea:focus,
+.ui-select:focus {
+  border-color: var(--studio-accent);
+}
+
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background-color: var(--studio-elevated);
+  color: var(--studio-text-secondary);
+}
+
+.ui-badge--accent {
+  background-color: var(--studio-accent-soft);
+  color: var(--studio-accent);
+}
+
+.ui-badge--success {
+  background-color: var(--studio-success-soft);
+  color: var(--studio-success);
+}
+
+.ui-badge--warn {
+  background-color: var(--studio-warn-soft);
+  color: var(--studio-warn);
+}
+
+.ui-badge--danger {
+  background-color: var(--studio-danger-soft);
+  color: var(--studio-danger);
+}
+
+.ui-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background-color: var(--studio-elevated);
+  border: 1px solid var(--studio-border);
+}
+
+.ui-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border: none;
+  background: transparent;
+  color: var(--studio-text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--ease-out-Quint),
+    color 150ms var(--ease-out-Quint);
+}
+
+.ui-tab[aria-selected="true"] {
+  background-color: var(--studio-surface);
+  color: var(--studio-accent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-btn,
+  .ui-card--interactive,
+  .ui-tab,
+  .ui-input,
+  .ui-textarea {
+    transition: none;
+  }
+}
