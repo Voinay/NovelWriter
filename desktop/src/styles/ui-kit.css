@@ -88,6 +88,14 @@
     border-color 150ms var(--ease-out-Quint);
 }
 
+.ui-btn--sm {
+  min-height: 26px;
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .ui-btn:hover:not(:disabled) {
   background-color: var(--studio-elevated);
   border-color: var(--studio-border-strong);
