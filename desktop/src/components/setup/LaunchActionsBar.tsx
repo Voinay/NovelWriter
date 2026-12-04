@@ -98,11 +98,11 @@ export const LaunchActionsBar: React.FC<LaunchActionsBarProps> = ({
               )}
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex gap-1.5">
             <select
               value={expressCount}
               onChange={(e) => onExpressCountChange(Number(e.target.value))}
-              className="ui-select w-28 text-xs"
+              className="ui-select min-w-0 flex-1 whitespace-nowrap"
               aria-label={t("直出章数", "Chapters to write")}
             >
               <option value={1}>{t("连写 1 章", "1 Ch")}</option>
@@ -114,7 +114,7 @@ export const LaunchActionsBar: React.FC<LaunchActionsBarProps> = ({
               type="button"
               disabled={disabled}
               onClick={onExpressWrite}
-              className="ui-btn flex-1 justify-center text-xs"
+              className="ui-btn ui-btn--sm shrink-0"
             >
               <Zap className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
               <span>{t("直接开写", "Write Now")}</span>
