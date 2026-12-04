@@ -1,7 +1,7 @@
 //! 剧本分镜、三通道音色创建、视觉资产与双轨导出 IPC 命令集 —— 100% 返回 `IpcResponse<T>`。
 
 use serde_json::Value;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::drama::archivist::sync_project_archivist;
 use crate::drama::asset_stylist::save_styled_assets_doc;
@@ -22,9 +22,10 @@ use crate::files::archive_nodes::AiCanvasExportOptions;
 use crate::files::general_export::{
     export_general_standard_pack, GeneralExportOptions, GeneralExportReceipt,
 };
-use crate::files::project_archive::{export_ai_canvas_bundle, reveal_or_open_export, ExportBundleReceipt};
+use crate::files::project_archive::{export_ai_canvas_bundle_for_desktop, reveal_or_open_export, ExportBundleReceipt};
+use crate::files::project_archive::sync_delivery::{self, SyncReceipt, SyncTarget, SyncTicket};
 use crate::novel::detail::ProjectDetail;
-use crate::response::IpcResponse;
+use crate::response::{AppError, IpcResponse};
 use crate::security::path_policy::ensure_trusted_window;
 use crate::StudioAppState;
 
@@ -186,8 +187,61 @@ pub fn export_bundle_cmd(
     options: Option<AiCanvasExportOptions>,
 ) -> IpcResponse<ExportBundleReceipt> {
     IpcResponse::from_result(
-        ensure_trusted_window(&window).and_then(|_| export_ai_canvas_bundle(&state.root(), &slug, options)),
+        ensure_trusted_window(&window).and_then(|_| {
+            let data = window.path().data_dir().ok();
+            export_ai_canvas_bundle_for_desktop(&state.root(), &slug, options, data.as_deref())
+        }),
     )
+}
+
+/// 查询作品在同一用户的 AI Canvas 中是否已有唯一关联。
+#[tauri::command]
+pub async fn ai_canvas_sync_target_cmd(
+    window: WebviewWindow,
+    slug: String,
+) -> IpcResponse<Option<SyncTarget>> {
+    let result = async {
+        ensure_trusted_window(&window)?;
+        let data = window.path().data_dir().map_err(|_| AppError::io("无法定位本机同步目录"))?;
+        let root = window.state::<StudioAppState>().root();
+        tauri::async_runtime::spawn_blocking(move || sync_delivery::target(&root, &data, &slug)).await
+            .map_err(|_| AppError::io("读取 AI Canvas 关联失败"))?
+    }.await;
+    IpcResponse::from_result(result)
+}
+
+/// 将当前已保存的作品交付给先前关联的 AI Canvas 项目。
+#[tauri::command]
+pub async fn ai_canvas_sync_start_cmd(
+    window: WebviewWindow,
+    slug: String,
+    project_id: String,
+    lineage_id: String,
+    options: Option<AiCanvasExportOptions>,
+) -> IpcResponse<SyncTicket> {
+    let result = async {
+        ensure_trusted_window(&window)?;
+        let data = window.path().data_dir().map_err(|_| AppError::io("无法定位本机同步目录"))?;
+        let root = window.state::<StudioAppState>().root();
+        tauri::async_runtime::spawn_blocking(move || sync_delivery::start(&root, &data, &slug, &lineage_id, &project_id, options)).await
+            .map_err(|_| AppError::io("发送 AI Canvas 同步请求失败"))?
+    }.await;
+    IpcResponse::from_result(result)
+}
+
+/// 读取 AI Canvas 对这一次同步请求的回执。
+#[tauri::command]
+pub async fn ai_canvas_sync_receipt_cmd(
+    window: WebviewWindow,
+    request_id: String,
+) -> IpcResponse<Option<SyncReceipt>> {
+    let result = async {
+        ensure_trusted_window(&window)?;
+        let data = window.path().data_dir().map_err(|_| AppError::io("无法定位本机同步目录"))?;
+        tauri::async_runtime::spawn_blocking(move || sync_delivery::receipt(&data, &request_id)).await
+            .map_err(|_| AppError::io("读取 AI Canvas 同步回执失败"))?
+    }.await;
+    IpcResponse::from_result(result)
 }
 
 /// 在 Finder 中定位导出目录/文件，或直接唤起 AI-Canvas 打开。

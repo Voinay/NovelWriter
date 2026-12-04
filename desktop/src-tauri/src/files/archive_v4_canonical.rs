@@ -5,7 +5,7 @@
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::files::archive_v4_refs::populate_snapshot_references_v2;
 
@@ -305,8 +305,10 @@ pub fn build_exchange_bundle_v2(
         "adapterVersion": "project-model-1",
         "snapshot": snapshot
     });
+    let mut physical_media = HashSet::new();
     let bundle_files: Vec<Value> = files
         .iter()
+        .filter(|file| physical_media.insert(file.media_id.as_str()))
         .map(|f| json!({"mediaId": f.media_id, "archivePath": format!("assets/{}", f.relative_path)}))
         .collect();
 

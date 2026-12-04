@@ -6,13 +6,20 @@
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 
 use crate::drama::shotlist_compiler::sha256_hex;
 use crate::files::archive_assets::BuiltDramaAssets;
 use crate::files::archive_nodes::{build_episode_canvas, AiCanvasExportOptions};
 use crate::files::archive_v4_canonical::{build_exchange_bundle_v2, V4FileEntry};
 use crate::files::story_graph::{build_episode_roster_and_creative, build_valid_story_graph};
+use crate::response::{AppError, AppResult};
+
+#[path = "archive_v4_history.rs"]
+pub(super) mod history;
+#[path = "archive_v4_projection.rs"]
+mod projection;
+pub(super) use projection::V4ExportContext;
 
 /// 单个待写入 `tar.gz` 的顶层 JSON 条目与预计算摘要。
 pub struct V4ArchiveEntry {
@@ -25,6 +32,7 @@ pub struct BuiltV4Package {
     pub json_entries: Vec<V4ArchiveEntry>,
     pub asset_files: Vec<(String, Vec<u8>)>,
     pub episode_count: usize,
+    pub exchange: Value,
 }
 
 fn collect_valid_asset_ids(drama_lib: &Value) -> HashSet<String> {
@@ -106,7 +114,7 @@ fn build_cast_setup_row_for_ep1(styled_assets: &Value) -> Vec<Value> {
 
 /// 构建完整通过 `readProjectArchiveV4` 校验的 `formatVersion: 4` 新结构归档包数据。
 #[allow(clippy::too_many_arguments)]
-pub fn build_v4_project_package(
+pub(super) fn build_v4_project_package(
     clean_slug: &str,
     series_title: &str,
     original_work: &str,
@@ -116,10 +124,10 @@ pub fn build_v4_project_package(
     built_assets: &BuiltDramaAssets,
     opts: &AiCanvasExportOptions,
     ts: u64,
-) -> BuiltV4Package {
-    let series_id = format!("series-{clean_slug}");
+    context: &V4ExportContext<'_>,
+) -> AppResult<BuiltV4Package> {
+    let series_id = context.project_id;
     let package_id = format!("pkg-{clean_slug}-{ts}");
-    let lineage_id = format!("lineage-{clean_slug}");
     let drama_re = Regex::new(r"@drama\{([^:{}]+):([^}]*)\}").unwrap();
 
     let mut clean_lib = sanitize_for_v4(&built_assets.drama_library, &HashSet::new(), &drama_re);
@@ -147,26 +155,28 @@ pub fn build_v4_project_package(
             }
         }
     }
+    context.stabilize_asset_times(&mut clean_lib);
     let valid_assets = collect_valid_asset_ids(&clean_lib);
 
     let mut asset_files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut v4_files: Vec<V4FileEntry> = Vec::new();
     let mut media_by_id: HashMap<String, Value> = HashMap::new();
 
+    let previous_file_ids = context.previous_file_ids();
     let mut register_file = |rel_path: &str, bytes: Vec<u8>, ext: &str, kind: &str| {
         let sha = format!("{:x}", Sha256::digest(&bytes));
         let media_id = format!("{sha}_{ext}");
-        media_by_id.entry(media_id.clone()).or_insert_with(|| {
-            json!({"id": media_id, "kind": kind, "extension": ext, "bytes": bytes.len(), "sha256": sha})
-        });
-        let fid = format!("file_{:03}", v4_files.len() + 1);
+        if let Entry::Vacant(media) = media_by_id.entry(media_id.clone()) {
+            media.insert(json!({"id": media_id, "kind": kind, "extension": ext, "bytes": bytes.len(), "sha256": sha}));
+            asset_files.push((format!("assets/{rel_path}"), bytes));
+        }
         v4_files.push(V4FileEntry {
-            id: fid,
+            id: previous_file_ids.get(rel_path).map(|id| (*id).to_owned())
+                .unwrap_or_else(|| format!("file-{}", sha256_hex(rel_path))),
             root_ref: "shared".into(),
             relative_path: rel_path.to_string(),
             media_id,
         });
-        asset_files.push((format!("assets/{rel_path}"), bytes));
     };
 
     register_file("manuscripts/原文.txt", original_work.as_bytes().to_vec(), "txt", "file");
@@ -203,7 +213,7 @@ pub fn build_v4_project_package(
         combined_scripts.push(script.clone());
 
         let (raw_roster, creative) = build_episode_roster_and_creative(
-            ep_num, &ep_title, &ep_outline, &script, target_dur, &clean_lib, ts,
+            ep_num, &ep_title, &ep_outline, &script, target_dur, &clean_lib, context.content_time,
         );
         let roster = sanitize_for_v4(&raw_roster, &valid_assets, &drama_re);
         let (mut ep_nodes, ep_edges) = build_episode_canvas(ep, &ep_id, music_pack, ep_num, opts);
@@ -253,7 +263,7 @@ pub fn build_v4_project_package(
         sg_ep_tuples.push((ep_id, ep_num, ep_title, ep_outline, script));
     }
 
-    let story_graph = build_valid_story_graph(&series_id, &clean_lib, &sg_ep_tuples);
+    let story_graph = build_valid_story_graph(series_id, &clean_lib, &sg_ep_tuples);
     let visual_style = styled.get("visual_style_anchor").and_then(Value::as_str).unwrap_or("高质感电影光影");
 
     let v4_project = json!({
@@ -286,7 +296,7 @@ pub fn build_v4_project_package(
                 "originalWork": {
                     "fileName": "原文.txt",
                     "relativePath": "manuscripts/原文.txt",
-                    "addedAt": ts
+                    "addedAt": context.content_time
                 },
                 "script": sanitize_for_v4(&json!(combined_scripts.join("\n\n====================\n\n")), &valid_assets, &drama_re),
                 "storyGraph": story_graph,
@@ -297,16 +307,18 @@ pub fn build_v4_project_package(
     });
 
     let media_vec: Vec<Value> = media_by_id.into_values().collect();
-    let v4_exchange = build_exchange_bundle_v2(
+    let mut exchange = history::extend(build_exchange_bundle_v2(
         &package_id,
-        &lineage_id,
+        context.lineage_id,
         &v4_project,
         &v4_episodes,
         &v4_canvases,
         &v4_contents,
         media_vec,
         &v4_files,
-    );
+    ), context.previous_exchange)?;
+    let package_id = format!("pkg-{}-{ts}", exchange["head"]["revisionId"].as_str().expect("已校验的修订编号"));
+    exchange["packageId"] = json!(package_id);
 
     let episodes_val = json!(v4_episodes);
     let canvases_val = json!(v4_canvases);
@@ -315,12 +327,12 @@ pub fn build_v4_project_package(
         ("episodes.json", &episodes_val),
         ("canvases.json", &canvases_val),
         ("contents.json", &v4_contents),
-        ("exchange.json", &v4_exchange),
+        ("exchange.json", &exchange),
     ];
     let mut body_entries = Vec::new();
     let mut manifest_entries = Vec::new();
     for (p, val) in raw_pairs {
-        let bytes = serde_json::to_vec_pretty(val).unwrap_or_default();
+        let bytes = serde_json::to_vec(val).map_err(|err| AppError::archive(err.to_string()))?;
         manifest_entries.push(json!({ "path": p, "bytes": bytes.len(), "sha256": format!("{:x}", Sha256::digest(&bytes)) }));
         body_entries.push(V4ArchiveEntry { path: p.to_string(), bytes });
     }
@@ -331,8 +343,8 @@ pub fn build_v4_project_package(
     });
     let mut json_entries = vec![V4ArchiveEntry {
         path: "manifest.json".into(),
-        bytes: serde_json::to_vec_pretty(&manifest).unwrap_or_default(),
+        bytes: serde_json::to_vec(&manifest).map_err(|err| AppError::archive(err.to_string()))?,
     }];
     json_entries.extend(body_entries);
-    BuiltV4Package { json_entries, asset_files, episode_count: v4_episodes.len() }
+    Ok(BuiltV4Package { json_entries, asset_files, episode_count: v4_episodes.len(), exchange })
 }

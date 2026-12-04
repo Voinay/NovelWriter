@@ -82,6 +82,9 @@ pub fn run() {
             commands::drama_cmds::preview_character_voice_cmd,
             commands::drama_cmds::export_general_pack_cmd,
             commands::drama_cmds::export_bundle_cmd,
+            commands::drama_cmds::ai_canvas_sync_target_cmd,
+            commands::drama_cmds::ai_canvas_sync_start_cmd,
+            commands::drama_cmds::ai_canvas_sync_receipt_cmd,
             commands::drama_cmds::reveal_export_cmd,
         ])
         .run(tauri::generate_context!())

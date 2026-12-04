@@ -32,6 +32,7 @@ import type {
   VoiceCatalogBundle,
   VoicePreviewResult,
 } from "../types";
+import type { AiCanvasSyncReceipt, AiCanvasSyncTarget } from "../types/novel";
 
 export function fetchStudioSettings() {
   return callIpc<MaskedSettingsView>("get_studio_settings");
@@ -192,6 +193,20 @@ export function exportGeneralPack(slug: string, options: GeneralExportOptions) {
 
 export function exportAiCanvasBundle(slug: string, options?: AiCanvasExportOptions) {
   return callIpc<ExportBundleReceipt>("export_bundle_cmd", { slug, options });
+}
+
+export function getAiCanvasSyncTarget(slug: string) {
+  return callIpc<AiCanvasSyncTarget | null>("ai_canvas_sync_target_cmd", { slug });
+}
+
+export function syncToAiCanvas(slug: string, options: AiCanvasExportOptions, target: AiCanvasSyncTarget) {
+  return callIpc<{ requestId: string }>("ai_canvas_sync_start_cmd", {
+    slug, options, projectId: target.projectId, lineageId: target.lineageId,
+  });
+}
+
+export function getAiCanvasSyncReceipt(requestId: string) {
+  return callIpc<AiCanvasSyncReceipt | null>("ai_canvas_sync_receipt_cmd", { requestId });
 }
 
 export function revealOrOpenExport(targetPath: string, openDirectly: boolean) {
