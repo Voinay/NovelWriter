@@ -9,7 +9,6 @@
 import React, { useState } from "react";
 
 import {
-  ExternalLink,
   FolderOpen,
   FolderOutput,
   PackageCheck,
@@ -255,24 +254,14 @@ export const ExportHubPanel: React.FC = () => {
             </button>
 
             {aicanvasPath && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleOpenPath(aicanvasPath, false)}
-                  className="ui-btn"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  <span>在 Finder 定位归档包</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleOpenPath(aicanvasPath, true)}
-                  className="ui-btn"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>直接唤起 AI-Canvas 打开</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => void handleOpenPath(aicanvasPath, false)}
+                className="ui-btn"
+              >
+                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{t("定位归档包", "Show archive in file manager")}</span>
+              </button>
             )}
           </div>
 
