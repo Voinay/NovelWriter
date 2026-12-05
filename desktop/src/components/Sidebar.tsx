@@ -9,7 +9,6 @@ import {
   Compass,
   FolderKanban,
   GitBranch,
-  PanelLeftClose,
   Pencil,
   Plus,
   RefreshCw,
@@ -194,7 +193,6 @@ export const Sidebar: React.FC = () => {
   const setForkModalOpen = useStudioStore((s) => s.setForkModalOpen);
   const setBibleDrawerOpen = useStudioStore((s) => s.setBibleDrawerOpen);
   const triggerSyncArchivist = useStudioStore((s) => s.triggerSyncArchivist);
-  const toggleBookshelf = useStudioStore((s) => s.toggleBookshelf);
   const { t, contentLangBadge } = useI18n();
 
   const chapterCount = activeDetail?.chapterIndex.length ?? 0;
@@ -204,15 +202,15 @@ export const Sidebar: React.FC = () => {
   return (
     <aside className="studio-sidebar p-3 gap-3">
       <div className="flex items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold uppercase tracking-wider text-[var(--studio-text-secondary)]">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--studio-text-secondary)]">
           <FolderKanban className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">{t(`书架 (${projects.length})`, `Shelf (${projects.length})`)}</span>
+          <span className="truncate">{t(`作品书架 (${projects.length})`, `Bookshelf (${projects.length})`)}</span>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => void refreshProjects()}
-            className="ui-btn ui-btn--ghost p-1.5"
+            className="ui-btn ui-btn--sm ui-btn--ghost"
             title={t("刷新本地项目目录", "Refresh project directory")}
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -220,20 +218,11 @@ export const Sidebar: React.FC = () => {
           <button
             type="button"
             onClick={startNewProjectDraft}
-            className="ui-btn ui-btn--primary py-1 px-2.5 text-xs"
+            className="ui-btn ui-btn--sm ui-btn--primary"
             title={t("新建多语种小说或导入原稿", "Create new multilingual novel or import")}
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
             <span>{t("新书", "New")}</span>
-          </button>
-          <button
-            type="button"
-            onClick={toggleBookshelf}
-            className="ui-btn ui-btn--ghost p-1.5"
-            title={t("收起左侧作品书架", "Collapse bookshelf sidebar")}
-            aria-label={t("收起左侧作品书架", "Collapse bookshelf sidebar")}
-          >
-            <PanelLeftClose className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>

@@ -13,11 +13,13 @@ import {
   FolderOpen,
   FolderOutput,
   PackageCheck,
+  RefreshCw,
 } from "lucide-react";
 
 import { useI18n } from "../../i18n";
 import { revealOrOpenExport } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
+import { useAiCanvasSync } from "./useAiCanvasSync";
 
 import type { AiCanvasExportOptions, GeneralExportOptions } from "../../types";
 
@@ -30,6 +32,7 @@ export const ExportHubPanel: React.FC = () => {
   const triggerExportBundle = useStudioStore((s) => s.triggerExportBundle);
   const pushToast = useStudioStore((s) => s.pushToast);
   const { t } = useI18n();
+  const sync = useAiCanvasSync(activeDetail?.overview.slug);
 
   const [genOpts, setGenOpts] = useState<GeneralExportOptions>({
     includeNovel: true,
@@ -61,6 +64,15 @@ export const ExportHubPanel: React.FC = () => {
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const receipt = sync.delivery?.receipt;
+  const syncStatus = {
+    needsReview: t("请在 AI Canvas 确认改动", "Review changes in AI Canvas"),
+    applied: t("已同步到 AI Canvas", "Synced to AI Canvas"),
+    noChanges: t("画布已是最新版本", "Canvas is up to date"),
+    rejected: t("AI Canvas 未能应用更新", "AI Canvas could not apply the update"),
+    cancelled: t("已取消同步", "Sync cancelled"),
   };
 
   return (
@@ -165,7 +177,10 @@ export const ExportHubPanel: React.FC = () => {
           </div>
 
           <p className="m-0 text-xs text-[var(--studio-text-secondary)] leading-relaxed">
-            专为 `AI-Canvas-tauri` 定制的原生 `formatVersion: 2` 归档。在 AI-Canvas 启动页导入 `.aicanvas` 后，将自动创建整部多集工程、挂载全部角色（含已上传的主音色参考音频）、#808080 道具、四视图场景，并在每集画布预连好分镜表、视频生成块与配乐节点。
+            {t(
+              "首次使用时打包 .aicanvas，再在 AI Canvas 项目库选择「关联 NovelWriter」。已关联的作品可在这里直接同步。",
+              "For the first transfer, build the .aicanvas archive and choose Link NovelWriter in the AI Canvas project library. Linked projects can sync directly from here.",
+            )}
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
@@ -219,11 +234,21 @@ export const ExportHubPanel: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
+            {sync.target && (
+              <button type="button" className="ui-btn ui-btn--primary"
+                disabled={Boolean(busyLabel) || sync.submitting || sync.pending}
+                onClick={() => void sync.start(aiOpts).catch((err) => {
+                  pushToast("error", err instanceof Error ? err.message : String(err));
+                })}>
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                <span>{sync.submitting ? t("正在提交…", "Sending…") : t("同步到 AI Canvas", "Sync to AI Canvas")}</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={Boolean(busyLabel)}
               onClick={() => void triggerExportBundle(aiOpts)}
-              className="ui-btn ui-btn--primary"
+              className={sync.target ? "ui-btn" : "ui-btn ui-btn--primary"}
             >
               <PackageCheck className="w-4 h-4" />
               <span>🚀 打包生成 .aicanvas + .aicassets</span>
@@ -250,6 +275,14 @@ export const ExportHubPanel: React.FC = () => {
               </>
             )}
           </div>
+
+          {sync.target && (
+            <p className="m-0 text-xs text-[var(--studio-text-secondary)]" role="status">
+              {sync.target.projectName}
+              {sync.delivery && <> · {receipt ? syncStatus[receipt.status] : t("待 AI Canvas 接收", "Waiting for AI Canvas")}</>}
+              {receipt?.message && <> · {receipt.message}</>}
+            </p>
+          )}
 
           {lastExportReceipt && (
             <div className="p-3 rounded-lg bg-[var(--studio-elevated)] text-xs space-y-1 font-mono">

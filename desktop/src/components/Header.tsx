@@ -45,6 +45,8 @@ const STAGE_ITEMS: Array<{
   { id: "export", zh: "⑥ 导出", zhFull: "⑥ 导出中心", en: "⑥ Export", enFull: "⑥ Export Hub", shortcut: "⌘6", Icon: FolderOutput },
 ];
 
+const headerLabelClass = "hidden @[1360px]/studio-header:inline";
+
 export const Header: React.FC = () => {
   const activeStage = useStudioStore((s) => s.activeStage);
   const setActiveStage = useStudioStore((s) => s.setActiveStage);
@@ -84,13 +86,13 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <header className="shrink-0">
+    <header className="@container/studio-header shrink-0">
       <div className="studio-header gap-2">
-        <div className="flex items-center gap-2 min-w-0 shrink">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={toggleBookshelf}
-            className="ui-btn ui-btn--ghost p-1.5"
+            className="ui-btn ui-btn--ghost shrink-0 p-1.5"
             title={showBookshelf ? t("收起作品书架", "Collapse bookshelf") : t("展开作品书架", "Expand bookshelf")}
             aria-label={showBookshelf ? t("收起作品书架", "Collapse bookshelf") : t("展开作品书架", "Expand bookshelf")}
           >
@@ -100,8 +102,8 @@ export const Header: React.FC = () => {
               <PanelLeftOpen className="w-4 h-4 text-[var(--studio-accent)]" />
             )}
           </button>
-          <span className="serif-heading text-sm font-bold tracking-tight whitespace-nowrap hidden xl:inline">
-            NovelWriter
+          <span className={`serif-heading whitespace-nowrap text-sm font-bold tracking-tight ${renaming ? "truncate" : "shrink-0"}`}>
+            NovelWriter Studio
           </span>
           {overview &&
             (renaming ? (
@@ -110,7 +112,7 @@ export const Header: React.FC = () => {
                   ev.preventDefault();
                   void handleCommitTitle();
                 }}
-                className="flex items-center gap-1"
+                className="flex min-w-0 items-center gap-1"
               >
                 <input
                   type="text"
@@ -123,12 +125,12 @@ export const Header: React.FC = () => {
                     if (e.key === "Escape") setRenaming(false);
                   }}
                   aria-label={t("修改当前作品书名", "Rename current book title")}
-                  className="ui-input py-0.5 px-2 text-xs w-40"
+                  className="ui-input min-w-0 py-0.5 px-2 text-xs w-40"
                 />
                 <button
                   type="submit"
                   disabled={savingTitle}
-                  className="ui-btn ui-btn--primary p-1"
+                  className="ui-btn ui-btn--primary shrink-0 p-1"
                   title={t("保存书名", "Save title")}
                 >
                   <Check className="w-3 h-3" />
@@ -137,7 +139,7 @@ export const Header: React.FC = () => {
                   type="button"
                   disabled={savingTitle}
                   onClick={() => setRenaming(false)}
-                  className="ui-btn ui-btn--ghost p-1"
+                  className="ui-btn ui-btn--ghost shrink-0 p-1"
                   title={t("取消", "Cancel")}
                 >
                   <X className="w-3 h-3" />
@@ -150,7 +152,7 @@ export const Header: React.FC = () => {
                   setDraftTitle(overview.seriesTitle);
                   setRenaming(true);
                 }}
-                className="ui-badge ui-badge--accent border-0 cursor-pointer hover:opacity-90 max-w-36"
+                className="ui-badge ui-badge--accent min-w-0 max-w-44 border-0 cursor-pointer hover:opacity-90"
                 title={t("点击直接修改作品书名", "Click to rename book title")}
               >
                 <span className="truncate">
@@ -160,7 +162,7 @@ export const Header: React.FC = () => {
               </button>
             ))}
           {overview?.contentLanguage && overview.contentLanguage !== "zh-CN" && (
-            <span className="ui-badge">{contentLangBadge(overview.contentLanguage)}</span>
+            <span className="ui-badge shrink-0 whitespace-nowrap">{contentLangBadge(overview.contentLanguage)}</span>
           )}
         </div>
 
@@ -172,25 +174,27 @@ export const Header: React.FC = () => {
               role="tab"
               aria-selected={activeStage === id}
               onClick={() => setActiveStage(id)}
-              className="ui-tab"
+              className="ui-tab justify-center whitespace-nowrap"
+              aria-label={t(zhFull, enFull)}
               title={`${t(zhFull, enFull)} (${shortcut})`}
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span>{t(zh, en)}</span>
+              <span className={headerLabelClass}>{t(zh, en)}</span>
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           {activeDetail && (
             <button
               type="button"
               onClick={() => setBibleDrawerOpen(true)}
               className={`ui-btn px-2.5 py-1.5 text-xs ${bibleUpdatedHint ? "ui-btn--primary" : ""}`}
+              aria-label={t("设定与规则", "Story Bible")}
               title={t("随时修改创作语种、人物、道具与防吃书规则 (⌘B)", "Edit language, cast, props & rules anytime (⌘B)")}
             >
               <BookMarked className="w-3.5 h-3.5 shrink-0" />
-              <span>{t("设定规则", "Bible")}</span>
+              <span className={headerLabelClass}>{t("设定规则", "Bible")}</span>
             </button>
           )}
 
@@ -198,10 +202,11 @@ export const Header: React.FC = () => {
             type="button"
             onClick={toggleUiLang}
             className="ui-btn text-xs px-2 py-1.5"
+            aria-label={t("切换软件界面语言", "Switch UI language")}
             title={t("切换软件界面语言（不影响小说创作语种）", "Switch UI language (independent of novel output language)")}
           >
             <Globe className="w-3.5 h-3.5 text-[var(--studio-accent)] shrink-0" />
-            <span>{uiLang === "zh" ? "EN" : "中文"}</span>
+            <span className={headerLabelClass}>{uiLang === "zh" ? "EN" : "中文"}</span>
           </button>
 
           <button
@@ -214,9 +219,15 @@ export const Header: React.FC = () => {
             {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
           </button>
 
-          <button type="button" onClick={() => setSettingsModalOpen(true)} className="ui-btn px-2.5 py-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setSettingsModalOpen(true)}
+            className="ui-btn px-2.5 py-1.5 text-xs"
+            aria-label={t("模型密钥", "API Keys")}
+            title={t("模型密钥", "API Keys")}
+          >
             <KeyRound className="w-3.5 h-3.5 shrink-0" />
-            <span>{t("模型密钥", "API Keys")}</span>
+            <span className={headerLabelClass}>{t("模型密钥", "API Keys")}</span>
           </button>
         </div>
       </div>

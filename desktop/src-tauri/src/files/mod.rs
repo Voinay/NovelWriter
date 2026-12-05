@@ -5,6 +5,7 @@ pub mod archive_nodes;
 pub mod archive_v4;
 pub mod archive_v4_canonical;
 pub mod archive_v4_refs;
+pub mod archive_v4_roundtrip;
 pub mod general_export;
 pub mod project_archive;
 pub mod story_graph;

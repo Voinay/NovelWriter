@@ -124,6 +124,19 @@ export interface ProjectOverview {
   updatedAt: string;
 }
 
+/** AI Canvas 本机已关联目标与单次交接回执。 */
+export interface AiCanvasSyncTarget {
+  lineageId: string;
+  projectId: string;
+  projectName: string;
+}
+
+export interface AiCanvasSyncReceipt {
+  requestId: string;
+  status: "needsReview" | "applied" | "noChanges" | "rejected" | "cancelled";
+  message?: string;
+}
+
 /** 本地零套话/零说教可读性扫描报告（v3.1 双端对齐）。 */
 export interface ReadabilityReport {
   charCount: number;

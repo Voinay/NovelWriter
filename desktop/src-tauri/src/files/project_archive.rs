@@ -18,15 +18,20 @@ use crate::drama::normalizer::{
     normalize_drama_pack, normalize_music_pack, normalize_styled_assets, normalize_voice_cast,
 };
 use crate::files::archive_assets::{
-    append_tar_bytes, build_whitelisted_assets_and_media, write_aicassets_archive,
+    append_tar_bytes, build_whitelisted_assets_and_media, write_aicassets_archive, BuiltDramaAssets,
 };
 use crate::files::archive_nodes::AiCanvasExportOptions;
-use crate::files::archive_v4::build_v4_project_package;
+use crate::files::archive_v4::{build_v4_project_package, BuiltV4Package, V4ExportContext};
 use crate::novel::storage::{
     atomic_write_json, atomic_write_text, read_json_opt, rebuild_manuscripts,
 };
 use crate::response::{AppError, AppResult};
 use crate::security::path_policy::{authorize_reveal_path, resolve_project_dir, validate_project_slug};
+
+#[path = "archive_v4_publication.rs"]
+mod publication;
+#[path = "novelwriter_sync_delivery.rs"]
+pub mod sync_delivery;
 
 /// AI-Canvas 专区导出回执。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,76 +59,42 @@ pub fn export_ai_canvas_bundle(
     slug: &str,
     options: Option<AiCanvasExportOptions>,
 ) -> AppResult<ExportBundleReceipt> {
+    export_ai_canvas_bundle_for_desktop(workspace_root, slug, options, None)
+}
+
+/// 桌面导出可续接之前已递交但尚待写入版本记录的本机同步。
+pub fn export_ai_canvas_bundle_for_desktop(
+    workspace_root: &Path,
+    slug: &str,
+    options: Option<AiCanvasExportOptions>,
+    sync_data_dir: Option<&Path>,
+) -> AppResult<ExportBundleReceipt> {
     let opts = options.unwrap_or_default();
     let clean_slug = validate_project_slug(slug)?;
     let proj_dir = resolve_project_dir(workspace_root, &clean_slug, true)?;
-    rebuild_manuscripts(&proj_dir)?;
+    let publication = publication::Publication::open(&proj_dir, &clean_slug, sync_data_dir)?;
+    let material = load_ai_canvas_material(&proj_dir, &clean_slug, &opts)?;
 
-    let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
-    let greenlight_card = read_json_opt(&proj_dir.join("greenlight_card.json"));
-    let series_title = bible
-        .get("series_title")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(&clean_slug)
-        .to_string();
-
-    let drama_dir = proj_dir.join("drama");
-    let styled = normalize_styled_assets(read_json_opt(&drama_dir.join("styled_assets.json")), &bible, greenlight_card.as_ref());
-    let voice_cast = normalize_voice_cast(read_json_opt(&drama_dir.join("voice_casting.json")), &bible, Some(&styled));
-    let drama_pack = normalize_drama_pack(read_json_opt(&drama_dir.join("drama_pack.json"))).unwrap_or_else(|| json!({"episodes": []}));
-    let music_pack = normalize_music_pack(read_json_opt(&drama_dir.join("music_pack.json")));
-
-    let export_dir = proj_dir.join("exports").join("ai_canvas");
+    let export_dir = publication.export_path.parent().ok_or_else(|| AppError::archive("AI Canvas 导出目录无效"))?;
     fs::create_dir_all(export_dir.join("manuscripts")).map_err(|e| AppError::io(e.to_string()))?;
     fs::create_dir_all(export_dir.join("episodes")).map_err(|e| AppError::io(e.to_string()))?;
-
-    let raw_novel = fs::read_to_string(proj_dir.join("manuscripts").join("原文.txt"))
-        .unwrap_or_else(|_| format!("《{series_title}》\n"));
-    let original_work = format!("{}\n", raw_novel.trim());
-    atomic_write_text(&export_dir.join("manuscripts").join("原文.txt"), &original_work)?;
-
-    let built = build_whitelisted_assets_and_media(&proj_dir, &series_title, &styled, &voice_cast, opts.include_local_voice_clips);
-    atomic_write_json(&export_dir.join("assets_manifest.json"), &built.drama_library)?;
-    atomic_write_json(&export_dir.join("voice_casting.json"), &voice_cast)?;
-    if let Some(ref mp) = music_pack {
-        atomic_write_json(&export_dir.join("bgm_suno_minimax_pack.json"), mp)?;
+    atomic_write_text(&export_dir.join("manuscripts").join("原文.txt"), &material.original_work)?;
+    atomic_write_json(&export_dir.join("assets_manifest.json"), &material.assets.drama_library)?;
+    atomic_write_json(&export_dir.join("voice_casting.json"), &material.voice_cast)?;
+    if let Some(ref music) = material.music_pack {
+        atomic_write_json(&export_dir.join("bgm_suno_minimax_pack.json"), music)?;
     }
 
+    let v4_pkg = project_v4_bundle(&clean_slug, &material, &opts, &publication)?;
     let aicassets_path = export_dir.join(format!("{clean_slug}.aicassets"));
-    write_aicassets_archive(&aicassets_path, &series_title, &built)?;
+    write_aicassets_archive(&aicassets_path, &material.series_title, &material.assets)?;
 
-    let ts = now_ms();
-    let v4_pkg = build_v4_project_package(
-        &clean_slug,
-        &series_title,
-        &original_work,
-        &styled,
-        &drama_pack,
-        music_pack.as_ref(),
-        &built,
-        &opts,
-        ts,
-    );
+    let aicanvas_path = &publication.export_path;
+    publication.publish(&v4_pkg.exchange, |file| write_v4_bundle(file, &v4_pkg))?;
 
-    let aicanvas_path = export_dir.join(format!("{clean_slug}.aicanvas"));
-    let aicanvas_tmp = export_dir.join(format!(".{clean_slug}.aicanvas.tmp"));
-    {
-        let f = File::create(&aicanvas_tmp).map_err(|e| AppError::archive(e.to_string()))?;
-        let mut tar_b = Builder::new(GzEncoder::new(f, Compression::default()));
-        for je in &v4_pkg.json_entries {
-            append_tar_bytes(&mut tar_b, &je.path, &je.bytes)?;
-        }
-        for (arc_p, bytes) in &v4_pkg.asset_files {
-            append_tar_bytes(&mut tar_b, arc_p, bytes)?;
-        }
-        tar_b.into_inner().map_err(|e| AppError::archive(e.to_string()))?.finish().map_err(|e| AppError::archive(e.to_string()))?;
-    }
-    fs::rename(&aicanvas_tmp, &aicanvas_path).map_err(|e| AppError::io(e.to_string()))?;
-
-    let aicanvas_bytes = fs::metadata(&aicanvas_path).map(|m| m.len()).unwrap_or(0);
+    let aicanvas_bytes = fs::metadata(aicanvas_path).map(|m| m.len()).unwrap_or(0);
     let aicassets_bytes = fs::metadata(&aicassets_path).map(|m| m.len()).unwrap_or(0);
-    let raw_archive = fs::read(&aicanvas_path).unwrap_or_default();
+    let raw_archive = fs::read(aicanvas_path).unwrap_or_default();
 
     Ok(ExportBundleReceipt {
         slug: clean_slug,
@@ -133,10 +104,83 @@ pub fn export_ai_canvas_bundle(
         aicanvas_bytes,
         aicassets_bytes,
         archive_sha256: format!("{:x}", Sha256::digest(&raw_archive)),
-        asset_count: built.flat_transfer_assets.len(),
+        asset_count: material.assets.flat_transfer_assets.len(),
         episode_count: v4_pkg.episode_count,
-        packed_voice_clips: built.media_blobs.len(),
+        packed_voice_clips: material.assets.media_blobs.len(),
     })
+}
+
+struct ProjectMaterial {
+    series_title: String,
+    original_work: String,
+    styled: Value,
+    voice_cast: Value,
+    drama_pack: Value,
+    music_pack: Option<Value>,
+    assets: BuiltDramaAssets,
+}
+
+fn load_ai_canvas_material(proj_dir: &Path, slug: &str, opts: &AiCanvasExportOptions) -> AppResult<ProjectMaterial> {
+    rebuild_manuscripts(proj_dir)?;
+
+    let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
+    let greenlight_card = read_json_opt(&proj_dir.join("greenlight_card.json"));
+    let series_title = bible
+        .get("series_title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(slug)
+        .to_string();
+
+    let drama_dir = proj_dir.join("drama");
+    let styled = normalize_styled_assets(read_json_opt(&drama_dir.join("styled_assets.json")), &bible, greenlight_card.as_ref());
+    let voice_cast = normalize_voice_cast(read_json_opt(&drama_dir.join("voice_casting.json")), &bible, Some(&styled));
+    let drama_pack = normalize_drama_pack(read_json_opt(&drama_dir.join("drama_pack.json"))).unwrap_or_else(|| json!({"episodes": []}));
+    let music_pack = normalize_music_pack(read_json_opt(&drama_dir.join("music_pack.json")));
+
+    let raw_novel = fs::read_to_string(proj_dir.join("manuscripts").join("原文.txt"))
+        .unwrap_or_else(|_| format!("《{series_title}》\n"));
+    let original_work = format!("{}\n", raw_novel.trim());
+    let assets = build_whitelisted_assets_and_media(proj_dir, &series_title, &styled, &voice_cast, opts.include_local_voice_clips);
+    Ok(ProjectMaterial { series_title, original_work, styled, voice_cast, drama_pack, music_pack, assets })
+}
+
+fn project_v4_bundle(
+    slug: &str,
+    material: &ProjectMaterial,
+    opts: &AiCanvasExportOptions,
+    publication: &publication::Publication,
+) -> AppResult<BuiltV4Package> {
+    let ts = now_ms();
+    build_v4_project_package(
+        slug,
+        &material.series_title,
+        &material.original_work,
+        &material.styled,
+        &material.drama_pack,
+        material.music_pack.as_ref(),
+        &material.assets,
+        opts,
+        ts,
+        &V4ExportContext {
+            project_id: &publication.project_id,
+            lineage_id: &publication.lineage_id,
+            content_time: publication.content_time.unwrap_or(ts),
+            previous_exchange: publication.previous.as_ref(),
+        },
+    )
+}
+
+fn write_v4_bundle(file: File, package: &BuiltV4Package) -> AppResult<()> {
+    let mut archive = Builder::new(GzEncoder::new(file, Compression::default()));
+    for entry in &package.json_entries {
+        append_tar_bytes(&mut archive, &entry.path, &entry.bytes)?;
+    }
+    for (path, bytes) in &package.asset_files {
+        append_tar_bytes(&mut archive, path, bytes)?;
+    }
+    archive.into_inner().and_then(GzEncoder::finish).and_then(|file| file.sync_all())
+        .map_err(|e| AppError::archive(e.to_string()))
 }
 
 /// 在 Finder / 资源管理器中定位或用默认关联应用打开导出路径。
@@ -162,6 +206,7 @@ mod tests {
     use super::*;
     use crate::security::config::discover_workspace_root;
     use flate2::read::GzDecoder;
+    use std::fs::File;
     use std::io::Read;
     use tar::Archive;
 
