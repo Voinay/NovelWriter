@@ -10,6 +10,7 @@ import { Header } from "./components/Header";
 import { Sidebar } from "./components/Sidebar";
 import { ToastLayer } from "./components/Toast";
 import { AssetsStudioPanel } from "./components/assets/AssetsStudioPanel";
+import { AudiobookStudioPanel } from "./components/audiobook/AudiobookStudioPanel";
 import { ExportHubPanel } from "./components/export/ExportHubPanel";
 import { ForkBranchModal } from "./components/modals/ForkBranchModal";
 import { SettingsModal } from "./components/modals/SettingsModal";
@@ -41,6 +42,7 @@ export const App: React.FC = () => {
           {activeStage === "novel" && <ReaderPanel />}
           {activeStage === "script" && <ScriptStudioPanel />}
           {activeStage === "assets" && <AssetsStudioPanel />}
+          {activeStage === "audiobook" && <AudiobookStudioPanel />}
           {activeStage === "export" && <ExportHubPanel />}
         </div>
       </div>

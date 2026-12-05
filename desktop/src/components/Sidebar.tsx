@@ -203,12 +203,12 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside className="studio-sidebar p-3 gap-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--studio-text-secondary)]">
-          <FolderKanban className="w-3.5 h-3.5" />
-          <span>{t(`作品书架 (${projects.length})`, `Bookshelf (${projects.length})`)}</span>
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold uppercase tracking-wider text-[var(--studio-text-secondary)]">
+          <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">{t(`书架 (${projects.length})`, `Shelf (${projects.length})`)}</span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => void refreshProjects()}
@@ -220,10 +220,10 @@ export const Sidebar: React.FC = () => {
           <button
             type="button"
             onClick={startNewProjectDraft}
-            className="ui-btn ui-btn--primary py-1 px-2 text-xs"
+            className="ui-btn ui-btn--primary py-1 px-2.5 text-xs"
             title={t("新建多语种小说或导入原稿", "Create new multilingual novel or import")}
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-3.5 h-3.5 shrink-0" />
             <span>{t("新书", "New")}</span>
           </button>
           <button

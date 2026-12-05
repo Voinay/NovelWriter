@@ -10,6 +10,15 @@ This repository ships the `nw` CLI (`src/novel_writer/cli.py`), an upstream **IP
 4. **Input hardening**: Project slugs must match `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$` (no `../`, `/`, `%2e`, `?`, or control chars). Export paths via `--out` are sandboxed inside the workspace root.
 5. **Headless auth**: Configure credentials via `.env` (or `prototype/.env`); never require interactive browser logins.
 
+## Audiobook Studio v0.4 (`nw audiobook` — Pure `.mp3` Multi-Character Pipeline)
+
+1. **Dry-run pre-flight check (zero API cost)**:
+   `uv run nw audiobook <project> --chapter 1 --provider fish --fish-model s3-pro-free --dry-run --json`
+2. **One-click pure `.mp3` generation**:
+   - **Fish Audio (`$0` free tier `s3-pro-free`, strict model allowlist, optional `--proxy`)**: `uv run nw audiobook <project> --chapter 1 --provider fish --proxy http://127.0.0.1:7897 --json`
+   - **Volcengine Doubao Seed-TTS 3.0 (direct domestic China, no proxy)**: `uv run nw audiobook <project> --chapter 1 --provider doubao --qa --json`
+   - Built-in **Anti-Breath Guard** (strips narrator breath/emotion tags, splits narrator clauses `<= 22` CJK chars, `100Hz highpass` + pre-compressor `agate`), zero-cost local `bgm_library/` mood matching with script cues (`climax_mute`, `scene_break_silence`, `ending_return`), and optional 1-round Gemini blind Audio QA repair (`--qa`).
+
 ## AI-Canvas Zero-Touch Import Contract (`ai-canvas-bridge/2.0`)
 
 1. **Compile full pre-production pack (LLM-powered)**:

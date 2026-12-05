@@ -48,11 +48,11 @@ pub struct SaveCustomVoiceInput {
 }
 
 fn registry_path(workspace_root: &Path) -> std::path::PathBuf {
-    workspace_root.join("projects").join(".custom_voices.json")
+    crate::security::path_policy::resolve_projects_root(workspace_root).join(".custom_voices.json")
 }
 
 fn media_dir(workspace_root: &Path) -> std::path::PathBuf {
-    workspace_root.join("projects").join(".custom_voices_media")
+    crate::security::path_policy::resolve_projects_root(workspace_root).join(".custom_voices_media")
 }
 
 /// 读取用户全局自建音色列表。

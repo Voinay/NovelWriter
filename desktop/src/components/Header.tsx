@@ -11,6 +11,7 @@ import {
   Clapperboard,
   FolderOutput,
   Globe,
+  Headphones,
   KeyRound,
   Moon,
   Palette,
@@ -30,15 +31,18 @@ import type { StudioStage } from "../types";
 const STAGE_ITEMS: Array<{
   id: StudioStage;
   zh: string;
+  zhFull: string;
   en: string;
+  enFull: string;
   shortcut: string;
   Icon: typeof Sparkles;
 }> = [
-  { id: "setup", zh: "① 立项与总纲", en: "① Setup & Bible", shortcut: "⌘1", Icon: Sparkles },
-  { id: "novel", zh: "② 小说连载台", en: "② Serial Novel", shortcut: "⌘2", Icon: BookOpen },
-  { id: "script", zh: "③ 剧本与分镜台", en: "③ Script & Shots", shortcut: "⌘3", Icon: Clapperboard },
-  { id: "assets", zh: "④ 角色·道具·声乐", en: "④ Cast & Audio", shortcut: "⌘4", Icon: Palette },
-  { id: "export", zh: "⑤ 导出中心", en: "⑤ Export Hub", shortcut: "⌘5", Icon: FolderOutput },
+  { id: "setup", zh: "① 立项", zhFull: "① 立项与总纲", en: "① Setup", enFull: "① Setup & Bible", shortcut: "⌘1", Icon: Sparkles },
+  { id: "novel", zh: "② 小说", zhFull: "② 小说连载台", en: "② Novel", enFull: "② Serial Novel", shortcut: "⌘2", Icon: BookOpen },
+  { id: "script", zh: "③ 剧本", zhFull: "③ 剧本与分镜台", en: "③ Script", enFull: "③ Script & Shots", shortcut: "⌘3", Icon: Clapperboard },
+  { id: "assets", zh: "④ 资产", zhFull: "④ 角色·道具·声乐", en: "④ Cast", enFull: "④ Cast & Audio", shortcut: "⌘4", Icon: Palette },
+  { id: "audiobook", zh: "⑤ 有声", zhFull: "⑤ 有声读物工坊 (纯 .mp3)", en: "⑤ Audio", enFull: "⑤ Audiobook Studio (.mp3)", shortcut: "⌘5", Icon: Headphones },
+  { id: "export", zh: "⑥ 导出", zhFull: "⑥ 导出中心", en: "⑥ Export", enFull: "⑥ Export Hub", shortcut: "⌘6", Icon: FolderOutput },
 ];
 
 export const Header: React.FC = () => {
@@ -81,8 +85,8 @@ export const Header: React.FC = () => {
 
   return (
     <header className="shrink-0">
-      <div className="studio-header gap-3">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="studio-header gap-2">
+        <div className="flex items-center gap-2 min-w-0 shrink">
           <button
             type="button"
             onClick={toggleBookshelf}
@@ -96,8 +100,8 @@ export const Header: React.FC = () => {
               <PanelLeftOpen className="w-4 h-4 text-[var(--studio-accent)]" />
             )}
           </button>
-          <span className="serif-heading text-base font-bold tracking-tight truncate">
-            NovelWriter Studio
+          <span className="serif-heading text-sm font-bold tracking-tight whitespace-nowrap hidden xl:inline">
+            NovelWriter
           </span>
           {overview &&
             (renaming ? (
@@ -146,7 +150,7 @@ export const Header: React.FC = () => {
                   setDraftTitle(overview.seriesTitle);
                   setRenaming(true);
                 }}
-                className="ui-badge ui-badge--accent border-0 cursor-pointer hover:opacity-90 max-w-48"
+                className="ui-badge ui-badge--accent border-0 cursor-pointer hover:opacity-90 max-w-36"
                 title={t("点击直接修改作品书名", "Click to rename book title")}
               >
                 <span className="truncate">
@@ -160,8 +164,8 @@ export const Header: React.FC = () => {
           )}
         </div>
 
-        <div className="ui-tabs" role="tablist" aria-label={t("五大创作工作区", "5 Workspaces")}>
-          {STAGE_ITEMS.map(({ id, zh, en, shortcut, Icon }) => (
+        <div className="ui-tabs shrink-0" role="tablist" aria-label={t("六大创作工作区", "6 Workspaces")}>
+          {STAGE_ITEMS.map(({ id, zh, zhFull, en, enFull, shortcut, Icon }) => (
             <button
               key={id}
               type="button"
@@ -169,49 +173,49 @@ export const Header: React.FC = () => {
               aria-selected={activeStage === id}
               onClick={() => setActiveStage(id)}
               className="ui-tab"
-              title={`${shortcut}`}
+              title={`${t(zhFull, enFull)} (${shortcut})`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{t(zh, en)}</span>
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {activeDetail && (
             <button
               type="button"
               onClick={() => setBibleDrawerOpen(true)}
-              className={`ui-btn ${bibleUpdatedHint ? "ui-btn--primary" : ""}`}
+              className={`ui-btn px-2.5 py-1.5 text-xs ${bibleUpdatedHint ? "ui-btn--primary" : ""}`}
               title={t("随时修改创作语种、人物、道具与防吃书规则 (⌘B)", "Edit language, cast, props & rules anytime (⌘B)")}
             >
-              <BookMarked className="w-3.5 h-3.5" />
-              <span>{t("设定与规则", "Story Bible")}</span>
+              <BookMarked className="w-3.5 h-3.5 shrink-0" />
+              <span>{t("设定规则", "Bible")}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={toggleUiLang}
-            className="ui-btn text-xs px-2.5"
+            className="ui-btn text-xs px-2 py-1.5"
             title={t("切换软件界面语言（不影响小说创作语种）", "Switch UI language (independent of novel output language)")}
           >
-            <Globe className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
+            <Globe className="w-3.5 h-3.5 text-[var(--studio-accent)] shrink-0" />
             <span>{uiLang === "zh" ? "EN" : "中文"}</span>
           </button>
 
           <button
             type="button"
             onClick={toggleTheme}
-            className="ui-btn ui-btn--ghost"
+            className="ui-btn ui-btn--ghost p-1.5"
             aria-label={t("切换浅色与深色主题", "Toggle light/dark theme")}
             title={theme === "light" ? t("切换深色模式", "Dark Mode") : t("切换浅色模式", "Light Mode")}
           >
             {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
           </button>
 
-          <button type="button" onClick={() => setSettingsModalOpen(true)} className="ui-btn">
-            <KeyRound className="w-3.5 h-3.5" />
+          <button type="button" onClick={() => setSettingsModalOpen(true)} className="ui-btn px-2.5 py-1.5 text-xs">
+            <KeyRound className="w-3.5 h-3.5 shrink-0" />
             <span>{t("模型密钥", "API Keys")}</span>
           </button>
         </div>

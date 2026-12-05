@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 desktop_settings.json
+saved_audiobook_voices.json
 *.pem
 *.key
 
@@ -12,6 +13,16 @@ exports/
 prototype/
 test/
 docs/archive/
+bgm_library/*.mp3
+bgm_library/*.wav
+bgm_library/*.m4a
+bgm_library/*.flac
+bgm_library/*.ogg
+sfx_library/**/*.mp3
+sfx_library/**/*.wav
+sfx_library/**/*.m4a
+sfx_library/**/*.flac
+sfx_library/**/*.ogg
 
 # Python / uv
 .venv/

@@ -37,6 +37,9 @@ export function useKeyboardShortcuts(): void {
           setActiveStage("assets");
         } else if (ev.key === "5") {
           ev.preventDefault();
+          setActiveStage("audiobook");
+        } else if (ev.key === "6") {
+          ev.preventDefault();
           setActiveStage("export");
         } else if (ev.key.toLowerCase() === "b") {
           ev.preventDefault();

@@ -1,6 +1,11 @@
 """NovelWriter: Zero-cognitive-load commercial serial novel & AI-Canvas pre-production engine."""
 
 from novel_writer.asset_stylist import compile_styled_assets
+from novel_writer.audiobook import (
+    compile_audiobook_script,
+    list_project_audiobooks,
+    render_audiobook,
+)
 from novel_writer.auditor import evaluate_blind_reader, scan_readability
 from novel_writer.drama_compiler import compile_episodes_and_shotlists
 from novel_writer.exporter import (
@@ -18,7 +23,7 @@ from novel_writer.storage import import_prototype_run, init_project_dir, rebuild
 from novel_writer.studio import compile_pilot_bible, write_pilot_chapters
 from novel_writer.voice_director import compile_voice_cast
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "LLMClient",
@@ -26,6 +31,7 @@ __all__ = [
     "answer_question",
     "build_aicanvas_project_archive",
     "build_aicassets_archive",
+    "compile_audiobook_script",
     "compile_episodes_and_shotlists",
     "compile_music_pack",
     "compile_pilot_bible",
@@ -40,7 +46,9 @@ __all__ = [
     "extract_rolling_ledger",
     "import_prototype_run",
     "init_project_dir",
+    "list_project_audiobooks",
     "rebuild_manuscripts",
+    "render_audiobook",
     "run_express_flow",
     "run_rolling_batch",
     "scan_readability",

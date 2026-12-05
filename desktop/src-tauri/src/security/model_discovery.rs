@@ -7,11 +7,11 @@
 use serde_json::Value;
 use std::path::Path;
 
-use crate::novel::llm::build_http_client;
 use crate::response::{AppError, AppResult};
 use crate::security::config::resolve_primary_llm_creds;
+use crate::security::role_config::build_routed_http_client;
 
-/// 调用 OpenAI 兼容网关的 `GET {base_url}/models` 并返回排序去重后的模型 ID 列表。
+/// 调用兼容网关的 `GET {base_url}/models`（自动遵循全局网络代理）并返回排序去重后的模型 ID 列表。
 pub async fn fetch_provider_models(
     workspace_root: &Path,
     base_url: &str,
@@ -31,8 +31,8 @@ pub async fn fetch_provider_models(
         .map(String::from)
         .unwrap_or(saved_key);
 
-    let client = build_http_client(20).map_err(AppError::io)?;
     let endpoint = format!("{url_clean}/models");
+    let client = build_routed_http_client(workspace_root, &endpoint, 20, None)?;
     let mut req = client.get(&endpoint);
     if !key.is_empty() {
         req = req.bearer_auth(&key);

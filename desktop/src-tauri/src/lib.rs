@@ -4,6 +4,7 @@
 //! 1. 具体 IPC 命令按领域拆分在 `commands::{novel_cmds, drama_cmds}`，100% 返回 `IpcResponse<T>`；
 //! 2. 所有接收路径或项目标识的命令均先经 `ensure_trusted_window` 与 `path_policy` 校验。
 
+pub mod audiobook;
 pub mod commands;
 pub mod drama;
 pub mod files;
@@ -12,13 +13,17 @@ pub mod response;
 pub mod security;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::Notify;
 
 use security::config::discover_workspace_root;
 
 /// 桌面宿主共享工作区状态。
 pub struct StudioAppState {
     pub workspace_root: Mutex<PathBuf>,
+    pub audiobook_cancel: Arc<AtomicBool>,
+    pub audiobook_cancel_notify: Arc<Notify>,
 }
 
 impl StudioAppState {
@@ -27,6 +32,19 @@ impl StudioAppState {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_else(|_| discover_workspace_root())
+    }
+
+    pub fn reset_audiobook_cancel(&self) -> (Arc<AtomicBool>, Arc<Notify>) {
+        self.audiobook_cancel.store(false, Ordering::SeqCst);
+        (
+            Arc::clone(&self.audiobook_cancel),
+            Arc::clone(&self.audiobook_cancel_notify),
+        )
+    }
+
+    pub fn trigger_audiobook_cancel(&self) {
+        self.audiobook_cancel.store(true, Ordering::SeqCst);
+        self.audiobook_cancel_notify.notify_waiters();
     }
 }
 
@@ -37,6 +55,8 @@ pub fn run() {
     tauri::Builder::default()
         .manage(StudioAppState {
             workspace_root: Mutex::new(workspace_root),
+            audiobook_cancel: Arc::new(AtomicBool::new(false)),
+            audiobook_cancel_notify: Arc::new(Notify::new()),
         })
         .invoke_handler(tauri::generate_handler![
             commands::novel_cmds::get_studio_settings,
@@ -83,6 +103,27 @@ pub fn run() {
             commands::drama_cmds::export_general_pack_cmd,
             commands::drama_cmds::export_bundle_cmd,
             commands::drama_cmds::reveal_export_cmd,
+            commands::audiobook_cmds::get_role_proxy_settings_cmd,
+            commands::audiobook_cmds::save_role_proxy_settings_cmd,
+            commands::audiobook_cmds::get_audio_settings_cmd,
+            commands::audiobook_cmds::save_audio_settings_cmd,
+            commands::audiobook_cmds::get_audiobook_catalog_cmd,
+            commands::audiobook_cmds::list_project_audiobooks_cmd,
+            commands::audiobook_cmds::get_audiobook_workspace_cmd,
+            commands::audiobook_cmds::compile_audiobook_script_cmd,
+            commands::audiobook_cmds::save_audiobook_workspace_cmd,
+            commands::audiobook_cmds::render_audiobook_cmd,
+            commands::audiobook_cmds::cancel_audiobook_cmd,
+            commands::audiobook_cmds::read_audiobook_audio_cmd,
+            commands::audiobook_cmds::list_fish_voices_cmd,
+            commands::audiobook_cmds::preview_audiobook_voice_cmd,
+            commands::audiobook_assets_cmds::lookup_fish_voice_cmd,
+            commands::audiobook_assets_cmds::save_audiobook_voice_cmd,
+            commands::audiobook_assets_cmds::delete_audiobook_voice_cmd,
+            commands::audiobook_assets_cmds::import_audiobook_bgm_cmd,
+            commands::audiobook_assets_cmds::save_projects_dir_cmd,
+            commands::audiobook_assets_cmds::preview_audiobook_sfx_cmd,
+            commands::audiobook_assets_cmds::import_audiobook_sfx_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("启动 NovelWriter Studio 桌面端失败");

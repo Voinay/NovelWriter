@@ -12,6 +12,7 @@ pub mod json_parser;
 pub mod languages;
 pub mod ledger_sync;
 pub mod llm;
+pub mod llm_protocols;
 pub mod premise_studio;
 pub mod presets;
 pub mod rewriter;

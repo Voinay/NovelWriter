@@ -33,6 +33,10 @@
    - Compiles novel chapters into dehydrated episode scripts, 15s multi-cut shotlists, 4:5 5-panel character turnarounds, 4-view scenes, neutral-gray props, dual-platform TTS casting, and dual-direction BGM packs.
    - Exports native `.aicanvas` (`formatVersion: 4` / `2`) and `.aicassets` bundles for zero-touch import into `AI-Canvas-tauri`.
 
+6. **Pure `.mp3` Multi-Character Audiobook Studio v0.4 (`src/novel_writer/audiobook/` & `desktop/src-tauri/src/audiobook/`)**
+   - Shared cross-language presets in `shared/audio_studio/voice_presets.json` with strict Fish Audio model allowlist (`s3-pro-free` / `s2.1-pro-free` / `drama-3` / `s2.1-pro`) and verified Doubao Seed-TTS 3.0 (`_v3_uranus_bigtts`) voice roster.
+   - Dual-primary TTS engine switching (**Fish Audio `$0`** with optional proxy vs **Doubao Seed-TTS 3.0** direct domestic China), built-in Anti-Breath Guard (zero narrator tags, `<= 22` char clause splitting, `100Hz highpass` + pre-compressor `agate`), local zero-cost `bgm_library/` mood matching + script cue mastering, and optional 1-round Gemini multimodal blind Audio QA (`gemini-3.5-flash-lite`).
+
 ---
 
 ## 2. Repository Layout

@@ -6,6 +6,8 @@
 //! 3. 所有导出与定位文件操作必须落在 `workspace_root/projects` 沙箱之内，拒绝访问凭据文件。
 
 use regex::Regex;
+use serde_json::Value;
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::WebviewWindow;
@@ -54,12 +56,33 @@ pub fn validate_project_slug(slug: &str) -> AppResult<String> {
     Ok(trimmed.to_string())
 }
 
-/// 解析项目根目录并确保其位于 `workspace_root/projects/<slug>` 之内。
+/// 解析项目保存根目录（优先读取 `desktop_settings.json` 中的 `projectsDir`，未配置时默认 `workspace_root/projects`）。
+pub fn resolve_projects_root(workspace_root: &Path) -> PathBuf {
+    let settings_file = workspace_root.join(SECRET_SETTINGS_FILE);
+    if let Ok(raw) = fs::read_to_string(&settings_file) {
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            if let Some(custom) = val.get("projectsDir").and_then(Value::as_str).map(str::trim) {
+                if !custom.is_empty() {
+                    if let Some(stripped) = custom.strip_prefix("~/") {
+                        if let Some(home) = env::var_os("HOME") {
+                            return PathBuf::from(home).join(stripped);
+                        }
+                    }
+                    let p = PathBuf::from(custom);
+                    return if p.is_absolute() { p } else { workspace_root.join(p) };
+                }
+            }
+        }
+    }
+    workspace_root.join("projects")
+}
+
+/// 解析项目根目录并确保其位于项目保存根目录 `<projects_root>/<slug>` 之内。
 pub fn resolve_project_dir(workspace_root: &Path, slug: &str, must_exist: bool) -> AppResult<PathBuf> {
     let clean = validate_project_slug(slug)?;
-    let projects_root = workspace_root.join("projects");
+    let projects_root = resolve_projects_root(workspace_root);
     fs::create_dir_all(&projects_root)
-        .map_err(|e| AppError::io(format!("无法初始化 projects 目录: {e}")))?;
+        .map_err(|e| AppError::io(format!("无法初始化项目保存目录: {e}")))?;
     let proj_dir = projects_root.join(&clean);
     if must_exist && !proj_dir.is_dir() {
         return Err(AppError::not_found(format!(
@@ -69,7 +92,7 @@ pub fn resolve_project_dir(workspace_root: &Path, slug: &str, must_exist: bool) 
     Ok(proj_dir)
 }
 
-/// 校验待在 Finder 定位或用外部应用打开的路径必须归属 `projects/` 导出区，且不是凭据文件。
+/// 校验待在 Finder 定位或用外部应用打开的路径必须归属项目保存目录，且不是凭据文件。
 pub fn authorize_reveal_path(workspace_root: &Path, raw_path: &str) -> AppResult<PathBuf> {
     let candidate = PathBuf::from(raw_path.trim());
     if !candidate.exists() {
@@ -77,7 +100,7 @@ pub fn authorize_reveal_path(workspace_root: &Path, raw_path: &str) -> AppResult
     }
     let canon_target = fs::canonicalize(&candidate)
         .map_err(|e| AppError::io(format!("无法解析目标路径: {e}")))?;
-    let canon_projects = fs::canonicalize(workspace_root.join("projects"))
+    let canon_projects = fs::canonicalize(resolve_projects_root(workspace_root))
         .map_err(|e| AppError::io(format!("无法解析项目沙箱根目录: {e}")))?;
 
     if !canon_target.starts_with(&canon_projects) {

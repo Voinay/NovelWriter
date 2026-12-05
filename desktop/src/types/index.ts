@@ -5,9 +5,10 @@
 export * from "./ipc";
 export * from "./novel";
 export * from "./drama";
+export * from "./audiobook";
 
-/** 独立创作工作台五大平级导航分区。 */
-export type StudioStage = "setup" | "novel" | "script" | "assets" | "export";
+/** 独立创作工作台六大平级导航分区。 */
+export type StudioStage = "setup" | "novel" | "script" | "assets" | "audiobook" | "export";
 
 /** 界面外观主题（宣纸墨蓝浅色 / 子夜玄墨深色）。 */
 export type ThemeMode = "light" | "dark";

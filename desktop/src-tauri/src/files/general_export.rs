@@ -214,7 +214,7 @@ pub fn export_general_standard_pack(
                 } else if let Some(vid) = ch.pointer("/minimax_speech_2_8/voice_id").and_then(Value::as_str) {
                     if let Some(cv) = custom_voices.iter().find(|v| v.voice_id == vid) {
                         if let Some(ref rel) = cv.preview_audio_rel {
-                            let src = workspace_root.join("projects").join(rel);
+                            let src = crate::security::path_policy::resolve_projects_root(workspace_root).join(rel);
                             if src.is_file() {
                                 let ext = src.extension().and_then(|s| s.to_str()).unwrap_or("mp3");
                                 if fs::copy(&src, voices_out.join(format!("{cid}_{cname}_自建声纹.{ext}"))).is_ok() {

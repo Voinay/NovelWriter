@@ -1,0 +1,1110 @@
+{
+  "schemaVersion": "1.0",
+  "count": 70,
+  "totalMb": 2.16,
+  "items": [
+    {
+      "id": "sfx_01",
+      "category": "01_门窗室内",
+      "name": "敲木门",
+      "file": "01_门窗室内/敲木门.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.5,
+      "sizeKb": 41.7,
+      "triggers": [
+        "敲门",
+        "敲木门",
+        "叩门",
+        "拍门",
+        "后门敲响",
+        "敲响"
+      ]
+    },
+    {
+      "id": "sfx_02",
+      "category": "01_门窗室内",
+      "name": "木门打开",
+      "file": "01_门窗室内/木门打开.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.0,
+      "sizeKb": 35.9,
+      "triggers": [
+        "开门",
+        "木门打开",
+        "推开门",
+        "拉开门",
+        "打开门",
+        "门开了"
+      ]
+    },
+    {
+      "id": "sfx_03",
+      "category": "01_门窗室内",
+      "name": "木门关闭",
+      "file": "01_门窗室内/木门关闭.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.5,
+      "sizeKb": 30.0,
+      "triggers": [
+        "关门",
+        "木门关闭",
+        "摔门",
+        "合上门",
+        "门关上"
+      ]
+    },
+    {
+      "id": "sfx_04",
+      "category": "01_门窗室内",
+      "name": "卷帘门拉动",
+      "file": "01_门窗室内/卷帘门拉动.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.5,
+      "sizeKb": 41.7,
+      "triggers": [
+        "卷帘门",
+        "铁门",
+        "拉门",
+        "金属卷门",
+        "卷门"
+      ]
+    },
+    {
+      "id": "sfx_05",
+      "category": "01_门窗室内",
+      "name": "抽屉开关",
+      "file": "01_门窗室内/抽屉开关.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.06,
+      "sizeKb": 13.2,
+      "triggers": [
+        "抽屉",
+        "拉抽屉",
+        "关抽屉",
+        "柜门"
+      ]
+    },
+    {
+      "id": "sfx_06",
+      "category": "01_门窗室内",
+      "name": "门锁开关",
+      "file": "01_门窗室内/门锁开关.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.4,
+      "sizeKb": 5.6,
+      "triggers": [
+        "门锁",
+        "开锁",
+        "锁门",
+        "反锁",
+        "拧锁",
+        "咔哒"
+      ]
+    },
+    {
+      "id": "sfx_07",
+      "category": "01_门窗室内",
+      "name": "钥匙碰撞",
+      "file": "01_门窗室内/钥匙碰撞.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.58,
+      "sizeKb": 7.7,
+      "triggers": [
+        "钥匙",
+        "递钥匙",
+        "掏钥匙",
+        "钥匙串"
+      ]
+    },
+    {
+      "id": "sfx_08",
+      "category": "01_门窗室内",
+      "name": "木窗开关",
+      "file": "01_门窗室内/木窗开关.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.35,
+      "sizeKb": 16.6,
+      "triggers": [
+        "开窗",
+        "关窗",
+        "木窗",
+        "推窗"
+      ]
+    },
+    {
+      "id": "sfx_09",
+      "category": "01_门窗室内",
+      "name": "拉链拉动",
+      "file": "01_门窗室内/拉链拉动.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.9,
+      "sizeKb": 11.4,
+      "triggers": [
+        "拉链",
+        "背包",
+        "拉拉链"
+      ]
+    },
+    {
+      "id": "sfx_10",
+      "category": "01_门窗室内",
+      "name": "电灯开关",
+      "file": "01_门窗室内/电灯开关.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.06,
+      "sizeKb": 1.6,
+      "triggers": [
+        "开关",
+        "开灯",
+        "关灯",
+        "按钮",
+        "按开关"
+      ]
+    },
+    {
+      "id": "sfx_11",
+      "category": "01_门窗室内",
+      "name": "玻璃破碎",
+      "file": "01_门窗室内/玻璃破碎.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.87,
+      "sizeKb": 22.7,
+      "triggers": [
+        "玻璃碎",
+        "碎玻璃",
+        "玻璃破碎",
+        "砸碎",
+        "摔碎"
+      ]
+    },
+    {
+      "id": "sfx_12",
+      "category": "01_门窗室内",
+      "name": "杯碗碰撞",
+      "file": "01_门窗室内/杯碗碰撞.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.18,
+      "sizeKb": 2.8,
+      "triggers": [
+        "杯子",
+        "碰杯",
+        "碗筷",
+        "瓷器",
+        "玻璃碰撞",
+        "放杯"
+      ]
+    },
+    {
+      "id": "sfx_13",
+      "category": "01_门窗室内",
+      "name": "钟表滴答",
+      "file": "01_门窗室内/钟表滴答.mp3",
+      "kind": "ambience",
+      "durationSec": 7.35,
+      "sizeKb": 87.1,
+      "triggers": [
+        "钟表",
+        "滴答",
+        "时钟",
+        "走针",
+        "秒针"
+      ]
+    },
+    {
+      "id": "sfx_14",
+      "category": "01_门窗室内",
+      "name": "老座钟报时",
+      "file": "01_门窗室内/老座钟报时.mp3",
+      "kind": "oneshot",
+      "durationSec": 4.0,
+      "sizeKb": 47.9,
+      "triggers": [
+        "钟声",
+        "摆钟",
+        "报时",
+        "古钟",
+        "敲钟"
+      ]
+    },
+    {
+      "id": "sfx_15",
+      "category": "02_纸笔数码",
+      "name": "翻书翻页",
+      "file": "02_纸笔数码/翻书翻页.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.5,
+      "sizeKb": 30.0,
+      "triggers": [
+        "翻书",
+        "翻页",
+        "账本",
+        "翻账本",
+        "翻纸",
+        "文件"
+      ]
+    },
+    {
+      "id": "sfx_16",
+      "category": "02_纸笔数码",
+      "name": "撕纸撕胶带",
+      "file": "02_纸笔数码/撕纸撕胶带.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.58,
+      "sizeKb": 7.7,
+      "triggers": [
+        "撕纸",
+        "撕掉",
+        "撕下",
+        "撕胶带",
+        "撕转让",
+        "撕成"
+      ]
+    },
+    {
+      "id": "sfx_17",
+      "category": "02_纸笔数码",
+      "name": "揉纸团",
+      "file": "02_纸笔数码/揉纸团.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.5,
+      "sizeKb": 30.0,
+      "triggers": [
+        "揉纸",
+        "纸团",
+        "攥紧纸",
+        "捏纸",
+        "折叠纸"
+      ]
+    },
+    {
+      "id": "sfx_18",
+      "category": "02_纸笔数码",
+      "name": "钢笔写字",
+      "file": "02_纸笔数码/钢笔写字.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.67,
+      "sizeKb": 20.2,
+      "triggers": [
+        "写字",
+        "签字",
+        "画字",
+        "记账",
+        "刷刷写"
+      ]
+    },
+    {
+      "id": "sfx_19",
+      "category": "02_纸笔数码",
+      "name": "键盘打字",
+      "file": "02_纸笔数码/键盘打字.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.53,
+      "sizeKb": 18.7,
+      "triggers": [
+        "打字",
+        "敲键盘",
+        "键盘"
+      ]
+    },
+    {
+      "id": "sfx_20",
+      "category": "02_纸笔数码",
+      "name": "手机震动",
+      "file": "02_纸笔数码/手机震动.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.63,
+      "sizeKb": 8.3,
+      "triggers": [
+        "手机震动",
+        "震动",
+        "嗡嗡",
+        "来电震动"
+      ]
+    },
+    {
+      "id": "sfx_21",
+      "category": "02_纸笔数码",
+      "name": "手机消息提示",
+      "file": "02_纸笔数码/手机消息提示.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.09,
+      "sizeKb": 1.9,
+      "triggers": [
+        "消息提示",
+        "短信",
+        "微信",
+        "叮咚",
+        "手机响",
+        "邮件"
+      ]
+    },
+    {
+      "id": "sfx_22",
+      "category": "02_纸笔数码",
+      "name": "电话铃声",
+      "file": "02_纸笔数码/电话铃声.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.5,
+      "sizeKb": 41.7,
+      "triggers": [
+        "电话铃",
+        "手机铃",
+        "来电",
+        "电话响"
+      ]
+    },
+    {
+      "id": "sfx_23",
+      "category": "02_纸笔数码",
+      "name": "电话挂断",
+      "file": "02_纸笔数码/电话挂断.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.63,
+      "sizeKb": 8.3,
+      "triggers": [
+        "挂断",
+        "挂电话",
+        "嘟嘟忙音"
+      ]
+    },
+    {
+      "id": "sfx_24",
+      "category": "02_纸笔数码",
+      "name": "相机快门",
+      "file": "02_纸笔数码/相机快门.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.3,
+      "sizeKb": 16.0,
+      "triggers": [
+        "快门",
+        "拍照",
+        "咔嚓",
+        "照相"
+      ]
+    },
+    {
+      "id": "sfx_25",
+      "category": "02_纸笔数码",
+      "name": "硬币掉落",
+      "file": "02_纸笔数码/硬币掉落.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.38,
+      "sizeKb": 5.2,
+      "triggers": [
+        "硬币",
+        "铜钱",
+        "钱币",
+        "钢镚",
+        "叮当"
+      ]
+    },
+    {
+      "id": "sfx_26",
+      "category": "03_人物动作",
+      "name": "脚步声_木地板",
+      "file": "03_人物动作/脚步声_木地板.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.5,
+      "sizeKb": 41.7,
+      "triggers": [
+        "脚步",
+        "走路",
+        "走近",
+        "走过来",
+        "皮鞋",
+        "木地板"
+      ]
+    },
+    {
+      "id": "sfx_27",
+      "category": "03_人物动作",
+      "name": "脚步声_踩水",
+      "file": "03_人物动作/脚步声_踩水.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.62,
+      "sizeKb": 19.9,
+      "triggers": [
+        "踩水",
+        "水洼",
+        "湿漉漉",
+        "奔跑踩水"
+      ]
+    },
+    {
+      "id": "sfx_28",
+      "category": "03_人物动作",
+      "name": "脚步声_雪地",
+      "file": "03_人物动作/脚步声_雪地.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.0,
+      "sizeKb": 35.9,
+      "triggers": [
+        "雪地",
+        "踩雪",
+        "沙地",
+        "碎石"
+      ]
+    },
+    {
+      "id": "sfx_29",
+      "category": "03_人物动作",
+      "name": "衣服摩擦",
+      "file": "03_人物动作/衣服摩擦.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.19,
+      "sizeKb": 3.1,
+      "triggers": [
+        "衣服摩擦",
+        "起身",
+        "衣袖",
+        "翻身",
+        "穿衣"
+      ]
+    },
+    {
+      "id": "sfx_30",
+      "category": "03_人物动作",
+      "name": "心跳声",
+      "file": "03_人物动作/心跳声.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.89,
+      "sizeKb": 11.4,
+      "triggers": [
+        "心跳",
+        "心悸",
+        "紧张心跳",
+        "扑通"
+      ]
+    },
+    {
+      "id": "sfx_31",
+      "category": "03_人物动作",
+      "name": "倒水倒茶",
+      "file": "03_人物动作/倒水倒茶.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.0,
+      "sizeKb": 35.9,
+      "triggers": [
+        "倒水",
+        "倒茶",
+        "斟酒",
+        "哗哗倒"
+      ]
+    },
+    {
+      "id": "sfx_32",
+      "category": "03_人物动作",
+      "name": "拍掌鼓掌",
+      "file": "03_人物动作/拍掌鼓掌.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.0,
+      "sizeKb": 35.9,
+      "triggers": [
+        "拍手",
+        "鼓掌",
+        "拍掌",
+        "掌声"
+      ]
+    },
+    {
+      "id": "sfx_33",
+      "category": "03_人物动作",
+      "name": "拳击击打",
+      "file": "03_人物动作/拳击击打.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.42,
+      "sizeKb": 5.9,
+      "triggers": [
+        "打人",
+        "拳击",
+        "巴掌",
+        "耳光",
+        "挨打",
+        "闷击"
+      ]
+    },
+    {
+      "id": "sfx_34",
+      "category": "03_人物动作",
+      "name": "重物坠落",
+      "file": "03_人物动作/重物坠落.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.5,
+      "sizeKb": 30.0,
+      "triggers": [
+        "重物坠落",
+        "摔倒",
+        "倒地",
+        "砸落",
+        "掉落地面"
+      ]
+    },
+    {
+      "id": "sfx_35",
+      "category": "03_人物动作",
+      "name": "金属撞击",
+      "file": "03_人物动作/金属撞击.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.5,
+      "sizeKb": 30.0,
+      "triggers": [
+        "铁器",
+        "金属撞击",
+        "铁钉",
+        "扳手",
+        "铁皮",
+        "金属掉落"
+      ]
+    },
+    {
+      "id": "sfx_36",
+      "category": "03_人物动作",
+      "name": "木头撞击",
+      "file": "03_人物动作/木头撞击.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.75,
+      "sizeKb": 9.5,
+      "triggers": [
+        "拍桌",
+        "敲桌",
+        "木头撞击",
+        "砸木头",
+        "门槛",
+        "木板"
+      ]
+    },
+    {
+      "id": "sfx_37",
+      "category": "04_自然天气",
+      "name": "水滴声",
+      "file": "04_自然天气/水滴声.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.1,
+      "sizeKb": 13.8,
+      "triggers": [
+        "水滴",
+        "滴水",
+        "滴答",
+        "漏水"
+      ]
+    },
+    {
+      "id": "sfx_38",
+      "category": "04_自然天气",
+      "name": "水缸冒泡",
+      "file": "04_自然天气/水缸冒泡.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.5,
+      "sizeKb": 41.7,
+      "triggers": [
+        "冒泡",
+        "水缸冒泡",
+        "咕嘟",
+        "气泡",
+        "水泡",
+        "沸腾"
+      ]
+    },
+    {
+      "id": "sfx_39",
+      "category": "04_自然天气",
+      "name": "物体落水",
+      "file": "04_自然天气/物体落水.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.73,
+      "sizeKb": 21.2,
+      "triggers": [
+        "落水",
+        "珠子落水",
+        "掉进水",
+        "扑通",
+        "入水",
+        "溅起水花"
+      ]
+    },
+    {
+      "id": "sfx_40",
+      "category": "04_自然天气",
+      "name": "水流小溪",
+      "file": "04_自然天气/水流小溪.mp3",
+      "kind": "ambience",
+      "durationSec": 8.91,
+      "sizeKb": 105.3,
+      "triggers": [
+        "小溪",
+        "流水",
+        "河水",
+        "溪流"
+      ]
+    },
+    {
+      "id": "sfx_41",
+      "category": "04_自然天气",
+      "name": "海浪拍岸",
+      "file": "04_自然天气/海浪拍岸.mp3",
+      "kind": "ambience",
+      "durationSec": 10.0,
+      "sizeKb": 117.9,
+      "triggers": [
+        "海浪",
+        "海边",
+        "大海",
+        "潮汐",
+        "码头",
+        "海风"
+      ]
+    },
+    {
+      "id": "sfx_42",
+      "category": "04_自然天气",
+      "name": "细雨落雨",
+      "file": "04_自然天气/细雨落雨.mp3",
+      "kind": "ambience",
+      "durationSec": 10.0,
+      "sizeKb": 117.9,
+      "triggers": [
+        "下雨",
+        "细雨",
+        "雨声",
+        "淋雨",
+        "雨夜"
+      ]
+    },
+    {
+      "id": "sfx_43",
+      "category": "04_自然天气",
+      "name": "雷声轰鸣",
+      "file": "04_自然天气/雷声轰鸣.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.25,
+      "sizeKb": 27.3,
+      "triggers": [
+        "打雷",
+        "雷声",
+        "惊雷",
+        "闷雷",
+        "雷鸣"
+      ]
+    },
+    {
+      "id": "sfx_44",
+      "category": "04_自然天气",
+      "name": "微风吹过",
+      "file": "04_自然天气/微风吹过.mp3",
+      "kind": "ambience",
+      "durationSec": 6.32,
+      "sizeKb": 74.7,
+      "triggers": [
+        "微风",
+        "夜风",
+        "寒风",
+        "风吹过",
+        "起风"
+      ]
+    },
+    {
+      "id": "sfx_45",
+      "category": "04_自然天气",
+      "name": "火焰燃烧",
+      "file": "04_自然天气/火焰燃烧.mp3",
+      "kind": "ambience",
+      "durationSec": 3.48,
+      "sizeKb": 41.7,
+      "triggers": [
+        "火焰",
+        "篝火",
+        "炉火",
+        "燃烧",
+        "火苗",
+        "柴火"
+      ]
+    },
+    {
+      "id": "sfx_46",
+      "category": "04_自然天气",
+      "name": "冰块碎裂",
+      "file": "04_自然天气/冰块碎裂.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.46,
+      "sizeKb": 6.2,
+      "triggers": [
+        "冰块",
+        "结冰",
+        "冰裂",
+        "冰棍",
+        "脆裂"
+      ]
+    },
+    {
+      "id": "sfx_47",
+      "category": "05_动物生物",
+      "name": "鸟叫清晨",
+      "file": "05_动物生物/鸟叫清晨.mp3",
+      "kind": "ambience",
+      "durationSec": 1.38,
+      "sizeKb": 16.9,
+      "triggers": [
+        "鸟叫",
+        "清晨",
+        "鸟鸣",
+        "天亮",
+        "树林"
+      ]
+    },
+    {
+      "id": "sfx_48",
+      "category": "05_动物生物",
+      "name": "鸟拍翅起飞",
+      "file": "05_动物生物/鸟拍翅起飞.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.5,
+      "sizeKb": 30.0,
+      "triggers": [
+        "拍翅",
+        "飞鸟",
+        "惊鸟",
+        "乌鸦",
+        "海鸥"
+      ]
+    },
+    {
+      "id": "sfx_49",
+      "category": "05_动物生物",
+      "name": "夏夜虫鸣",
+      "file": "05_动物生物/夏夜虫鸣.mp3",
+      "kind": "ambience",
+      "durationSec": 6.9,
+      "sizeKb": 81.8,
+      "triggers": [
+        "虫鸣",
+        "夏夜",
+        "蟋蟀",
+        "夜晚",
+        "蝉鸣",
+        "草丛"
+      ]
+    },
+    {
+      "id": "sfx_50",
+      "category": "05_动物生物",
+      "name": "青蛙叫",
+      "file": "05_动物生物/青蛙叫.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.5,
+      "sizeKb": 30.0,
+      "triggers": [
+        "青蛙",
+        "蛙鸣",
+        "池塘"
+      ]
+    },
+    {
+      "id": "sfx_51",
+      "category": "05_动物生物",
+      "name": "猫叫",
+      "file": "05_动物生物/猫叫.mp3",
+      "kind": "oneshot",
+      "durationSec": 0.83,
+      "sizeKb": 10.5,
+      "triggers": [
+        "猫叫",
+        "小猫",
+        "喵"
+      ]
+    },
+    {
+      "id": "sfx_52",
+      "category": "05_动物生物",
+      "name": "狗吠",
+      "file": "05_动物生物/狗吠.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.83,
+      "sizeKb": 22.1,
+      "triggers": [
+        "狗叫",
+        "狗吠",
+        "犬吠"
+      ]
+    },
+    {
+      "id": "sfx_53",
+      "category": "05_动物生物",
+      "name": "狼嚎",
+      "file": "05_动物生物/狼嚎.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.5,
+      "sizeKb": 41.7,
+      "triggers": [
+        "狼嚎",
+        "野狼",
+        "荒野"
+      ]
+    },
+    {
+      "id": "sfx_54",
+      "category": "05_动物生物",
+      "name": "马蹄声",
+      "file": "05_动物生物/马蹄声.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.25,
+      "sizeKb": 38.9,
+      "triggers": [
+        "马蹄",
+        "骑马",
+        "奔马",
+        "马车"
+      ]
+    },
+    {
+      "id": "sfx_55",
+      "category": "05_动物生物",
+      "name": "鲸鱼深海回声",
+      "file": "05_动物生物/鲸鱼深海回声.mp3",
+      "kind": "oneshot",
+      "durationSec": 4.0,
+      "sizeKb": 47.8,
+      "triggers": [
+        "鲸鸣",
+        "深海",
+        "海妖",
+        "诡异海底"
+      ]
+    },
+    {
+      "id": "sfx_56",
+      "category": "06_交通场景",
+      "name": "汽车驶过",
+      "file": "06_交通场景/汽车驶过.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.5,
+      "sizeKb": 41.7,
+      "triggers": [
+        "汽车",
+        "驶过",
+        "车声",
+        "发动",
+        "出租车"
+      ]
+    },
+    {
+      "id": "sfx_57",
+      "category": "06_交通场景",
+      "name": "汽车鸣笛",
+      "file": "06_交通场景/汽车鸣笛.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.0,
+      "sizeKb": 24.2,
+      "triggers": [
+        "鸣笛",
+        "按喇叭",
+        "车喇叭"
+      ]
+    },
+    {
+      "id": "sfx_58",
+      "category": "06_交通场景",
+      "name": "汽车急刹",
+      "file": "06_交通场景/汽车急刹.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.06,
+      "sizeKb": 24.8,
+      "triggers": [
+        "急刹",
+        "刹车",
+        "轮胎打滑"
+      ]
+    },
+    {
+      "id": "sfx_59",
+      "category": "06_交通场景",
+      "name": "火车经过",
+      "file": "06_交通场景/火车经过.mp3",
+      "kind": "oneshot",
+      "durationSec": 4.0,
+      "sizeKb": 47.8,
+      "triggers": [
+        "火车",
+        "列车",
+        "高铁",
+        "铁轨"
+      ]
+    },
+    {
+      "id": "sfx_60",
+      "category": "06_交通场景",
+      "name": "地铁经过",
+      "file": "06_交通场景/地铁经过.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.5,
+      "sizeKb": 41.7,
+      "triggers": [
+        "地铁",
+        "站台"
+      ]
+    },
+    {
+      "id": "sfx_61",
+      "category": "06_交通场景",
+      "name": "轮船汽笛",
+      "file": "06_交通场景/轮船汽笛.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.42,
+      "sizeKb": 41.1,
+      "triggers": [
+        "轮船",
+        "汽笛",
+        "渔船",
+        "渡轮",
+        "港口"
+      ]
+    },
+    {
+      "id": "sfx_62",
+      "category": "06_交通场景",
+      "name": "街道人群环境",
+      "file": "06_交通场景/街道人群环境.mp3",
+      "kind": "ambience",
+      "durationSec": 10.0,
+      "sizeKb": 117.9,
+      "triggers": [
+        "街道",
+        "集市",
+        "人群",
+        "城市环境",
+        "小巷",
+        "老街"
+      ]
+    },
+    {
+      "id": "sfx_63",
+      "category": "07_奇幻悬疑",
+      "name": "刀剑出鞘",
+      "file": "07_奇幻悬疑/刀剑出鞘.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.48,
+      "sizeKb": 29.7,
+      "triggers": [
+        "拔剑",
+        "刀剑",
+        "出鞘",
+        "兵刃",
+        "挥刀"
+      ]
+    },
+    {
+      "id": "sfx_64",
+      "category": "07_奇幻悬疑",
+      "name": "枪声",
+      "file": "07_奇幻悬疑/枪声.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.01,
+      "sizeKb": 12.6,
+      "triggers": [
+        "枪声",
+        "开枪",
+        "手枪",
+        "枪响"
+      ]
+    },
+    {
+      "id": "sfx_65",
+      "category": "07_奇幻悬疑",
+      "name": "魔法灵气",
+      "file": "07_奇幻悬疑/魔法灵气.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.33,
+      "sizeKb": 28.2,
+      "triggers": [
+        "灵气",
+        "法术",
+        "魔法",
+        "发光",
+        "荧光",
+        "异光",
+        "阵法"
+      ]
+    },
+    {
+      "id": "sfx_66",
+      "category": "07_奇幻悬疑",
+      "name": "科技提示",
+      "file": "07_奇幻悬疑/科技提示.mp3",
+      "kind": "oneshot",
+      "durationSec": 2.5,
+      "sizeKb": 30.0,
+      "triggers": [
+        "系统提示",
+        "赛博",
+        "机甲",
+        "全息",
+        "面板"
+      ]
+    },
+    {
+      "id": "sfx_67",
+      "category": "07_奇幻悬疑",
+      "name": "深沉重音_咚",
+      "file": "07_奇幻悬疑/深沉重音_咚.mp3",
+      "kind": "oneshot",
+      "durationSec": 3.0,
+      "sizeKb": 35.9,
+      "triggers": [
+        "咚",
+        "重音咚",
+        "闷响",
+        "水下回声",
+        "巨响",
+        "沉闷一声",
+        "低沉咚"
+      ]
+    },
+    {
+      "id": "sfx_68",
+      "category": "07_奇幻悬疑",
+      "name": "悬疑低频铺底",
+      "file": "07_奇幻悬疑/悬疑低频铺底.mp3",
+      "kind": "ambience",
+      "durationSec": 0.35,
+      "sizeKb": 4.9,
+      "triggers": [
+        "悬疑氛围",
+        "诡异",
+        "毛骨悚然",
+        "阴森",
+        "压迫感"
+      ]
+    },
+    {
+      "id": "sfx_69",
+      "category": "07_奇幻悬疑",
+      "name": "快速划过转场",
+      "file": "07_奇幻悬疑/快速划过转场.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.49,
+      "sizeKb": 18.4,
+      "triggers": [
+        "疾风",
+        "闪现",
+        "瞬移",
+        "划过",
+        "呼啸"
+      ]
+    },
+    {
+      "id": "sfx_70",
+      "category": "07_奇幻悬疑",
+      "name": "回忆倒放转场",
+      "file": "07_奇幻悬疑/回忆倒放转场.mp3",
+      "kind": "oneshot",
+      "durationSec": 1.0,
+      "sizeKb": 12.6,
+      "triggers": [
+        "回忆",
+        "闪回",
+        "梦境",
+        "恍惚",
+        "时空"
+      ]
+    }
+  ]
+}

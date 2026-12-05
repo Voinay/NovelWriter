@@ -1,0 +1,279 @@
+//! 有声读物工坊 IPC 命令集 —— 100% 校验主窗口来源并返回固定信封 `IpcResponse<T>`。
+
+use base64::Engine;
+use std::collections::HashMap;
+use std::fs;
+use tauri::{AppHandle, State, WebviewWindow};
+
+use crate::audiobook::casting_director::fetch_fish_voice_candidates;
+use crate::audiobook::catalog::build_catalog_view;
+use crate::audiobook::pipeline::{
+    clip_cache_name, compile_and_save_script, list_project_audiobooks, load_episode_workspace,
+    read_audiobook_mp3_data_uri, render_chapter_audiobook, save_episode_workspace,
+};
+use crate::audiobook::tts_clients::synthesize_line;
+use crate::audiobook::{
+    AudiobookCatalogView, AudiobookEpisodeSummary, AudiobookMixConfig, AudiobookRenderReceipt,
+    AudiobookRenderRequest, AudiobookScript, AudiobookWorkspaceBundle, FishVoiceOption,
+    VoiceCastEntry,
+};
+use crate::novel::llm::emit_progress;
+use crate::response::{AppError, IpcResponse};
+use crate::security::audio_config::{
+    read_masked_audio_settings, resolve_audio_creds, save_audio_settings, AudioSettingsInput,
+    MaskedAudioSettings,
+};
+use crate::security::path_policy::ensure_trusted_window;
+use crate::security::role_config::{
+    read_masked_role_and_proxy, save_role_and_proxy_settings, MaskedRoleAndProxyView,
+    RoleAndProxySettingsInput,
+};
+use crate::StudioAppState;
+
+/// 读取全局网络代理与五大职能模型配置（脱敏视图）。
+#[tauri::command]
+pub fn get_role_proxy_settings_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+) -> IpcResponse<MaskedRoleAndProxyView> {
+    IpcResponse::from_result(
+        ensure_trusted_window(&window).map(|_| read_masked_role_and_proxy(&state.root())),
+    )
+}
+
+/// 原子保存全局网络代理与五大职能模型配置（0600 锁定）。
+#[tauri::command]
+pub fn save_role_proxy_settings_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    settings: RoleAndProxySettingsInput,
+) -> IpcResponse<MaskedRoleAndProxyView> {
+    IpcResponse::from_result(
+        ensure_trusted_window(&window)
+            .and_then(|_| save_role_and_proxy_settings(&state.root(), settings)),
+    )
+}
+
+/// 读取有声工坊脱敏凭据状态（不含任何明文密钥）。
+#[tauri::command]
+pub fn get_audio_settings_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+) -> IpcResponse<MaskedAudioSettings> {
+    IpcResponse::from_result(
+        ensure_trusted_window(&window).map(|_| read_masked_audio_settings(&state.root())),
+    )
+}
+
+/// 原子保存有声工坊 TTS 密钥、Fish 模型/代理及本地 BGM 目录（0600 锁定）。
+#[tauri::command]
+pub fn save_audio_settings_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    settings: AudioSettingsInput,
+) -> IpcResponse<MaskedAudioSettings> {
+    IpcResponse::from_result(
+        ensure_trusted_window(&window).and_then(|_| save_audio_settings(&state.root(), settings)),
+    )
+}
+
+/// 获取有声工坊音色预设、Fish 白名单、本地 BGM 列表与 ffmpeg 就绪状态。
+#[tauri::command]
+pub fn get_audiobook_catalog_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+) -> IpcResponse<AudiobookCatalogView> {
+    IpcResponse::from_result(
+        ensure_trusted_window(&window).map(|_| build_catalog_view(&state.root())),
+    )
+}
+
+/// 列出指定作品下所有已编译或已渲染的有声读物章节。
+#[tauri::command]
+pub fn list_project_audiobooks_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+) -> IpcResponse<Vec<AudiobookEpisodeSummary>> {
+    IpcResponse::from_result(
+        ensure_trusted_window(&window).and_then(|_| list_project_audiobooks(&state.root(), &slug)),
+    )
+}
+
+/// 读取指定章节已保存的可编辑有声剧本与配音表。
+#[tauri::command]
+pub fn get_audiobook_workspace_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    chapter_num: u32,
+) -> IpcResponse<Option<AudiobookWorkspaceBundle>> {
+    IpcResponse::from_result(
+        ensure_trusted_window(&window)
+            .and_then(|_| load_episode_workspace(&state.root(), &slug, chapter_num)),
+    )
+}
+
+/// 将指定章节编译为有声读物剧本（默认 `full` 一字不删完整原文，可选 `teaser` 60秒切片）。
+#[tauri::command]
+pub async fn compile_audiobook_script_cmd(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    chapter_num: u32,
+    provider: String,
+    mode: Option<String>,
+    target_duration_sec: u32,
+    proxy_override: Option<String>,
+) -> Result<IpcResponse<AudiobookWorkspaceBundle>, String> {
+    if let Err(e) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(e));
+    }
+    let root = state.root();
+    let (flag, notify) = state.reset_audiobook_cancel();
+    let res = compile_and_save_script(
+        Some(&app),
+        &root,
+        &slug,
+        chapter_num,
+        &provider,
+        mode.as_deref().unwrap_or("full"),
+        target_duration_sec.max(25),
+        proxy_override.as_deref().unwrap_or(""),
+        flag,
+        notify,
+    )
+    .await;
+    emit_progress(Some(&app), &slug, "idle", "", 0);
+    Ok(IpcResponse::from_result(res))
+}
+
+/// 保存用户在前端编辑后的有声剧本、音色映射与混音参数。
+#[tauri::command]
+pub fn save_audiobook_workspace_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    chapter_num: u32,
+    script: AudiobookScript,
+    cast: HashMap<String, VoiceCastEntry>,
+    mix_config: AudiobookMixConfig,
+) -> IpcResponse<AudiobookWorkspaceBundle> {
+    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
+        save_episode_workspace(&state.root(), &slug, chapter_num, script, cast, mix_config)
+    }))
+}
+
+/// 一键全自动渲染指定章节的纯 `.mp3` 多角色有声读物（支持即时中断与进度推送）。
+#[tauri::command]
+pub async fn render_audiobook_cmd(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    request: AudiobookRenderRequest,
+) -> Result<IpcResponse<AudiobookRenderReceipt>, String> {
+    if let Err(e) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(e));
+    }
+    let root = state.root();
+    let slug = request.slug.clone();
+    let (flag, notify) = state.reset_audiobook_cancel();
+    let res = render_chapter_audiobook(Some(&app), &root, request, flag, notify).await;
+    emit_progress(Some(&app), &slug, "idle", "", 0);
+    Ok(IpcResponse::from_result(res))
+}
+
+/// 立即中断当前正在运行的有声剧本编译或 TTS 渲染任务。
+#[tauri::command]
+pub fn cancel_audiobook_cmd(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+) -> IpcResponse<bool> {
+    IpcResponse::from_result(ensure_trusted_window(&window).map(|_| {
+        state.trigger_audiobook_cancel();
+        emit_progress(Some(&app), "", "audiobook", "正在中断有声读物生成任务...", 0);
+        true
+    }))
+}
+
+/// 安全读取已渲染的 `.mp3` 成品为 Data URI 供内置播放器即时试听。
+#[tauri::command]
+pub fn read_audiobook_audio_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    audio_path: String,
+) -> IpcResponse<String> {
+    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
+        read_audiobook_mp3_data_uri(&state.root(), &slug, &audio_path)
+    }))
+}
+
+/// 在线拉取 Fish Audio 中文音色下拉清单（复用全局代理），供前端配音表直接点选。
+#[tauri::command]
+pub async fn list_fish_voices_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+) -> Result<IpcResponse<Vec<FishVoiceOption>>, String> {
+    if let Err(e) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(e));
+    }
+    let creds = resolve_audio_creds(&state.root());
+    if creds.fish_audio_api_key.trim().is_empty() {
+        return Ok(IpcResponse::err(AppError::creds("未配置 Fish Audio API Key，请先在「配置语音/代理」填入")));
+    }
+    let items = fetch_fish_voice_candidates(&creds, "")
+        .await
+        .into_iter()
+        .map(|c| FishVoiceOption {
+            id: c.id,
+            title: c.title,
+            gender: c.inferred_gender,
+            desc: c.desc,
+        })
+        .collect();
+    Ok(IpcResponse::ok(items))
+}
+
+/// 一键试听单个音色（自动缓存至本地临时目录并返回 MP3 Data URI，支持全部 4 大 TTS 引擎）。
+#[tauri::command]
+pub async fn preview_audiobook_voice_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    provider: String,
+    voice_id: String,
+    sample_text: Option<String>,
+) -> Result<IpcResponse<String>, String> {
+    if let Err(e) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(e));
+    }
+    let root = state.root();
+    let creds = resolve_audio_creds(&root);
+    let prov = provider.trim().to_ascii_lowercase();
+    let text = sample_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("您好，这是有声读物角色音色试听，请感受一下当前的声线质感与语速。")
+        .chars()
+        .take(48)
+        .collect::<String>();
+    let cache_dir = root.join("exports").join("_voice_previews");
+    let _ = fs::create_dir_all(&cache_dir);
+    let model_tag = if prov == "fish" { creds.fish_audio_model.as_str() } else { creds.volcengine_model.as_str() };
+    let clip = cache_dir.join(clip_cache_name(&prov, model_tag, voice_id.trim(), &text));
+    if !clip.is_file() || fs::metadata(&clip).map(|m| m.len() < 800).unwrap_or(true) {
+        if let Err(e) = synthesize_line(&prov, &creds, "", "", voice_id.trim(), &text, &clip).await {
+            return Ok(IpcResponse::err(e));
+        }
+    }
+    match fs::read(&clip) {
+        Ok(bytes) => {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+            Ok(IpcResponse::ok(format!("data:audio/mpeg;base64,{b64}")))
+        }
+        Err(e) => Ok(IpcResponse::err(AppError::io(format!("读取试听音频失败: {e}")))),
+    }
+}

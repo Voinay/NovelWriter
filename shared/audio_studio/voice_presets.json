@@ -1,0 +1,215 @@
+{
+  "schema_version": "4.3",
+  "anti_breath_rules": {
+    "max_narrator_clause_chars": 22,
+    "full_narrator_sentence_chars": 68,
+    "banned_narrator_tags": [
+      "serious",
+      "fearful",
+      "slow",
+      "sigh",
+      "heavy breath",
+      "gasping",
+      "breath",
+      "panting",
+      "whisper",
+      "whispering",
+      "crying",
+      "sobbing",
+      "deep breath",
+      "nervous"
+    ],
+    "allowed_character_tags": [
+      "shouting",
+      "nervous",
+      "whispering",
+      "whisper",
+      "soft tone",
+      "excited",
+      "angry",
+      "laughing",
+      "laugh",
+      "calm",
+      "sarcastic",
+      "surprised",
+      "sad",
+      "panicked"
+    ]
+  },
+  "fish_audio_models": [
+    {
+      "id": "s3-pro-free",
+      "label": "Fish S3 Pro Free ($0 免费高表现力首选)",
+      "free_tier": true,
+      "recommended": true
+    },
+    {
+      "id": "s2.1-pro-free",
+      "label": "Fish S2.1 Pro Free ($0 免费稳定备选)",
+      "free_tier": true,
+      "recommended": false
+    },
+    {
+      "id": "drama-3",
+      "label": "Fish Drama 3（付费广播剧专线）",
+      "free_tier": false,
+      "recommended": false
+    },
+    {
+      "id": "s2.1-pro",
+      "label": "Fish S2.1 Pro（付费高清版）",
+      "free_tier": false,
+      "recommended": false
+    }
+  ],
+  "fish_banned_voice_keywords": [
+    "丁真",
+    "孙笑川",
+    "蒋介石",
+    "蔡徐坤",
+    "特朗普",
+    "雷军",
+    "马保国",
+    "塔菲",
+    "曼波",
+    "鬼畜",
+    "恶搞",
+    "游戏解说",
+    "影视解说",
+    "解说",
+    "营销",
+    "广告",
+    "捏造事实",
+    "带货",
+    "喊麦"
+  ],
+  "sfx_banned_keywords": [
+    "网络音效",
+    "综艺",
+    "搞笑",
+    "鬼畜",
+    "卡通",
+    "尖叫",
+    "滑稽",
+    "恶搞"
+  ],
+  "doubao_v3_voices": [
+    {
+      "id": "multi_male_m191_v3_uranus_bigtts",
+      "name": "云舟 3.0",
+      "gender": "male",
+      "role": "narrator",
+      "tags": ["旁白", "悬疑", "沉稳", "磁性", "正剧"],
+      "description": "沉稳磁性男声，悬疑/都市/正剧旁白首选"
+    },
+    {
+      "id": "multi_male_shaonianzixin_v3_uranus_bigtts",
+      "name": "少年梓辛 3.0",
+      "gender": "male",
+      "role": "protagonist",
+      "tags": ["男主", "青年", "清爽", "大学生", "少年"],
+      "description": "清爽自然青年男声，适合男主/大学生/职场新人"
+    },
+    {
+      "id": "multi_male_taocheng_v3_uranus_bigtts",
+      "name": "小天 3.0",
+      "gender": "male",
+      "role": "sidekick",
+      "tags": ["损友", "阳光", "活泛", "吐槽", "兄弟"],
+      "description": "阳光活泛青年男声，适合损友、吐槽役、轻喜剧配角"
+    },
+    {
+      "id": "multi_male_ruyayichen_v3_uranus_bigtts",
+      "name": "儒雅逸辰 3.0",
+      "gender": "male",
+      "role": "supporting",
+      "tags": ["儒雅", "温柔", "反派", "精英", "老板"],
+      "description": "温润克制男声，适合儒雅反派、大佬、教授或精英配角"
+    },
+    {
+      "id": "multi_male_dayi_v3_uranus_bigtts",
+      "name": "大壹 3.0",
+      "gender": "male",
+      "role": "supporting",
+      "tags": ["硬汉", "豪爽", "中年", "老大", "动作"],
+      "description": "低厚硬朗男声，适合硬汉、中年领导、长辈或江湖人物"
+    },
+    {
+      "id": "multi_female_tuanzi_v3_uranus_bigtts",
+      "name": "团子 3.0",
+      "gender": "female",
+      "role": "protagonist",
+      "tags": ["女主", "灵动", "少女", "青春"],
+      "description": "灵动清脆女声，适合青春女主、活泼角色"
+    },
+    {
+      "id": "multi_female_shuangkuaisisi_v3_uranus_bigtts",
+      "name": "爽快思思 3.0",
+      "gender": "female",
+      "role": "supporting",
+      "tags": ["御姐", "干练", "清冷", "爽快", "职场"],
+      "description": "干练利落女声，适合清冷女主、职场高管或直爽长辈"
+    },
+    {
+      "id": "multi_female_tianmeixiaoyuan_v3_uranus_bigtts",
+      "name": "甜美小源 3.0",
+      "gender": "female",
+      "role": "narrator",
+      "tags": ["旁白", "甜美", "言情", "柔和", "知性"],
+      "description": "温婉甜美女声，适合言情/轻喜旁白或温柔女配"
+    },
+    {
+      "id": "multi_female_wanwanxiaohe_v3_uranus_bigtts",
+      "name": "弯弯小何 3.0",
+      "gender": "female",
+      "role": "supporting",
+      "tags": ["邻家", "自然", "细腻", "日常"],
+      "description": "自然亲切女声，适合生活流、邻家女孩与情绪戏"
+    }
+  ],
+  "bgm_moods": [
+    {
+      "id": "suspense_tension",
+      "label": "悬疑紧绷",
+      "keywords": ["suspense", "tension", "thriller", "dark", "mystery", "悬疑", "紧张", "惊悚", "压迫"]
+    },
+    {
+      "id": "urban_light",
+      "label": "都市轻快",
+      "keywords": ["urban", "light", "city", "modern", "daily", "都市", "轻快", "日常", "校园"]
+    },
+    {
+      "id": "comedy_quirky",
+      "label": "轻喜反转",
+      "keywords": ["comedy", "quirky", "funny", "playful", "喜剧", "幽默", "轻松", "反转", "奇幻", "志怪"]
+    },
+    {
+      "id": "warm_emotional",
+      "label": "温情催泪",
+      "keywords": ["warm", "emotional", "piano", "sad", "romance", "温情", "抒情", "感动", "言情"]
+    },
+    {
+      "id": "epic_action",
+      "label": "燃向高潮",
+      "keywords": ["epic", "action", "battle", "heroic", "燃", "战斗", "史诗", "热血"]
+    },
+    {
+      "id": "none",
+      "label": "纯人声无配乐",
+      "keywords": []
+    }
+  ],
+  "default_mix_config": {
+    "bgm_volume": 0.36,
+    "sfx_volume": 0.32,
+    "scene_gap_ms": 900,
+    "default_line_gap_ms": 220,
+    "climax_gap_after_ms": 480,
+    "mute_pad_before_ms": 180,
+    "mute_pad_after_ms": 340,
+    "debreath_highpass_hz": 100,
+    "debreath_gate_threshold": 0.018,
+    "debreath_gate_ratio": 3.5,
+    "master_lufs": -14.0
+  }
+}

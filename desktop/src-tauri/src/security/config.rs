@@ -1,12 +1,12 @@
-//! 统一 OpenAI 兼容模型配置与本地凭据隔离 —— API Key 仅驻留 Rust 侧，Renderer 只读脱敏状态。
+//! 统一 OpenAI 兼容与分职能多协议模型配置 —— 0600 凭据隔离，兼容 `.env` 与 `prototype/.env`。
 //!
-//! 关键安全不变量（对齐 AI-Canvas-tauri `secret_store.rs`）：
-//! 1. 优先支持标准 OpenAI 兼容三元组（`LLM_BASE_URL` + `LLM_API_KEY` + 槽位模型名），同时 100% 兼容多厂商分流；
-//! 2. 写入 `desktop_settings.json` 时原子替换并收紧为 `0600` 权限，前端永不接触明文密钥；
-//! 3. 自动兼容工作区 `.env` 与 `prototype/.env`，与 Python CLI 零配置互通。
+//! 关键安全与合并语义：
+//! 1. 写入 `desktop_settings.json` 时按 JSON Object 字段级合并，绝不覆盖有声工坊或全局代理配置；
+//! 2. `resolve_slot_chain` 优先采用 `role_config` 中用户按职能指定的协议/模型/思考开关，缺省回退 `.env` 槽位链；
+//! 3. `asset_review` 槽位若未单独配置，自动优雅复用 `fast` 槽位。
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -15,14 +15,20 @@ use std::path::{Path, PathBuf};
 use crate::novel::writing_rules::check_slot_quality_warnings;
 use crate::response::{AppError, AppResult};
 use crate::security::path_policy::SECRET_SETTINGS_FILE;
+use crate::security::role_config::{
+    default_base_for_protocol, default_thinking_for_role, infer_provider_from_model,
+    resolve_role_override,
+};
 
 /// 单个上游模型端点的完整调用参数（仅在 Rust 内部流转，禁止序列化到前端）。
 #[derive(Debug, Clone)]
 pub struct EndpointSpec {
     pub provider: String,
+    pub protocol: String,
     pub model: String,
     pub base_url: String,
     pub api_key: String,
+    pub thinking: String,
     pub temperature: f64,
     pub timeout_sec: u64,
     pub extra_body: HashMap<String, Value>,
@@ -180,7 +186,9 @@ pub fn read_masked_settings(workspace_root: &Path) -> MaskedSettingsView {
     let quality_warnings = check_slot_quality_warnings(Some(workspace_root), &slot_reasoning, &slot_prose);
     MaskedSettingsView {
         workspace_root: workspace_root.to_string_lossy().into_owned(),
-        projects_dir: workspace_root.join("projects").to_string_lossy().into_owned(),
+        projects_dir: crate::security::path_policy::resolve_projects_root(workspace_root)
+            .to_string_lossy()
+            .into_owned(),
         llm_base_url: get_or(&["LLM_BASE_URL", "LLM_BASEURL"], "https://api.openai.com/v1"),
         llm_key_configured: !get_or(&["LLM_API_KEY"], "").is_empty(),
         slot_reasoning,
@@ -199,42 +207,44 @@ pub fn read_masked_settings(workspace_root: &Path) -> MaskedSettingsView {
     }
 }
 
-/// 原子持久化用户在界面填写的模型槽位与 API 密钥（Unix 权限锁定为 `0600`）。
+/// 原子合并持久化用户在界面填写的模型槽位与 API 密钥（保留有声与代理配置，权限锁定 `0600`）。
 pub fn save_studio_settings(workspace_root: &Path, incoming: StudioSettingsInput) -> AppResult<MaskedSettingsView> {
     let settings_file = workspace_root.join(SECRET_SETTINGS_FILE);
-    let mut merged = fs::read_to_string(&settings_file)
+    let mut obj: Map<String, Value> = fs::read_to_string(&settings_file)
         .ok()
-        .and_then(|s| serde_json::from_str::<StudioSettingsInput>(&s).ok())
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
 
-    let update_secret = |dst: &mut String, src: &str| {
-        let t = src.trim();
+    let set_plain = |m: &mut Map<String, Value>, k: &str, v: &str| {
+        if !v.trim().is_empty() {
+            m.insert(k.to_string(), Value::String(v.trim().to_string()));
+        }
+    };
+    let set_secret = |m: &mut Map<String, Value>, k: &str, v: &str| {
+        let t = v.trim();
         if !t.is_empty() && !t.starts_with("••••") {
-            *dst = t.to_string();
+            m.insert(k.to_string(), Value::String(t.to_string()));
         }
     };
-    let update_plain = |dst: &mut String, src: &str| {
-        let t = src.trim();
-        if !t.is_empty() {
-            *dst = t.to_string();
-        }
-    };
-    update_plain(&mut merged.llm_base_url, &incoming.llm_base_url);
-    update_secret(&mut merged.llm_api_key, &incoming.llm_api_key);
-    update_plain(&mut merged.slot_reasoning, &incoming.slot_reasoning);
-    update_plain(&mut merged.slot_prose, &incoming.slot_prose);
-    update_plain(&mut merged.slot_fast, &incoming.slot_fast);
-    merged.slot_decision = incoming.slot_decision.trim().to_string();
-    update_plain(&mut merged.qwen_base_url, &incoming.qwen_base_url);
-    update_secret(&mut merged.qwen_api_key, &incoming.qwen_api_key);
-    update_plain(&mut merged.google_base_url, &incoming.google_base_url);
-    update_secret(&mut merged.google_api_key, &incoming.google_api_key);
-    update_plain(&mut merged.openai_base_url, &incoming.openai_base_url);
-    update_secret(&mut merged.openai_api_key, &incoming.openai_api_key);
-    update_plain(&mut merged.minimax_base_url, &incoming.minimax_base_url);
-    update_secret(&mut merged.minimax_api_key, &incoming.minimax_api_key);
 
-    let serialized = serde_json::to_string_pretty(&merged).map_err(|e| AppError::io(format!("序列化配置失败: {e}")))?;
+    set_plain(&mut obj, "llmBaseUrl", &incoming.llm_base_url);
+    set_secret(&mut obj, "llmApiKey", &incoming.llm_api_key);
+    set_plain(&mut obj, "slotReasoning", &incoming.slot_reasoning);
+    set_plain(&mut obj, "slotProse", &incoming.slot_prose);
+    set_plain(&mut obj, "slotFast", &incoming.slot_fast);
+    obj.insert("slotDecision".into(), Value::String(incoming.slot_decision.trim().to_string()));
+    set_plain(&mut obj, "qwenBaseUrl", &incoming.qwen_base_url);
+    set_secret(&mut obj, "qwenApiKey", &incoming.qwen_api_key);
+    set_plain(&mut obj, "googleBaseUrl", &incoming.google_base_url);
+    set_secret(&mut obj, "googleApiKey", &incoming.google_api_key);
+    set_plain(&mut obj, "openaiBaseUrl", &incoming.openai_base_url);
+    set_secret(&mut obj, "openaiApiKey", &incoming.openai_api_key);
+    set_plain(&mut obj, "minimaxBaseUrl", &incoming.minimax_base_url);
+    set_secret(&mut obj, "minimaxApiKey", &incoming.minimax_api_key);
+
+    let serialized = serde_json::to_string_pretty(&Value::Object(obj))
+        .map_err(|e| AppError::io(format!("序列化配置失败: {e}")))?;
     let tmp = settings_file.with_extension("json.tmp");
     fs::write(&tmp, serialized.as_bytes()).map_err(|e| AppError::io(format!("写入凭据暂存文件失败: {e}")))?;
     #[cfg(unix)]
@@ -250,78 +260,61 @@ pub fn save_studio_settings(workspace_root: &Path, incoming: StudioSettingsInput
 pub fn get_minimax_creds(workspace_root: &Path) -> Option<(String, String)> {
     let map = load_env_map(workspace_root);
     let key = map.get("MINIMAX_API_KEY")?.trim().to_string();
-    if key.is_empty() {
-        return None;
-    }
-    let base = map
-        .get("MINIMAX_BASE_URL")
-        .map(|s| s.trim().trim_end_matches('/').to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "https://api.minimax.io".to_string());
+    if key.is_empty() { return None; }
+    let base = map.get("MINIMAX_BASE_URL").map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "https://api.minimax.io".to_string());
     Some((base, key))
 }
 
-/// 按槽位名（`reasoning` / `prose` / `fast` / `decision`）解析主备回退调用链。
+fn vendor_creds(map: &HashMap<String, String>, prov: &str) -> (String, String) {
+    let u = prov.to_ascii_uppercase();
+    let url = map.get(&format!("{u}_BASEURL")).or_else(|| map.get(&format!("{u}_BASE_URL"))).map(|s| s.trim().trim_end_matches('/').to_string()).unwrap_or_default();
+    let key = map.get(&format!("{u}_API_KEY")).map(|s| s.trim().to_string()).unwrap_or_default();
+    (url, key)
+}
+
+/// 按槽位名（`reasoning` / `prose` / `fast` / `asset_review` / `decision`）解析主备回退调用链。
 pub fn resolve_slot_chain(workspace_root: &Path, slot: &str) -> AppResult<Vec<EndpointSpec>> {
+    let slot_l = slot.trim().to_ascii_lowercase();
+    let slot_u = slot_l.to_ascii_uppercase();
     let map = load_env_map(workspace_root);
-    let slot_u = slot.to_ascii_uppercase();
-    let default_temp = match slot_u.as_str() {
-        "PROSE" => 0.85,
-        "FAST" => 0.4,
-        "DECISION" => 0.0,
-        _ => 0.7,
-    };
+    let default_temp = match slot_u.as_str() { "PROSE" => 0.85, "FAST" | "ASSET_REVIEW" => 0.4, "DECISION" => 0.0, _ => 0.7 };
     let temperature = map.get(&format!("SLOT_{slot_u}_TEMPERATURE")).and_then(|s| s.parse::<f64>().ok()).unwrap_or(default_temp);
     let timeout_sec = map.get(&format!("SLOT_{slot_u}_TIMEOUT_SEC")).and_then(|s| s.parse::<f64>().ok()).map(|v| v.max(15.0) as u64).unwrap_or(if slot_u == "DECISION" { 45 } else { 180 });
     let extra_body: HashMap<String, Value> = map.get(&format!("SLOT_{slot_u}_EXTRA_BODY_JSON")).and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or_default();
-
-    let default_spec = match slot_u.as_str() {
-        "PROSE" | "REASONING" => "gpt-4.1",
-        "FAST" => "gpt-4.1-mini",
-        "DECISION" => "",
-        _ => "gpt-4.1",
-    };
-    let raw_spec = map
-        .get(&format!("SLOT_{slot_u}"))
-        .or_else(|| map.get(&format!("SLOT_{slot_u}_MODEL")))
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| default_spec.to_string());
-
     let uni_url = map.get("LLM_BASE_URL").or_else(|| map.get("LLM_BASEURL")).map(|s| s.trim().trim_end_matches('/').to_string()).unwrap_or_default();
     let uni_key = map.get("LLM_API_KEY").map(|s| s.trim().to_string()).unwrap_or_default();
+
     let mut chain = Vec::new();
-    for item in raw_spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let (has_prefix, prov, model) = if let Some((p, m)) = item.split_once(':') {
-            (true, p.trim().to_ascii_lowercase(), m.trim().to_string())
-        } else {
-            let low = item.to_ascii_lowercase();
-            let p = if low.contains("gemini") { "google" } else if low.starts_with("gpt-") || low.starts_with("o1") || low.starts_with("o3") || low.starts_with("o4") { "openai" } else if low.contains("deepseek") { "deepseek" } else if low.contains("qwen") { "qwen" } else { "llm" };
-            (false, p.to_string(), item.to_string())
-        };
-        let prov_u = prov.to_ascii_uppercase();
-        let vendor_url = map.get(&format!("{prov_u}_BASEURL")).or_else(|| map.get(&format!("{prov_u}_BASE_URL"))).map(|s| s.trim().trim_end_matches('/').to_string()).unwrap_or_default();
-        let vendor_key = map.get(&format!("{prov_u}_API_KEY")).map(|s| s.trim().to_string()).unwrap_or_default();
-        let (mut base_url, mut api_key) = if !has_prefix && !uni_url.is_empty() && !uni_key.is_empty() {
-            (uni_url.clone(), uni_key.clone())
-        } else {
-            (vendor_url, vendor_key)
-        };
-        if base_url.is_empty() {
-            base_url = map.get(&format!("SLOT_{slot_u}_BASE_URL")).or_else(|| map.get("SLOT_DEFAULT_BASE_URL")).map(|s| s.trim().trim_end_matches('/').to_string()).unwrap_or_else(|| uni_url.clone());
-        }
-        if api_key.is_empty() {
-            api_key = map.get(&format!("SLOT_{slot_u}_API_KEY")).or_else(|| map.get("SLOT_DEFAULT_API_KEY")).map(|s| s.trim().to_string()).unwrap_or_else(|| uni_key.clone());
-        }
-        if !base_url.is_empty() && !api_key.is_empty() && !model.is_empty() {
-            chain.push(EndpointSpec { provider: prov, model, base_url, api_key, temperature, timeout_sec, extra_body: extra_body.clone() });
+    let role_override = resolve_role_override(workspace_root, &slot_l);
+    let effective_thinking = role_override.as_ref().map(|o| o.thinking.clone()).unwrap_or_else(|| default_thinking_for_role(&slot_l).to_string());
+
+    if let Some(ov) = role_override.as_ref().filter(|o| !o.model.is_empty()) {
+        let prov = infer_provider_from_model(&ov.model).to_string();
+        let (v_url, v_key) = vendor_creds(&map, &prov);
+        let base_url = if !ov.base_url.is_empty() { ov.base_url.clone() } else if !v_url.is_empty() && !v_key.is_empty() { v_url } else if !uni_url.is_empty() { uni_url.clone() } else { default_base_for_protocol(&ov.protocol).to_string() };
+        let api_key = if !ov.api_key.is_empty() { ov.api_key.clone() } else if !v_key.is_empty() { v_key } else { uni_key.clone() };
+        if !base_url.is_empty() && !api_key.is_empty() {
+            chain.push(EndpointSpec { provider: prov, protocol: ov.protocol.clone(), model: ov.model.clone(), base_url, api_key, thinking: ov.thinking.clone(), temperature, timeout_sec, extra_body: extra_body.clone() });
         }
     }
 
+    let fb = if slot_u == "ASSET_REVIEW" && chain.is_empty() { "FAST" } else { slot_u.as_str() };
+    let default_spec = match fb { "PROSE" | "REASONING" => "gpt-4.1", "FAST" => "gpt-4.1-mini", "DECISION" => "", _ => "gpt-4.1" };
+    let raw_spec = map.get(&format!("SLOT_{fb}")).or_else(|| map.get(&format!("SLOT_{fb}_MODEL"))).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| default_spec.to_string());
+
+    for item in raw_spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let (has_prefix, prov, model) = if let Some((p, m)) = item.split_once(':') { (true, p.trim().to_ascii_lowercase(), m.trim().to_string()) } else { (false, infer_provider_from_model(item).to_string(), item.to_string()) };
+        let (v_url, v_key) = vendor_creds(&map, &prov);
+        let (mut base_url, mut api_key) = if !has_prefix && !uni_url.is_empty() && !uni_key.is_empty() { (uni_url.clone(), uni_key.clone()) } else { (v_url, v_key) };
+        if base_url.is_empty() { base_url = map.get(&format!("SLOT_{fb}_BASE_URL")).or_else(|| map.get("SLOT_DEFAULT_BASE_URL")).map(|s| s.trim().trim_end_matches('/').to_string()).unwrap_or_else(|| uni_url.clone()); }
+        if api_key.is_empty() { api_key = map.get(&format!("SLOT_{fb}_API_KEY")).or_else(|| map.get("SLOT_DEFAULT_API_KEY")).map(|s| s.trim().to_string()).unwrap_or_else(|| uni_key.clone()); }
+        let protocol = role_override.as_ref().filter(|o| o.model.is_empty()).map(|o| o.protocol.clone()).unwrap_or_else(|| "openai_chat".to_string());
+        if !base_url.is_empty() && !api_key.is_empty() && !model.is_empty() && !chain.iter().any(|c| c.model == model && c.base_url == base_url) {
+            chain.push(EndpointSpec { provider: prov, protocol, model, base_url, api_key, thinking: effective_thinking.clone(), temperature, timeout_sec, extra_body: extra_body.clone() });
+        }
+    }
     if chain.is_empty() {
-        return Err(AppError::creds(format!(
-            "槽位 [{slot_u}] 未检测到可用 API 密钥（spec={raw_spec}），请在右上角「模型与密钥」或 .env 中配置 Base URL 与 API Key。"
-        )));
+        return Err(AppError::creds(format!("槽位 [{slot_u}] 未检测到可用 API 密钥（spec={raw_spec}），请在右上角「模型密钥」或 .env 中配置。")));
     }
     Ok(chain)
 }

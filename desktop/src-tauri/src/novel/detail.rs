@@ -179,7 +179,7 @@ pub fn build_overview(proj_dir: &Path) -> Option<ProjectOverview> {
 
 /// 列出 `projects/` 下所有有效项目并按最近更新时间降序排列。
 pub fn list_projects(workspace_root: &Path) -> AppResult<Vec<ProjectOverview>> {
-    let projects_root = workspace_root.join("projects");
+    let projects_root = crate::security::path_policy::resolve_projects_root(workspace_root);
     if !projects_root.is_dir() {
         return Ok(Vec::new());
     }

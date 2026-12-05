@@ -22,6 +22,15 @@ from rich.panel import Panel
 from rich.table import Table
 
 from novel_writer import __version__
+from novel_writer.audiobook import (
+    check_ffmpeg_available,
+    compile_audiobook_script,
+    list_project_audiobooks,
+    load_audio_config,
+    render_audiobook,
+    scan_bgm_library,
+    validate_fish_model,
+)
 from novel_writer.auditor import scan_readability, summarize_scan_for_eval
 from novel_writer.exceptions import InputValidationError, NovelWriterError
 from novel_writer.exporter import compile_production_pack, export_ai_canvas_bundle
@@ -185,6 +194,23 @@ CLI_SCHEMA: dict[str, Any] = {
                 "project": {"type": "slug", "required": True},
                 "--out": {"type": "path", "required": False},
                 "--pre-render-audio": {"type": "boolean", "default": False},
+            },
+        },
+        "audiobook": {
+            "description": "v0.4 纯 .mp3 多角色有声读物工坊（Fish Audio / 豆包 Seed-TTS 3.0 双主力 + 去重呼吸母带 + 本地零成本 BGM + 可选盲听 QA）",
+            "args": {
+                "project": {"type": "slug", "required": True},
+                "--chapter": {"type": "integer", "default": 1},
+                "--provider": {"type": "enum(doubao|fish)", "default": "doubao"},
+                "--fish-model": {"type": "string", "default": "s3-pro-free"},
+                "--proxy": {"type": "string", "required": False},
+                "--bgm": {"type": "string", "default": "auto"},
+                "--target-sec": {"type": "integer", "default": 50},
+                "--qa": {"type": "boolean", "default": False},
+                "--script-only": {"type": "boolean", "default": False},
+                "--recompile-script": {"type": "boolean", "default": False},
+                "--list": {"type": "boolean", "default": False},
+                "--dry-run": {"type": "boolean", "default": False},
             },
         },
     },
@@ -416,6 +442,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp_b.add_argument("project")
     p_exp_b.add_argument("--out", default="")
     p_exp_b.add_argument("--pre-render-audio", action="store_true")
+
+    p_ab = sub.add_parser("audiobook", parents=[common], help="v0.4 纯 .mp3 多角色有声读物工坊（Fish Audio / 豆包 3.0 双引擎直出）")
+    p_ab.add_argument("project")
+    p_ab.add_argument("--chapter", type=int, default=1, help="要生成有声读物的章节号（默认第 1 章）")
+    p_ab.add_argument("--provider", choices=["doubao", "fish"], default="doubao", help="主 TTS 引擎：doubao（国内直连）或 fish（$0 免费档）")
+    p_ab.add_argument("--fish-model", default="", help="Fish Audio 白名单模型（默认 s3-pro-free）")
+    p_ab.add_argument("--proxy", default="", help="可选代理地址（如 http://127.0.0.1:7897，供 Fish Audio 使用）")
+    p_ab.add_argument("--bgm", default="auto", help="本地 BGM 策略：auto（按情绪自动匹配）、none（纯人声）或指定文件路径")
+    p_ab.add_argument("--mode", choices=["full", "teaser"], default="full", help="模式：full（完整原文一字不删，默认）或 teaser（60秒精编切片）")
+    p_ab.add_argument("--target-sec", type=int, default=55, help="teaser 模式目标时长（秒，默认 55）")
+    p_ab.add_argument("--qa", action="store_true", help="启用 1 轮 Gemini 多模态盲听质检与自动局部重录")
+    p_ab.add_argument("--script-only", action="store_true", help="仅编译去重呼吸剧本与配音表，不合成音频")
+    p_ab.add_argument("--recompile-script", action="store_true", help="忽略已有 script.json 强制重编剧本")
+    p_ab.add_argument("--list", action="store_true", help="列出该项目下所有已生成的有声读物章节")
+    p_ab.add_argument("--dry-run", action="store_true", help="预校验章节、ffmpeg、模型白名单与 BGM 库，零 API 消耗")
+    p_ab.add_argument("--fast-model", default="")
 
     return parser
 
@@ -710,6 +752,81 @@ def main(argv: list[str] | None = None) -> int:
                 start_chapter=args.start_chapter,
             )
             _emit({"ok": True, "project": slug, **res}, as_json)
+            return 0
+
+        if cmd == "audiobook":
+            slug = validate_project_slug(args.project)
+            proj_dir = resolve_project_dir(slug, projects_root=projects_root, must_exist=True)
+            if args.list:
+                items = list_project_audiobooks(proj_dir)
+                _emit({"ok": True, "project": slug, "audiobooks": items}, as_json)
+                return 0
+
+            cfg = load_audio_config(ROOT_DIR)
+            ch_file = proj_dir / "chapters" / f"ch_{args.chapter:03d}.md"
+            if not ch_file.is_file():
+                raise InputValidationError(f"第 {args.chapter} 章文件不存在：{ch_file}")
+            fish_model = args.fish_model or cfg.fish_audio_model
+            if args.provider == "fish":
+                fish_model = validate_fish_model(fish_model, cfg.workspace_root)
+
+            if args.dry_run:
+                ff = check_ffmpeg_available()
+                tracks = scan_bgm_library(cfg.bgm_library_dir, cfg.workspace_root)
+                _emit(
+                    {
+                        "ok": True,
+                        "dry_run": True,
+                        "action": "audiobook",
+                        "project": slug,
+                        "chapter": args.chapter,
+                        "provider": args.provider,
+                        "fish_model": fish_model if args.provider == "fish" else None,
+                        "proxy_configured": bool(args.proxy or cfg.fish_audio_proxy),
+                        "provider_key_configured": bool(
+                            cfg.fish_audio_api_key if args.provider == "fish" else cfg.volcengine_api_key
+                        ),
+                        "qa_enabled": bool(args.qa),
+                        "qa_key_configured": bool(cfg.google_api_key),
+                        "ffmpeg_available": ff["available"],
+                        "bgm_option": args.bgm,
+                        "local_bgm_tracks": len(tracks),
+                    },
+                    as_json,
+                )
+                return 0
+
+            client = _build_client(proj_dir, args, quiet=as_json)
+            proxy_val = args.proxy if args.proxy else None
+            if args.script_only:
+                res = compile_audiobook_script(
+                    proj_dir=proj_dir,
+                    chapter_num=args.chapter,
+                    provider=args.provider,
+                    target_duration_sec=args.target_sec,
+                    mode=args.mode,
+                    llm=client,
+                    config=cfg,
+                    proxy_override=proxy_val,
+                )
+                _emit({"ok": True, "project": slug, **res}, as_json)
+                return 0
+
+            receipt = render_audiobook(
+                proj_dir=proj_dir,
+                chapter_num=args.chapter,
+                provider=args.provider,
+                fish_model=fish_model if args.provider == "fish" else None,
+                proxy_override=proxy_val,
+                explicit_bgm=args.bgm,
+                enable_qa=bool(args.qa),
+                target_duration_sec=args.target_sec,
+                mode=args.mode,
+                recompile_script=bool(args.recompile_script),
+                llm=client,
+                config=cfg,
+            )
+            _emit({"ok": True, "project": slug, "audiobook": receipt}, as_json)
             return 0
 
         raise InputValidationError(f"不支持的子命令: {cmd}")

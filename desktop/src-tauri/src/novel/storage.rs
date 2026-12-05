@@ -222,7 +222,7 @@ pub fn fork_project_branch(
 ) -> AppResult<ProjectOverview> {
     let src_dir = resolve_project_dir(workspace_root, source_slug, true)?;
     let dst_clean = validate_project_slug(new_slug)?;
-    if workspace_root.join("projects").join(&dst_clean).exists() {
+    if crate::security::path_policy::resolve_projects_root(workspace_root).join(&dst_clean).exists() {
         return Err(AppError::exists(format!(
             "分支项目标识 '{dst_clean}' 已存在，请换一个名称"
         )));

@@ -7,16 +7,18 @@
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
-use crate::novel::json_parser::{extract_json_payload, strip_thinking};
+use crate::novel::json_parser::extract_json_payload;
+use crate::novel::llm_protocols::send_protocol_request;
 use crate::response::{AppError, AppResult};
 use crate::security::config::{resolve_slot_chain, EndpointSpec};
+use crate::security::role_config::build_routed_http_client;
 
 /// 推送给前端顶部进度条的实时事件载荷。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,107 +101,32 @@ impl LLMClient {
         expect_json: bool,
         max_tokens: Option<u32>,
     ) -> Result<String, String> {
-        let url = format!("{}/chat/completions", spec.base_url);
-        let mut payload = Map::new();
-        payload.insert("model".into(), Value::String(spec.model.clone()));
-        payload.insert(
-            "messages".into(),
-            json!([
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ]),
-        );
-        payload.insert("temperature".into(), json!(spec.temperature));
-        if let Some(mt) = max_tokens {
-            if spec.provider == "openai" {
-                payload.insert("max_completion_tokens".into(), json!(mt.max(16384)));
-            } else {
-                payload.insert("max_tokens".into(), json!(mt));
-            }
-        }
-        if expect_json && spec.provider != "qwen" {
-            payload.insert("response_format".into(), json!({"type": "json_object"}));
-        }
-        for (k, v) in &spec.extra_body {
-            payload.insert(k.clone(), v.clone());
-        }
-        if matches!(slot.to_ascii_lowercase().as_str(), "prose" | "fast" | "reasoning")
-            && spec.provider == "qwen"
-            && !payload.contains_key("enable_thinking")
-        {
-            payload.insert("enable_thinking".into(), Value::Bool(false));
-        }
-
-        let client = build_http_client(spec.timeout_sec)?;
+        let client = build_routed_http_client(&self.workspace_root, &spec.base_url, spec.timeout_sec, None)
+            .map_err(|e| e.message)?;
 
         let mut last_err = String::new();
         for attempt in 1..=3 {
             let t0 = Instant::now();
-            match client
-                .post(&url)
-                .bearer_auth(&spec.api_key)
-                .json(&Value::Object(payload.clone()))
-                .send()
-                .await
-            {
-                Ok(resp) => {
-                    let status = resp.status();
-                    let body_txt = resp.text().await.unwrap_or_default();
-                    if status.as_u16() == 400 {
-                        let mut changed = false;
-                        if payload.contains_key("response_format")
-                            && (body_txt.contains("response_format") || body_txt.contains("json_object"))
-                        {
-                            payload.remove("response_format");
-                            changed = true;
-                        }
-                        if payload.contains_key("enable_thinking") && body_txt.contains("enable_thinking") {
-                            payload.remove("enable_thinking");
-                            changed = true;
-                        }
-                        if payload.contains_key("temperature") && body_txt.contains("temperature") {
-                            payload.remove("temperature");
-                            changed = true;
-                        }
-                        if let Some(mt) = payload.get("max_tokens").cloned() {
-                            if body_txt.contains("max_completion_tokens") {
-                                payload.remove("max_tokens");
-                                payload.insert("max_completion_tokens".into(), mt);
-                                changed = true;
-                            }
-                        }
-                        if changed {
-                            continue;
-                        }
-                    }
-                    if !status.is_success() {
-                        last_err = format!("HTTP {} ({})", status.as_u16(), spec.model);
-                        if matches!(status.as_u16(), 401 | 403 | 404 | 429) {
-                            break;
-                        }
-                    } else if let Ok(data) = serde_json::from_str::<Value>(&body_txt) {
-                        let content = data
-                            .pointer("/choices/0/message/content")
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
-                        let stripped = strip_thinking(content);
-                        if !stripped.is_empty() {
-                            self.log_telemetry(&json!({
-                                "step": step,
-                                "slot": slot,
-                                "provider": spec.provider,
-                                "model": spec.model,
-                                "elapsed_sec": (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0,
-                                "attempt": attempt
-                            }));
-                            return Ok(stripped);
-                        }
-                        last_err = format!("{} 返回内容为空", spec.model);
-                    } else {
-                        last_err = format!("{} 响应非合法 JSON", spec.model);
+            match send_protocol_request(&client, spec, system_prompt, user_prompt, expect_json, max_tokens).await {
+                Ok(text) => {
+                    self.log_telemetry(&json!({
+                        "step": step,
+                        "slot": slot,
+                        "protocol": spec.protocol,
+                        "provider": spec.provider,
+                        "model": spec.model,
+                        "thinking": spec.thinking,
+                        "elapsed_sec": (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0,
+                        "attempt": attempt
+                    }));
+                    return Ok(text);
+                }
+                Err(e) => {
+                    last_err = e.clone();
+                    if e.contains("HTTP 401") || e.contains("HTTP 403") || e.contains("HTTP 404") || e.contains("HTTP 429") {
+                        break;
                     }
                 }
-                Err(e) => last_err = format!("网络异常 ({}): {e}", spec.model),
             }
             tokio::time::sleep(Duration::from_millis(800 * attempt)).await;
         }
@@ -281,7 +208,7 @@ impl LLMClient {
             if spec.provider == "openai" {
                 continue;
             }
-            let Ok(client) = build_http_client(spec.timeout_sec) else {
+            let Ok(client) = build_routed_http_client(&self.workspace_root, &spec.base_url, spec.timeout_sec, None) else {
                 continue;
             };
             let t0 = Instant::now();
