@@ -23,6 +23,7 @@ use crate::novel::presets::load_creation_profile;
 use crate::novel::storage::{
     atomic_write_json, collect_chapter_titles, list_chapter_numbers, read_json_opt, utc_now_iso,
 };
+use crate::novel::sync_guard::clear_role_change_notice;
 use crate::response::{AppError, AppResult};
 use crate::security::path_policy::resolve_project_dir;
 
@@ -142,7 +143,7 @@ pub async fn sync_single_chapter_archivist(
   \"present_scene_names\": [str],\n\
   \"present_prop_names\": [str],\n\
   \"new_characters\": [\n\
-    {{\"name\": str, \"aliases\": [str], \"role\": str, \"is_object_speaker\": false, \"language_or_dialect\": str, \"appearance\": str, \"wardrobe_default\": str, \"audition_line\": str}}\n\
+    {{\"name\": str, \"aliases\": [str], \"role\": str, \"gender_age\": str, \"is_object_speaker\": false, \"language_or_dialect\": str, \"voice_design_prompt\": str, \"appearance\": str, \"wardrobe_default\": str, \"audition_line\": str}}\n\
   ],\n\
   \"character_outfit_updates\": [\n\
     {{\"name\": str, \"variant_name\": str, \"outfit_prompt\": str}}\n\
@@ -258,9 +259,15 @@ pub async fn sync_single_chapter_archivist(
     if let Some(vc_chars) = voice_cast.get_mut("characters").and_then(Value::as_array_mut) {
         for (cid, seed) in &new_voice_seeds {
             if let Some(target) = vc_chars.iter_mut().find(|v| v.get("character_id").and_then(Value::as_str) == Some(cid)) {
+                if let Some(ga) = seed.get("gender_age").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    target["gender_age"] = json!(ga);
+                }
                 if let Some(lang) = seed.get("language_or_dialect").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     target["dialect_tag"] = json!(lang);
                     target["language_or_dialect"] = json!(lang);
+                }
+                if let Some(vp) = seed.get("voice_design_prompt").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                    target["voice_design_prompt"] = json!(vp.trim());
                 }
                 if let Some(line) = seed.get("audition_line").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     target["voice_samples"]["primary_timbre"]["transcript"] = json!(line);
@@ -270,23 +277,23 @@ pub async fn sync_single_chapter_archivist(
     }
     atomic_write_json(&cast_path, &voice_cast)?;
 
-    // 5. 记录单章出场资产 ID 水位线账本
+    // 5. 记录单章出场资产 ID 水位线账本（若模型空返回全部字段，不标为已同步，防止漏扫整章）
+    let p_chars = delta.get("present_character_names").and_then(Value::as_array).cloned().unwrap_or_default();
+    let p_scenes = delta.get("present_scene_names").and_then(Value::as_array).cloned().unwrap_or_default();
+    let p_props = delta.get("present_prop_names").and_then(Value::as_array).cloned().unwrap_or_default();
+    let has_any_signal = !p_chars.is_empty() || !p_scenes.is_empty() || !p_props.is_empty() || !new_voice_seeds.is_empty();
     let ledger_path = proj_dir.join("drama").join("archivist_ledger.json");
     let mut ledger = read_json_opt(&ledger_path).unwrap_or_else(|| json!({"schema_version": "nw-archivist/2.0", "synced_chapters": [], "chapter_appearances": {}}));
     let mut synced: Vec<u32> = ledger.get("synced_chapters").and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as u32).collect())
         .unwrap_or_default();
-    if !synced.contains(&chapter_num) {
+    if has_any_signal && !synced.contains(&chapter_num) {
         synced.push(chapter_num);
         synced.sort_unstable();
     }
     ledger["synced_chapters"] = json!(synced);
     ledger["updated_at"] = json!(utc_now_iso());
-    ledger["chapter_appearances"][chapter_num.to_string()] = json!({
-        "present_character_names": delta.get("present_character_names").cloned().unwrap_or_else(|| json!([])),
-        "present_scene_names": delta.get("present_scene_names").cloned().unwrap_or_else(|| json!([])),
-        "present_prop_names": delta.get("present_prop_names").cloned().unwrap_or_else(|| json!([]))
-    });
+    ledger["chapter_appearances"][chapter_num.to_string()] = json!({ "present_character_names": p_chars, "present_scene_names": p_scenes, "present_prop_names": p_props });
     atomic_write_json(&ledger_path, &ledger)?;
     Ok(())
 }
@@ -335,6 +342,7 @@ pub async fn sync_project_archivist(
         sync_single_chapter_archivist(&client, &proj_dir, *ch_num, &t, &text).await?;
     }
 
+    clear_role_change_notice(&proj_dir);
     emit_progress(app, slug, "idle", "专职场记已完成逐章人物、换装、独立道具与剧情简要入账！", 100);
     get_project_detail(workspace_root, slug)
 }

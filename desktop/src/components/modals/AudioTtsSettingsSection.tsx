@@ -11,6 +11,7 @@ import {
   fetchAudiobookCatalog,
   saveAudioSettings,
 } from "../../services/audiobookService";
+import { LocalBreezeSettingsCard } from "./LocalBreezeSettingsCard";
 import { useStudioStore } from "../../store/useStudioStore";
 
 import type { AudioSettingsInput, FishModelOption, MaskedAudioSettings } from "../../types/audiobook";
@@ -109,6 +110,9 @@ export const AudioTtsSettingsSection: React.FC<AudioTtsSettingsSectionProps> = (
 
   return (
     <div className="space-y-3 text-xs">
+      {/* 0. 跨平台本地 Breeze-TTS-2 */}
+      <LocalBreezeSettingsCard modalOpen={modalOpen} />
+
       {/* 1. Fish Audio */}
       <div className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-surface)] p-3 space-y-2">
         <div className="flex items-center justify-between">

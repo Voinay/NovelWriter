@@ -38,8 +38,11 @@ function persistBool(key: string, value: boolean): void {
   }
 }
 
+export type AssetsSubTab = "characters" | "scenes_props" | "voices" | "bgm";
+
 export interface UISlice {
   activeStage: StudioStage;
+  assetsTab: AssetsSubTab;
   theme: ThemeMode;
   uiLang: UILanguage;
   showBookshelf: boolean;
@@ -51,6 +54,8 @@ export interface UISlice {
   settingsModalOpen: boolean;
   forkModalOpen: boolean;
   setActiveStage: (stage: StudioStage) => void;
+  setAssetsTab: (tab: AssetsSubTab) => void;
+  openVoiceStudio: () => void;
   toggleTheme: () => void;
   toggleUiLang: () => void;
   setUiLang: (lang: UILanguage) => void;
@@ -67,6 +72,7 @@ export interface UISlice {
 
 export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set) => ({
   activeStage: "setup",
+  assetsTab: "characters",
   theme: readInitialTheme(),
   uiLang: readInitialUiLang(),
   showBookshelf: readInitialBool(BOOKSHELF_STORAGE_KEY, true),
@@ -79,6 +85,8 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set) => ({
   forkModalOpen: false,
 
   setActiveStage: (activeStage) => set({ activeStage }),
+  setAssetsTab: (assetsTab) => set({ assetsTab }),
+  openVoiceStudio: () => set({ activeStage: "assets", assetsTab: "voices" }),
 
   toggleTheme: () =>
     set((state) => {

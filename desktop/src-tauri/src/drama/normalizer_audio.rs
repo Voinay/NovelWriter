@@ -4,16 +4,145 @@
 
 use serde_json::{json, Value};
 
+fn clean_dialect_phrase(dialect: &str) -> Option<String> {
+    let d = dialect.trim();
+    if d.is_empty() || d == "中文·普通话" {
+        return None;
+    }
+    let stripped = d.strip_prefix("中文·").unwrap_or(d).trim();
+    if stripped.is_empty() || stripped == "普通话" {
+        return None;
+    }
+    if let Some(inner) = stripped.strip_prefix("普通话（").and_then(|s| s.strip_suffix('）')) {
+        return Some(inner.trim().to_string());
+    }
+    Some(stripped.to_string())
+}
+
+fn format_gender_prefix(ga: &str, is_female: bool) -> String {
+    let clean = ga.replace("（拟人）", "").replace("(拟人)", "").trim().to_string();
+    if is_female {
+        if clean.is_empty() {
+            "女性声音".into()
+        } else if clean.ends_with('女') {
+            format!("{clean}声")
+        } else {
+            format!("{clean}女声")
+        }
+    } else if clean.is_empty() {
+        "男性声音".into()
+    } else if clean.ends_with('男') {
+        format!("{clean}声")
+    } else {
+        format!("{clean}男声")
+    }
+}
+
+/// 补齐音色描述中的性别/年龄与方言口音（并修复历史遗留的纯外观文案或重叠词）。
+pub fn ensure_voice_prompt_gender(item: &Value, raw_prompt: &str) -> String {
+    let mut prompt = raw_prompt
+        .trim()
+        .replace("女性女声", "女声")
+        .replace("男性男声", "男声")
+        .replace("（拟人）性", "");
+    let role = item.get("role").and_then(Value::as_str).unwrap_or("").trim();
+    // 若历史场记把家具外观（如“三人位深棕人造皮沙发、高约八十公分”）误填进了音色词，替换为角色性格/身份
+    let looks_visual_only = ["人造皮", "藤条泛黄", "高约", "公分", "包浆", "坐簧塌陷", "侧板漆"]
+        .iter()
+        .any(|k| prompt.contains(k));
+    if looks_visual_only && !role.is_empty() {
+        prompt = role.to_string();
+    }
+    if prompt.is_empty() {
+        return prompt;
+    }
+
+    let dialect = item
+        .get("language_or_dialect")
+        .or_else(|| item.get("dialect_tag"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if let Some(d_phrase) = clean_dialect_phrase(dialect) {
+        let key_token = d_phrase.split(['（', '(', '，', ',']).next().unwrap_or(&d_phrase).trim();
+        if !key_token.is_empty() && !prompt.contains(key_token) {
+            prompt = format!("{d_phrase}，{prompt}");
+        }
+    }
+
+    let low = prompt.to_ascii_lowercase();
+    let has_gender = ["女声", "女性", "少女", "御姐", "阿姨", "大妈", "奶奶", "老太", "男声", "男性", "少年", "青年男", "大叔", "老头", "大爷", "爷爷", "female", "male", "woman", "man"]
+        .iter()
+        .any(|k| prompt.contains(k) || low.contains(k));
+    if has_gender {
+        return prompt;
+    }
+    let ga = item.get("gender_age").and_then(Value::as_str).unwrap_or("").trim();
+    let gender = item.get("gender").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+    let db_vid = item.pointer("/doubao_tts_2_0/voice_id").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+    let mm_vid = item.pointer("/minimax_speech_2_8/voice_id").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+
+    let is_female = ga.contains('女')
+        || role.contains("女主")
+        || role.contains("女配")
+        || role.contains("阿姨")
+        || role.contains("姐姐")
+        || role.contains("母亲")
+        || role.contains("少女")
+        || gender == "female"
+        || db_vid.contains("female")
+        || mm_vid.contains("female");
+    let is_male = !is_female
+        && (ga.contains('男')
+            || role.contains("男主")
+            || role.contains("男配")
+            || role.contains("大爷")
+            || role.contains("大叔")
+            || role.contains("老头")
+            || role.contains("大哥")
+            || gender == "male"
+            || db_vid.contains("male")
+            || mm_vid.contains("male"));
+
+    if !is_female && !is_male {
+        return prompt;
+    }
+    format!("{}，{prompt}", format_gender_prefix(ga, is_female))
+}
+
 /// 归一化 `drama/voice_casting.json`（自动补齐 `styled_assets` 新角色、多语种/方言标签与试音词）。
 pub fn normalize_voice_cast(
     raw: Option<Value>,
     story_bible: &Value,
     styled_assets: Option<&Value>,
 ) -> Value {
-    let mut doc = raw.unwrap_or_else(|| json!({ "characters": [] }));
+    let mut doc = raw.unwrap_or_else(|| json!({ "narrator_enabled": true, "characters": [] }));
+    if doc.get("narrator_enabled").is_none() {
+        doc["narrator_enabled"] = json!(true);
+    }
     let mut list = doc.get("characters").and_then(Value::as_array).cloned().unwrap_or_default();
     if list.is_empty() {
         list = story_bible.get("characters").and_then(Value::as_array).cloned().unwrap_or_default();
+    }
+
+    let has_narrator = list.iter().any(|c| {
+        let nm = c.get("name").or_else(|| c.get("character_name")).and_then(Value::as_str).unwrap_or("").trim();
+        c.get("is_narrator").and_then(Value::as_bool).unwrap_or(false)
+            || matches!(nm, "旁白" | "叙述" | "叙述者" | "Narrator" | "narrator")
+    });
+    if !has_narrator {
+        list.insert(
+            0,
+            json!({
+                "character_id": "char-narrator",
+                "name": "旁白",
+                "role": "旁白 / 讲述人",
+                "is_narrator": true,
+                "dialect_tag": "中文·普通话",
+                "language_or_dialect": "中文·普通话",
+                "voice_design_prompt": "沉稳克制的讲述人旁白，声线温润自然，吐字清晰，语速平稳娓娓道来，适合长篇小说与广播剧叙述",
+                "audition_line": "夜色慢慢沉了下来，街角的路灯亮起一层微弱的暖光，故事正从这里开始。"
+            }),
+        );
     }
 
     if let Some(char_sheets) = styled_assets.and_then(|s| s.get("character_sheets")).and_then(Value::as_array) {
@@ -30,7 +159,7 @@ pub fn normalize_voice_cast(
                     "character_id": sheet.get("asset_id").and_then(Value::as_str).unwrap_or(""),
                     "name": s_name,
                     "role": sheet.get("role").and_then(Value::as_str).unwrap_or(""),
-                    "speech_style": sheet.get("appearance").and_then(Value::as_str).unwrap_or("")
+                    "speech_style": sheet.get("role").and_then(Value::as_str).unwrap_or("自然口语声线，吐字清晰")
                 }));
             }
         }
@@ -43,7 +172,7 @@ pub fn normalize_voice_cast(
             let name = item.get("name").or_else(|| item.get("character_name")).and_then(Value::as_str).unwrap_or("角色").to_string();
             let cid = item.get("character_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("char-{:03}", idx + 1));
             let dialect = item.get("language_or_dialect").or_else(|| item.get("dialect_tag")).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or("中文·普通话").to_string();
-            let design_prompt = [
+            let raw_design_prompt = [
                 item.get("voice_design_prompt"),
                 item.pointer("/minimax_speech_2_8/voice_design_prompt"),
                 item.get("voice_notes"),
@@ -54,8 +183,8 @@ pub fn normalize_voice_cast(
                 .flatten()
                 .filter_map(Value::as_str)
                 .find(|prompt| !prompt.trim().is_empty())
-                .unwrap_or("自然口语声线，吐字清晰，贴合角色年龄与地域特征")
-                .to_string();
+                .unwrap_or("自然口语声线，吐字清晰，贴合角色年龄与地域特征");
+            let design_prompt = ensure_voice_prompt_gender(&item, raw_design_prompt);
             let primary_line = item
                 .pointer("/voice_samples/primary_timbre/transcript")
                 .or_else(|| item.get("audition_line"))

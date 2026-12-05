@@ -71,6 +71,9 @@ export const RewriteDrawerBar: React.FC<RewriteDrawerBarProps> = ({
           ? t(`第 ${chapterNum}～${totalChapters} 章已重写完成（旧稿已自动备份）！`, `Rewrote Ch.${chapterNum}-${totalChapters}!`)
           : t(`第 ${chapterNum} 章已推翻重写完成（旧稿已自动备份）！`, `Rewrote Ch.${chapterNum}!`),
       );
+      if (data.syncStatus?.roleChangeNotice) {
+        pushToast("info", data.syncStatus.roleChangeNotice);
+      }
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {
@@ -89,6 +92,9 @@ export const RewriteDrawerBar: React.FC<RewriteDrawerBarProps> = ({
       const { data: updatedRevs } = await listChapterRevisions(slug, chapterNum);
       setRevisions(updatedRevs);
       pushToast("success", t("已恢复所选历史版本（当前稿件也已自动留存备份）！", "Snapshot restored!"));
+      if (data.syncStatus?.roleChangeNotice) {
+        pushToast("info", data.syncStatus.roleChangeNotice);
+      }
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {

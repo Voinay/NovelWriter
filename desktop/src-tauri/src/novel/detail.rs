@@ -16,6 +16,7 @@ use crate::novel::chapter_index::{build_chapter_index, ChapterIndexItem};
 use crate::novel::languages::is_word_counted_language;
 use crate::novel::presets::{load_creation_profile, CreationProfile};
 use crate::novel::storage::{collect_chapter_titles, list_chapter_numbers, read_json_opt};
+use crate::novel::sync_guard::{compute_project_sync_status, ProjectSyncStatus};
 use crate::response::{AppError, AppResult};
 use crate::security::path_policy::{resolve_project_dir, validate_project_slug};
 
@@ -72,6 +73,7 @@ pub struct ProjectDetail {
     pub styled_assets: Value,
     pub drama_pack: Option<Value>,
     pub music_pack: Option<Value>,
+    pub sync_status: ProjectSyncStatus,
     pub standard_export_dir: Option<String>,
     pub aicanvas_archive_path: Option<String>,
     pub aicassets_archive_path: Option<String>,
@@ -282,6 +284,7 @@ pub fn get_project_detail(workspace_root: &Path, slug: &str) -> AppResult<Projec
     );
     let drama_pack = normalize_drama_pack(read_json_opt(&drama_dir.join("drama_pack.json")));
     let music_pack = normalize_music_pack(read_json_opt(&drama_dir.join("music_pack.json")));
+    let sync_status = compute_project_sync_status(&proj_dir, &styled_assets, &voice_cast);
 
     let clean_slug = validate_project_slug(slug)?;
     let std_export = proj_dir.join("exports").join("standard_pack");
@@ -305,6 +308,7 @@ pub fn get_project_detail(workspace_root: &Path, slug: &str) -> AppResult<Projec
         styled_assets,
         drama_pack,
         music_pack,
+        sync_status,
         standard_export_dir: std_export.is_dir().then(|| std_export.to_string_lossy().into_owned()),
         aicanvas_archive_path: aicanvas_p.is_file().then(|| aicanvas_p.to_string_lossy().into_owned()),
         aicassets_archive_path: aicassets_p.is_file().then(|| aicassets_p.to_string_lossy().into_owned()),

@@ -4,12 +4,17 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
-import { Loader2, Play, RefreshCw, Square, Star, Volume2 } from "lucide-react";
+import { ExternalLink, Loader2, Play, RefreshCw, Square, Star, Volume2 } from "lucide-react";
 
-import { fetchFishVoices, previewAudiobookVoice } from "../../services/audiobookService";
+import {
+  breezePreviewCharacterVoice,
+  fetchFishVoices,
+  previewAudiobookVoice,
+} from "../../services/audiobookService";
 import { useStudioStore } from "../../store/useStudioStore";
 
 import { SavedVoiceQuickDrawer } from "./SavedVoiceQuickDrawer";
+import { syncMissingAudiobookSpeakers } from "./syncCastToVoiceStudio";
 
 import type {
   AudioTtsProvider,
@@ -44,7 +49,24 @@ export const AudiobookCastBar: React.FC<AudiobookCastBarProps> = ({
   catalog,
   onUpdateVoice,
 }) => {
+  const activeDetail = useStudioStore((s) => s.activeDetail);
+  const applyUpdatedDetail = useStudioStore((s) => s.applyUpdatedDetail);
+  const openVoiceStudio = useStudioStore((s) => s.openVoiceStudio);
   const pushToast = useStudioStore((s) => s.pushToast);
+
+  const handleJumpToVoiceStudio = async () => {
+    if (activeDetail) {
+      try {
+        const added = await syncMissingAudiobookSpeakers(activeDetail, characters, lines, applyUpdatedDetail);
+        if (added.length > 0) {
+          pushToast("success", `已自动补建缺失角色至 ④ 多语种音色库：${added.join("、")}`);
+        }
+      } catch (err) {
+        pushToast("error", err instanceof Error ? err.message : String(err));
+      }
+    }
+    openVoiceStudio();
+  };
   const [fishVoices, setFishVoices] = useState<FishVoiceOption[]>([]);
   const [loadingFish, setLoadingFish] = useState(false);
   const [manualIds, setManualIds] = useState<Record<string, boolean>>({});
@@ -53,57 +75,47 @@ export const AudiobookCastBar: React.FC<AudiobookCastBarProps> = ({
   const [savedVoices, setSavedVoices] = useState<SavedAudiobookVoice[]>(catalog?.savedVoices ?? []);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  useEffect(() => {
-    setSavedVoices(catalog?.savedVoices ?? []);
-  }, [catalog?.savedVoices]);
+  useEffect(() => { setSavedVoices(catalog?.savedVoices ?? []); }, [catalog?.savedVoices]);
 
   const loadFishList = async (silent = false) => {
     setLoadingFish(true);
     try {
       const { data } = await fetchFishVoices();
       setFishVoices(data);
-      if (!silent) {
-        pushToast("success", `已拉取 ${data.length} 个 Fish Audio 中文音色`);
-      }
+      if (!silent) pushToast("success", `已拉取 ${data.length} 个 Fish Audio 中文音色`);
     } catch (err) {
-      if (!silent) {
-        pushToast("error", err instanceof Error ? err.message : String(err));
-      }
+      if (!silent) pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {
       setLoadingFish(false);
     }
   };
 
   useEffect(() => {
-    if (provider === "fish" && fishVoices.length === 0) {
-      void loadFishList(true);
-    }
+    if (provider === "fish" && fishVoices.length === 0) void loadFishList(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider]);
 
   const stopPreview = () => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
     setPreviewingSpeaker(null);
   };
 
   const handlePreview = async (speaker: string, voiceId: string) => {
-    if (previewingSpeaker === speaker) {
-      stopPreview();
-      return;
-    }
+    if (previewingSpeaker === speaker) { stopPreview(); return; }
     stopPreview();
     setPreviewingSpeaker(speaker);
     try {
       const sampleLine = lines.find((l) => l.speaker === speaker && !l.sfxOnly && l.text.trim().length >= 4);
-      const { data } = await previewAudiobookVoice({
-        provider,
-        voiceId,
-        sampleText: sampleLine?.text.slice(0, 36),
-      });
-      const el = new Audio(data);
+      let audioUrl = "";
+      if (provider === "breeze" && activeDetail?.overview.slug) {
+        const { data } = await breezePreviewCharacterVoice({ slug: activeDetail.overview.slug, characterName: speaker, customLine: sampleLine?.text.slice(0, 36) });
+        audioUrl = data.audioDataUrl ?? "";
+      } else {
+        const { data } = await previewAudiobookVoice({ provider, voiceId, sampleText: sampleLine?.text.slice(0, 36) });
+        audioUrl = data;
+      }
+      if (!audioUrl) throw new Error("未返回可播放音频");
+      const el = new Audio(audioUrl);
       audioRef.current = el;
       el.onended = () => setPreviewingSpeaker(null);
       el.onerror = () => setPreviewingSpeaker(null);
@@ -126,25 +138,19 @@ export const AudiobookCastBar: React.FC<AudiobookCastBarProps> = ({
           角色配音表（支持下拉换音色 + 逐角色试听）
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setShowFavDrawer((v) => !v)}
-            className={`ui-btn text-[11px] py-1 ${showFavDrawer ? "ui-btn--primary" : ""}`}
-          >
-            <Star className="w-3 h-3" />
-            <span>
-              {showFavDrawer
-                ? "收起收藏音色"
-                : `收藏自定义音色${favForProvider.length > 0 ? ` (${favForProvider.length})` : ""}`}
-            </span>
-          </button>
+          {provider === "breeze" ? (
+            <button type="button" onClick={() => void handleJumpToVoiceStudio()} className="ui-btn ui-btn--primary text-[11px] py-1">
+              <ExternalLink className="w-3 h-3" />
+              <span>去 ④ 多语种音色库捏音色 / 锁定定妆音</span>
+            </button>
+          ) : (
+            <button type="button" onClick={() => setShowFavDrawer((v) => !v)} className={`ui-btn text-[11px] py-1 ${showFavDrawer ? "ui-btn--primary" : ""}`}>
+              <Star className="w-3 h-3" />
+              <span>{showFavDrawer ? "收起收藏音色" : `收藏自定义音色${favForProvider.length > 0 ? ` (${favForProvider.length})` : ""}`}</span>
+            </button>
+          )}
           {provider === "fish" && (
-            <button
-              type="button"
-              disabled={loadingFish}
-              onClick={() => void loadFishList(false)}
-              className="ui-btn text-[11px] py-1"
-            >
+            <button type="button" disabled={loadingFish} onClick={() => void loadFishList(false)} className="ui-btn text-[11px] py-1">
               {loadingFish ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
               <span>{fishVoices.length > 0 ? `刷新 Fish 音色 (${fishVoices.length})` : "拉取 Fish 音色列表"}</span>
             </button>
@@ -196,7 +202,28 @@ export const AudiobookCastBar: React.FC<AudiobookCastBarProps> = ({
                 </div>
               </div>
 
-              {provider === "doubao" && catalog && catalog.doubaoVoices.length > 0 ? (
+              {provider === "breeze" ? (() => {
+                const assetEntry = activeDetail?.voiceCast?.characters?.find(
+                  (c) => c.name === ch.name || (ch.role === "narrator" && (c.is_narrator || c.name === "旁白")),
+                );
+                const lockedRef = assetEntry?.local_reference_audio;
+                return (
+                  <div className="rounded border border-[var(--studio-border)] bg-[var(--studio-surface)] px-2 py-1.5 text-[11px] space-y-0.5">
+                    <div className={lockedRef ? "text-[var(--studio-success)] font-medium truncate" : "text-[var(--studio-warn)] truncate"}>
+                      {lockedRef
+                        ? `✅ 已衔接 ④ 定妆参考音：${lockedRef.file_name}`
+                        : assetEntry
+                          ? "🎨 未锁定定妆音（将按 ④ 提示词直出）"
+                          : "⚠️ ④ 音色库暂无此角色（点上方跳转自动补建）"}
+                    </div>
+                    {assetEntry?.language_or_dialect && (
+                      <div className="text-[10.5px] text-[var(--studio-text-muted)] truncate">
+                        口音：{assetEntry.language_or_dialect}
+                      </div>
+                    )}
+                  </div>
+                );
+              })() : provider === "doubao" && catalog && catalog.doubaoVoices.length > 0 ? (
                 <select
                   value={curId}
                   onChange={(e) => {
@@ -209,19 +236,11 @@ export const AudiobookCastBar: React.FC<AudiobookCastBarProps> = ({
                 >
                   {favForProvider.length > 0 && (
                     <optgroup label="⭐ 我的收藏音色（全项目通用）">
-                      {favForProvider.map((v) => (
-                        <option key={`fav-${v.voiceId}`} value={v.voiceId}>
-                          ⭐ {v.alias}
-                        </option>
-                      ))}
+                      {favForProvider.map((v) => <option key={`fav-${v.voiceId}`} value={v.voiceId}>⭐ {v.alias}</option>)}
                     </optgroup>
                   )}
                   <optgroup label="豆包 Seed-TTS 3.0 官方音色">
-                    {catalog.doubaoVoices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name}（{v.tags.slice(0, 2).join("/")}）
-                      </option>
-                    ))}
+                    {catalog.doubaoVoices.map((v) => <option key={v.id} value={v.id}>{v.name}（{v.tags.slice(0, 2).join("/")}）</option>)}
                   </optgroup>
                 </select>
               ) : provider === "fish" && !isManual && (fishVoices.length > 0 || favForProvider.length > 0) ? (
@@ -245,38 +264,22 @@ export const AudiobookCastBar: React.FC<AudiobookCastBarProps> = ({
                   <option value="">自动由选角导演分配</option>
                   {favForProvider.length > 0 && (
                     <optgroup label="⭐ 我的收藏音色（全项目通用）">
-                      {favForProvider.map((v) => (
-                        <option key={`fav-${v.voiceId}`} value={v.voiceId}>
-                          ⭐ {v.alias}
-                        </option>
-                      ))}
+                      {favForProvider.map((v) => <option key={`fav-${v.voiceId}`} value={v.voiceId}>⭐ {v.alias}</option>)}
                     </optgroup>
                   )}
                   {maleFish.length > 0 && (
                     <optgroup label="男声音色">
-                      {maleFish.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.title}
-                        </option>
-                      ))}
+                      {maleFish.map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
                     </optgroup>
                   )}
                   {femaleFish.length > 0 && (
                     <optgroup label="女声音色">
-                      {femaleFish.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.title}
-                        </option>
-                      ))}
+                      {femaleFish.map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
                     </optgroup>
                   )}
                   {otherFish.length > 0 && (
                     <optgroup label="其他中文音色">
-                      {otherFish.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.title}
-                        </option>
-                      ))}
+                      {otherFish.map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
                     </optgroup>
                   )}
                   <option value="__manual__">✏️ 手动粘贴自定义 Fish ID...</option>
@@ -294,11 +297,7 @@ export const AudiobookCastBar: React.FC<AudiobookCastBarProps> = ({
                   }}
                   className="ui-select text-xs py-1"
                 >
-                  {QWEN_PRESETS.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                    </option>
-                  ))}
+                  {QWEN_PRESETS.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
                   <option value="__manual__">✏️ 手动填其他百炼音色 ID...</option>
                 </select>
               ) : (

@@ -13,14 +13,17 @@ import type {
   AudiobookRenderRequest,
   AudiobookScript,
   AudiobookWorkspaceBundle,
+  BreezeSettingsInput,
+  BreezeStatusView,
   FishVoiceOption,
   MaskedAudioSettings,
+  MaskedBreezeSettings,
   MaskedRoleAndProxyView,
   RoleAndProxySettingsInput,
   SavedAudiobookVoice,
   VoiceCastEntry,
 } from "../types/audiobook";
-import type { MaskedSettingsView } from "../types";
+import type { MaskedSettingsView, ProjectDetail, VoicePreviewResult } from "../types";
 
 export function fetchRoleAndProxySettings() {
   return callIpc<MaskedRoleAndProxyView>("get_role_proxy_settings_cmd");
@@ -143,4 +146,58 @@ export function importAudiobookSfx(params: {
   dataBase64: string;
 }) {
   return callIpc<[string, AudiobookCatalogView]>("import_audiobook_sfx_cmd", params);
+}
+
+export function fetchBreezeSettings() {
+  return callIpc<MaskedBreezeSettings>("get_breeze_settings_cmd");
+}
+
+export function saveBreezeSettings(settings: BreezeSettingsInput) {
+  return callIpc<MaskedBreezeSettings>("save_breeze_settings_cmd", { settings });
+}
+
+export function probeBreezeStatus() {
+  return callIpc<BreezeStatusView>("probe_breeze_status_cmd");
+}
+
+export function breezeDesignCharacterVoice(params: {
+  slug: string;
+  characterName: string;
+  designPrompt: string;
+  previewText: string;
+  seed?: number;
+}) {
+  return callIpc<VoicePreviewResult>("breeze_design_character_voice_cmd", {
+    slug: params.slug,
+    characterName: params.characterName,
+    designPrompt: params.designPrompt,
+    previewText: params.previewText,
+    seed: params.seed ?? null,
+  });
+}
+
+export function breezeLockReferenceAudio(params: {
+  slug: string;
+  characterName: string;
+  previewText: string;
+  designPrompt: string;
+  audioDataUrl: string;
+}) {
+  return callIpc<ProjectDetail>("breeze_lock_reference_audio_cmd", params);
+}
+
+export function breezeClearReferenceAudio(slug: string, characterName: string) {
+  return callIpc<ProjectDetail>("breeze_clear_reference_audio_cmd", { slug, characterName });
+}
+
+export function breezePreviewCharacterVoice(params: {
+  slug: string;
+  characterName: string;
+  customLine?: string;
+}) {
+  return callIpc<VoicePreviewResult>("breeze_preview_character_voice_cmd", {
+    slug: params.slug,
+    characterName: params.characterName,
+    customLine: params.customLine ?? null,
+  });
 }

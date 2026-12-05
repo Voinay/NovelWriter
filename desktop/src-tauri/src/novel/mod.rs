@@ -17,5 +17,6 @@ pub mod premise_studio;
 pub mod presets;
 pub mod rewriter;
 pub mod storage;
+pub mod sync_guard;
 pub mod writer;
 pub mod writing_rules;

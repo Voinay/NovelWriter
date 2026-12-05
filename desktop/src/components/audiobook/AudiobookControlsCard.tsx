@@ -13,6 +13,7 @@ import type {
   AudiobookCatalogView,
   AudiobookMode,
   AudiobookWorkspaceBundle,
+  BreezeStatusView,
   MaskedAudioSettings,
 } from "../../types/audiobook";
 import type { StudioProgressEvent } from "../../types/ipc";
@@ -34,6 +35,7 @@ interface AudiobookControlsCardProps {
   lastError: string | null;
   catalog: AudiobookCatalogView | null;
   audioSettings: MaskedAudioSettings | null;
+  breezeStatus: BreezeStatusView | null;
   workspace: AudiobookWorkspaceBundle | null;
   onChapterChange: (n: number) => void;
   onProviderChange: (p: AudioTtsProvider) => void;
@@ -65,6 +67,7 @@ export const AudiobookControlsCard: React.FC<AudiobookControlsCardProps> = ({
   lastError,
   catalog,
   audioSettings,
+  breezeStatus,
   workspace,
   onChapterChange,
   onProviderChange,
@@ -98,6 +101,14 @@ export const AudiobookControlsCard: React.FC<AudiobookControlsCardProps> = ({
       ready: Boolean(audioSettings?.volcengineKeyConfigured),
     },
     {
+      id: "breeze",
+      title: "🍃 本地 Breeze TTS 2",
+      desc: breezeStatus?.ready
+        ? `${breezeStatus.summary} · 自动衔接 ④ 角色定妆音`
+        : "纯离线本地模型 · 直连 ④ 角色与旁白定妆参考音",
+      ready: Boolean(breezeStatus?.ready),
+    },
+    {
       id: "qwen",
       title: "☁️ 阿里百炼 Qwen TTS",
       desc: `模型 ${audioSettings?.qwenTtsModel || "qwen-audio-3.1-tts-plus"} · 百炼兼容端点直出`,
@@ -117,7 +128,7 @@ export const AudiobookControlsCard: React.FC<AudiobookControlsCardProps> = ({
 
   return (
     <section className="ui-card p-5 space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
         {providers.map((item) => (
           <button
             key={item.id}
@@ -245,7 +256,7 @@ export const AudiobookControlsCard: React.FC<AudiobookControlsCardProps> = ({
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <button
           type="button"
-          disabled={Boolean(busyAction) || chapters.length === 0 || !catalog?.ffmpegAvailable}
+          disabled={Boolean(busyAction) || chapters.length === 0 || !catalog?.ffmpegAvailable || (provider === "breeze" && !breezeStatus?.ready)}
           onClick={onRender}
           className="ui-btn ui-btn--primary"
         >

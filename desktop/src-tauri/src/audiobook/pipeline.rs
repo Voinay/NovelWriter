@@ -12,6 +12,10 @@ use tokio::sync::Notify;
 
 use crate::audiobook::anti_breath::{enforce_anti_breath_rules, format_tts_text};
 use crate::audiobook::audio_qa::{run_blind_audio_judge, sanitize_qa_repair, PASS_SCORE_THRESHOLD};
+use crate::audiobook::breeze_cast::{
+    auto_assign_breeze_voices, breeze_line_cache_name, load_project_breeze_cast,
+    sync_script_speakers_to_voice_cast, synthesize_breeze_script_line,
+};
 use crate::audiobook::casting_director::{load_user_pinned_cast, smart_cast_fish_voices};
 use crate::audiobook::catalog::{find_media_binary, pick_bgm_for_mood};
 use crate::audiobook::mixer::render_audiobook_mix;
@@ -31,6 +35,7 @@ use crate::audiobook::{
 use crate::novel::llm::emit_progress;
 use crate::response::{AppError, AppResult};
 use crate::security::audio_config::{resolve_audio_creds, ResolvedAudioCreds};
+use crate::security::breeze_config::resolve_breeze_config;
 use crate::security::path_policy::resolve_project_dir;
 
 fn check_cancelled(flag: &AtomicBool) -> AppResult<()> {
@@ -66,6 +71,7 @@ async fn resolve_cast(
 ) -> HashMap<String, VoiceCastEntry> {
     let mut auto = match provider {
         "fish" => smart_cast_fish_voices(workspace_root, proj_dir, creds, proxy_override, script).await,
+        "breeze" => return auto_assign_breeze_voices(proj_dir, &script.characters),
         "qwen" | "custom" => auto_assign_generic_voices(provider, &script.characters, &creds.custom_tts_voice),
         _ => auto_assign_doubao_voices(workspace_root, &script.characters),
     };
@@ -104,6 +110,7 @@ pub async fn compile_and_save_script(
         compile_chapter_script(workspace_root, &proj_dir, slug, chapter_num, mode, target_duration_sec),
     )
     .await?;
+    let _ = sync_script_speakers_to_voice_cast(&proj_dir, &script);
 
     let ep_dir = episode_dir(&proj_dir, chapter_num);
     let pinned_cast = load_user_pinned_cast(workspace_root, &ep_dir, provider);
@@ -136,7 +143,7 @@ pub async fn render_chapter_audiobook(
     cancel_notify: Arc<Notify>,
 ) -> AppResult<AudiobookRenderReceipt> {
     let provider = req.provider.trim().to_ascii_lowercase();
-    if !matches!(provider.as_str(), "doubao" | "fish" | "qwen" | "custom") {
+    if !matches!(provider.as_str(), "doubao" | "fish" | "breeze" | "qwen" | "custom") {
         return Err(AppError::invalid(format!("不支持的 TTS 引擎 '{}'", req.provider)));
     }
     if find_media_binary("ffmpeg").is_none() || find_media_binary("ffprobe").is_none() {
@@ -199,6 +206,8 @@ pub async fn render_chapter_audiobook(
 
     let total_lines = script.lines.len().max(1);
     let model_tag = safe_fish_model.as_deref().unwrap_or(&creds.volcengine_model);
+    let breeze_cfg = resolve_breeze_config(workspace_root);
+    let breeze_profiles = if provider == "breeze" { load_project_breeze_cast(&proj_dir) } else { HashMap::new() };
     let mut line_paths: Vec<PathBuf> = Vec::with_capacity(script.lines.len());
 
     for idx in 0..script.lines.len() {
@@ -220,22 +229,20 @@ pub async fn render_chapter_audiobook(
         let snippet: String = ln.text.chars().take(16).collect();
         let vid = cast.get(&ln.speaker).map(|c| c.voice_id.as_str()).unwrap_or("");
         let tts_text = format_tts_text(&ln.text, &ln.tags, &provider, &ln.speaker);
-        let clip_path = clips_dir.join(clip_cache_name(&provider, model_tag, vid, &tts_text));
+        let (clip_path, breeze_instruct) = if provider == "breeze" {
+            let (fname, instr) = breeze_line_cache_name(&breeze_profiles, ln);
+            (clips_dir.join(fname), instr)
+        } else {
+            (clips_dir.join(clip_cache_name(&provider, model_tag, vid, &tts_text)), String::new())
+        };
         let cached = clip_path.is_file() && fs::metadata(&clip_path).map(|m| m.len() > 800).unwrap_or(false);
-        emit_progress(
-            app,
-            &req.slug,
-            "audiobook",
-            &format!("{} ({provider}) [{}/{}] {}：{snippet}", if cached { "复用缓存" } else { "正在配音" }, idx + 1, total_lines, ln.speaker),
-            pct.min(76),
-        );
+        emit_progress(app, &req.slug, "audiobook", &format!("{} ({provider}) [{}/{}] {}：{snippet}", if cached { "复用缓存" } else { "正在配音" }, idx + 1, total_lines, ln.speaker), pct.min(76));
         if !cached {
-            run_cancellable(
-                &cancel_flag,
-                &cancel_notify,
-                synthesize_line(&provider, &creds, safe_fish_model.as_deref().unwrap_or(""), &req.proxy_override, vid, &tts_text, &clip_path),
-            )
-            .await?;
+            if provider == "breeze" {
+                run_cancellable(&cancel_flag, &cancel_notify, synthesize_breeze_script_line(&breeze_cfg, &breeze_profiles, ln, &breeze_instruct, &clip_path)).await?;
+            } else {
+                run_cancellable(&cancel_flag, &cancel_notify, synthesize_line(&provider, &creds, safe_fish_model.as_deref().unwrap_or(""), &req.proxy_override, vid, &tts_text, &clip_path)).await?;
+            }
         }
         line_paths.push(clip_path);
     }
@@ -268,15 +275,15 @@ pub async fn render_chapter_audiobook(
                     if !plain.is_empty() {
                         let vid = cast.get(&sp).map(|c| c.voice_id.as_str()).unwrap_or("");
                         let fixed_path = clips_dir.join(format!("line_{:03}_qa_fixed.mp3", rep.index));
-                        run_cancellable(
-                            &cancel_flag,
-                            &cancel_notify,
-                            synthesize_line(&provider, &creds, safe_fish_model.as_deref().unwrap_or(""), &req.proxy_override, vid, &tts_text, &fixed_path),
-                        )
-                        .await?;
-                        line_paths[rep.index] = fixed_path;
                         script.lines[rep.index].text = plain;
                         script.lines[rep.index].tags = clean_tags;
+                        if provider == "breeze" {
+                            let (_, instr) = breeze_line_cache_name(&breeze_profiles, &script.lines[rep.index]);
+                            run_cancellable(&cancel_flag, &cancel_notify, synthesize_breeze_script_line(&breeze_cfg, &breeze_profiles, &script.lines[rep.index], &instr, &fixed_path)).await?;
+                        } else {
+                            run_cancellable(&cancel_flag, &cancel_notify, synthesize_line(&provider, &creds, safe_fish_model.as_deref().unwrap_or(""), &req.proxy_override, vid, &tts_text, &fixed_path)).await?;
+                        }
+                        line_paths[rep.index] = fixed_path;
                         repaired_cnt += 1;
                     }
                 }

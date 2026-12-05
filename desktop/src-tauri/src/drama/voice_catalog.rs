@@ -168,12 +168,12 @@ pub async fn compile_voice_cast(
         .unwrap_or_else(|| bible.get("characters").unwrap_or(&Value::Null));
 
     let sys = "你是资深多语种与全方言影视配音导演。请为每位角色完成声音设计：\n\
-1. 准确标注该角色的口音或语种 `language_or_dialect`（如“中文·普通话”“中文·东北话”“中文·粤语广普”“英语 (English)”“日语 (日本語)”“韩语 (한국어)”“德语 (Deutsch)”“西班牙语 (Español)”）；\n\
-2. 撰写极具辨识度的 `voice_design_prompt`（捏音色抽卡提示词：含年龄、声带颗粒度、共鸣腔、具体方言/外语母语口音、语速习惯）；\n\
-3. 从给定音色库挑选最贴脸的 `doubao_voice_id` 与 `minimax_voice_id`；\n\
-4. 设计 1 句贴合该角色方言/语种的 `primary_timbre_line`（带 `（人声……口音）` 括号）。\n\
+1. 准确标注该角色的 `gender_age`（如“28岁女”“26岁男”“60岁老年男”）与口音/语种 `language_or_dialect`（如“中文·普通话”“中文·东北话”“中文·四川话”“中文·粤语”“英语 (English)”）；\n\
+2. 撰写极具辨识度的 `voice_design_prompt`（捏音色抽卡提示词）：开头前 10 个字必须明确写死【年龄 + 性别女声/男声 + 核心声线质感】（例如“28岁青年女性，清脆利落微哑女声，语速干脆……”），再补充共鸣腔、方言口音与说话习惯，严禁漏写性别；\n\
+3. 从给定音色库挑选与性别严格一致的 `doubao_voice_id` 与 `minimax_voice_id`；\n\
+4. 设计 1 句纯口语试音台词 `primary_timbre_line`（20~35字，严禁在台词中夹带任何（动作/神态）括号说明，只写角色直接开口说出的原话）。\n\
 严格输出单个 JSON Object：\n\
-{\"characters\": [{\"character_id\": \"char-001\", \"name\": str, \"role\": str, \"language_or_dialect\": str, \"voice_design_prompt\": str, \"singing_vocal_tags\": str, \"doubao_voice_id\": str, \"minimax_voice_id\": str, \"speed\": 1.0, \"primary_timbre_line\": str}]}";
+{\"characters\": [{\"character_id\": \"char-001\", \"name\": str, \"role\": str, \"gender_age\": str, \"language_or_dialect\": str, \"voice_design_prompt\": str, \"singing_vocal_tags\": str, \"doubao_voice_id\": str, \"minimax_voice_id\": str, \"speed\": 1.0, \"primary_timbre_line\": str}]}";
 
     let user = format!(
         "【全剧角色名册】：\n{}\n\n【故事圣经补充】：\n{}\n\n【可用双平台音色目录】：\n{}",
@@ -193,6 +193,7 @@ pub async fn compile_voice_cast(
                 "character_id": cid,
                 "name": c.get("name").and_then(Value::as_str).unwrap_or("角色"),
                 "role": c.get("role").and_then(Value::as_str).unwrap_or(""),
+                "gender_age": c.get("gender_age").and_then(Value::as_str).unwrap_or(""),
                 "dialect_tag": lang,
                 "language_or_dialect": lang,
                 "voice_design_prompt": c.get("voice_design_prompt").and_then(Value::as_str).unwrap_or(""),

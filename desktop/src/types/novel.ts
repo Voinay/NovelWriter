@@ -291,6 +291,14 @@ export interface StoryBible {
   }>;
 }
 
+/** 零成本章节改写「待同步」与角色增减检测快照。 */
+export interface ProjectSyncStatus {
+  staleArchivistChapters: number[];
+  staleAudiobookChapters: number[];
+  absentCharacterNames: string[];
+  roleChangeNotice?: string | null;
+}
+
 /** 单个剧集项目的五工作区全量归一化详情。 */
 export interface ProjectDetail {
   overview: ProjectOverview;
@@ -318,6 +326,7 @@ export interface ProjectDetail {
   styledAssets: StyledAssetsPack;
   dramaPack?: DramaPack | null;
   musicPack?: MusicPack | null;
+  syncStatus?: ProjectSyncStatus;
   standardExportDir?: string | null;
   aicanvasArchivePath?: string | null;
   aicassetsArchivePath?: string | null;

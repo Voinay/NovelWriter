@@ -14,6 +14,7 @@ import {
   fetchAudiobookCatalog,
   fetchAudiobookWorkspace,
   fetchProjectAudiobooks,
+  probeBreezeStatus,
   readAudiobookAudioUri,
   renderAudiobook,
   saveAudiobookWorkspace,
@@ -32,18 +33,21 @@ import type {
   AudiobookMode,
   AudiobookRenderReceipt,
   AudiobookWorkspaceBundle,
+  BreezeStatusView,
   MaskedAudioSettings,
 } from "../../types/audiobook";
 
 export const AudiobookStudioPanel: React.FC = () => {
   const activeDetail = useStudioStore((s) => s.activeDetail);
   const progressEvent = useStudioStore((s) => s.progressEvent);
+  const settingsModalOpen = useStudioStore((s) => s.settingsModalOpen);
   const setSettingsModalOpen = useStudioStore((s) => s.setSettingsModalOpen);
   const pushToast = useStudioStore((s) => s.pushToast);
   const { t } = useI18n();
 
   const [catalog, setCatalog] = useState<AudiobookCatalogView | null>(null);
   const [audioSettings, setAudioSettings] = useState<MaskedAudioSettings | null>(null);
+  const [breezeStatus, setBreezeStatus] = useState<BreezeStatusView | null>(null);
   const [episodes, setEpisodes] = useState<AudiobookEpisodeSummary[]>([]);
   const [workspace, setWorkspace] = useState<AudiobookWorkspaceBundle | null>(null);
   const [chapterNum, setChapterNum] = useState<number>(1);
@@ -69,31 +73,29 @@ export const AudiobookStudioPanel: React.FC = () => {
   const slug = activeDetail?.overview.slug ?? "";
   const chapters = useMemo(() => activeDetail?.chapters ?? [], [activeDetail]);
 
-  const handleLoadAudio = useCallback(
-    async (mp3Path: string, label: string) => {
-      if (!slug) return;
-      try {
-        const { data } = await readAudiobookAudioUri(slug, mp3Path);
-        setPlayingSrc(data);
-        setPlayingLabel(label);
-      } catch (err) {
-        pushToast("error", err instanceof Error ? err.message : String(err));
-      }
-    },
-    [slug, pushToast],
-  );
+  const handleLoadAudio = useCallback(async (mp3Path: string, label: string) => {
+    if (!slug) return;
+    try {
+      const { data } = await readAudiobookAudioUri(slug, mp3Path);
+      setPlayingSrc(data);
+      setPlayingLabel(label);
+    } catch (err) { pushToast("error", err instanceof Error ? err.message : String(err)); }
+  }, [slug, pushToast]);
 
   const refreshMetadata = useCallback(async () => {
     try {
-      const [catRes, setRes] = await Promise.all([fetchAudiobookCatalog(), fetchAudioSettings()]);
+      const [catRes, setRes, brRes] = await Promise.all([
+        fetchAudiobookCatalog(),
+        fetchAudioSettings(),
+        probeBreezeStatus(),
+      ]);
       setCatalog(catRes.data);
       setAudioSettings(setRes.data);
+      setBreezeStatus(brRes.data);
       if (!setRes.data.fishAudioKeyConfigured && setRes.data.volcengineKeyConfigured) {
         setProvider("doubao");
       }
-    } catch {
-      /* 静默降级 */
-    }
+    } catch { /* 静默降级 */ }
   }, []);
 
   const refreshProjectState = useCallback(async () => {
@@ -120,7 +122,7 @@ export const AudiobookStudioPanel: React.FC = () => {
     }
   }, [slug, chapterNum, handleLoadAudio]);
 
-  useEffect(() => { void refreshMetadata(); }, [refreshMetadata]);
+  useEffect(() => { if (!settingsModalOpen) void refreshMetadata(); }, [refreshMetadata, settingsModalOpen]);
   useEffect(() => {
     if (chapters.length > 0 && !chapters.some((c) => c.chapterNum === chapterNum)) {
       setChapterNum(chapters[0].chapterNum);
@@ -154,8 +156,9 @@ export const AudiobookStudioPanel: React.FC = () => {
   const keyReady =
     provider === "fish" ? Boolean(audioSettings?.fishAudioKeyConfigured)
       : provider === "doubao" ? Boolean(audioSettings?.volcengineKeyConfigured)
-        : provider === "qwen" ? Boolean(audioSettings?.qwenTtsKeyConfigured)
-          : Boolean(audioSettings?.customTtsBaseUrl);
+        : provider === "breeze" ? Boolean(breezeStatus?.ready)
+          : provider === "qwen" ? Boolean(audioSettings?.qwenTtsKeyConfigured)
+            : Boolean(audioSettings?.customTtsBaseUrl);
 
   const handleCancel = async () => {
     setCancelling(true);
@@ -221,11 +224,8 @@ export const AudiobookStudioPanel: React.FC = () => {
   };
 
   const handleReveal = async (targetPath: string) => {
-    try {
-      await revealOrOpenExport(targetPath, false);
-    } catch (err) {
-      pushToast("error", err instanceof Error ? err.message : String(err));
-    }
+    try { await revealOrOpenExport(targetPath, false); }
+    catch (err) { pushToast("error", err instanceof Error ? err.message : String(err)); }
   };
 
   return (
@@ -264,7 +264,9 @@ export const AudiobookStudioPanel: React.FC = () => {
               <span>
                 {!catalog?.ffmpegAvailable
                   ? "未检测到系统 ffmpeg / ffprobe，请先执行 `brew install ffmpeg` 后点击刷新环境。"
-                  : `当前选中引擎 (${provider}) 尚未配置密钥或接口地址，请点击右上角「配置语音/代理」填入。`}
+                  : provider === "breeze"
+                    ? `本地 Breeze-TTS-2 未就绪（${breezeStatus?.summary || "尚未配置"}），请点击右上角「配置语音/代理」完成检测。`
+                    : `当前选中引擎 (${provider}) 尚未配置密钥或接口地址，请点击右上角「配置语音/代理」填入。`}
               </span>
             </div>
             {!keyReady && (
@@ -292,7 +294,7 @@ export const AudiobookStudioPanel: React.FC = () => {
                 bgmSelection={bgmSelection} enableSfx={enableSfx} targetSec={targetSec} enableQa={enableQa}
                 busyAction={busyAction} cancelling={cancelling} elapsedSec={elapsedSec}
                 progressEvent={progressEvent} lastError={lastError}
-                catalog={catalog} audioSettings={audioSettings} workspace={workspace}
+                catalog={catalog} audioSettings={audioSettings} breezeStatus={breezeStatus} workspace={workspace}
                 onChapterChange={setChapterNum} onProviderChange={setProvider} onModeChange={setMode}
                 onBgmChange={setBgmSelection}
                 onBgmImported={(savedPath, nextCatalog) => { setCatalog(nextCatalog); setBgmSelection(savedPath); }}
@@ -309,6 +311,15 @@ export const AudiobookStudioPanel: React.FC = () => {
             </>
           )}
         </div>
+
+        {workspace && activeDetail.syncStatus?.staleAudiobookChapters?.includes(chapterNum) && (
+          <div className="rounded-lg border border-[var(--studio-warn)] bg-[var(--studio-elevated)] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span>⚠️ 第 {chapterNum} 章正文已改写，当前下方有声剧本为旧版本。确认改稿满意后可点击右侧重新编译同步。</span>
+            <button type="button" disabled={Boolean(busyAction)} onClick={() => void handleCompileOnly()} className="ui-btn ui-btn--primary text-[11px] py-1 shrink-0">
+              重新编译同步最新正文
+            </button>
+          </div>
+        )}
 
         {workspace && (
           <AudiobookScriptEditor

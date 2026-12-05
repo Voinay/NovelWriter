@@ -4,7 +4,7 @@
  * 独立于特定下游导出工具，集中管理与编辑作品的人物造型、场景道具、三通道角色音色与配乐词曲。
  */
 
-import React, { useState } from "react";
+import React from "react";
 
 import { BookMarked, Clapperboard, Compass, Mic, Music, Sparkles, Users } from "lucide-react";
 
@@ -16,17 +16,15 @@ import { VoiceStudioEditor } from "./VoiceStudioEditor";
 import { useI18n } from "../../i18n";
 import { useStudioStore } from "../../store/useStudioStore";
 
-type AssetTab = "characters" | "scenes_props" | "voices" | "bgm";
-
 export const AssetsStudioPanel: React.FC = () => {
   const activeDetail = useStudioStore((s) => s.activeDetail);
+  const tab = useStudioStore((s) => s.assetsTab);
+  const setTab = useStudioStore((s) => s.setAssetsTab);
   const busyLabel = useStudioStore((s) => s.busyLabel);
   const triggerSyncArchivist = useStudioStore((s) => s.triggerSyncArchivist);
   const triggerCompileDrama = useStudioStore((s) => s.triggerCompileDrama);
   const setBibleDrawerOpen = useStudioStore((s) => s.setBibleDrawerOpen);
   const { t } = useI18n();
-
-  const [tab, setTab] = useState<AssetTab>("characters");
 
   if (!activeDetail) {
     return (
@@ -42,6 +40,8 @@ export const AssetsStudioPanel: React.FC = () => {
     activeDetail.styledAssets.prop_sheets.length;
   const voiceCount = activeDetail.voiceCast.characters.length;
   const bgmCount = activeDetail.musicPack?.directions.length ?? 0;
+  const staleChapters = activeDetail.syncStatus?.staleArchivistChapters ?? [];
+  const roleNotice = activeDetail.syncStatus?.roleChangeNotice;
 
   return (
     <div className="ui-scroll h-full p-6">
@@ -72,10 +72,14 @@ export const AssetsStudioPanel: React.FC = () => {
               type="button"
               disabled={Boolean(busyLabel) || activeDetail.chapterIndex.length === 0}
               onClick={() => void triggerSyncArchivist(false)}
-              className="ui-btn text-xs"
+              className={`ui-btn text-xs ${staleChapters.length > 0 ? "border-[var(--studio-warn)]" : ""}`}
             >
               <Compass className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
-              <span>{t("🧭 专职场记逐章补全角色/道具", "🧭 Sync Chapter Archivist")}</span>
+              <span>
+                {staleChapters.length > 0
+                  ? t(`🧭 同步变更章节 (待同步第 ${staleChapters.join(",")} 章)`, `🧭 Sync Changed Ch.${staleChapters.join(",")}`)
+                  : t("🧭 专职场记逐章补全角色/道具", "🧭 Sync Chapter Archivist")}
+              </span>
             </button>
 
             <button
@@ -89,6 +93,20 @@ export const AssetsStudioPanel: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {roleNotice && (
+          <div className="rounded-lg border border-[var(--studio-warn)] bg-[var(--studio-elevated)] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span>⚠️ {roleNotice}</span>
+            <button
+              type="button"
+              disabled={Boolean(busyLabel)}
+              onClick={() => void triggerSyncArchivist(false)}
+              className="ui-btn ui-btn--primary text-[11px] py-1 shrink-0"
+            >
+              立即同步变更章节
+            </button>
+          </div>
+        )}
 
         <div className="ui-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === "characters"} onClick={() => setTab("characters")} className="ui-tab">

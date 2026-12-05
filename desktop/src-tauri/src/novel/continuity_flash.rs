@@ -6,9 +6,9 @@
 //! 3. `rank_candidate_v31` 保持 0 高危穿帮永远优先，并采用校准后的放行门槛。
 
 use serde_json::{json, Map, Value};
+use std::fs;
 use std::path::Path;
 
-use crate::drama::archivist::sync_single_chapter_archivist;
 use crate::novel::auditor::{
     normalize_cn_quotes, scan_readability_for_lang, strip_chapter_heading, ReadabilityReport,
 };
@@ -18,8 +18,9 @@ use crate::novel::ledger_sync::evaluate_chapter;
 use crate::novel::llm::LLMClient;
 use crate::novel::presets::{build_profile_prompt_directives, load_creation_profile};
 use crate::novel::storage::{
-    atomic_write_json, atomic_write_text, collect_chapter_titles, read_json_opt, rebuild_manuscripts,
+    atomic_write_json, atomic_write_text, read_json_opt, rebuild_manuscripts,
 };
+use crate::novel::sync_guard::record_chapter_edit_and_detect_role_diff;
 use crate::response::AppResult;
 use crate::security::path_policy::resolve_project_dir;
 
@@ -285,12 +286,12 @@ pub async fn save_or_polish_chapter(
     };
     let final_text = if is_chinese_content(&profile.content_language) { normalize_cn_quotes(&raw_final) } else { raw_final };
 
-    atomic_write_text(&proj_dir.join("chapters").join(format!("ch_{chapter_num:03}.md")), &format!("{final_text}\n"))?;
+    let ch_path = proj_dir.join("chapters").join(format!("ch_{chapter_num:03}.md"));
+    let old_text = fs::read_to_string(&ch_path).unwrap_or_default();
+    atomic_write_text(&ch_path, &format!("{final_text}\n"))?;
     let eval = evaluate_chapter(&client, chapter_num, &final_text, &bible, &profile.content_language).await;
     atomic_write_json(&proj_dir.join("chapters").join(format!("ch_{chapter_num:03}_eval.json")), &eval)?;
-    let titles = collect_chapter_titles(&proj_dir);
-    let ch_t = titles.get(&chapter_num).map(String::as_str).unwrap_or("已修章节");
-    let _ = sync_single_chapter_archivist(&client, &proj_dir, chapter_num, ch_t, &final_text).await;
+    record_chapter_edit_and_detect_role_diff(&proj_dir, &[chapter_num], &old_text);
     rebuild_manuscripts(&proj_dir)?;
     get_project_detail(workspace_root, slug)
 }

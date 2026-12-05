@@ -10,6 +10,8 @@
 
 pub mod anti_breath;
 pub mod audio_qa;
+pub mod breeze_cast;
+pub mod breeze_local;
 pub mod casting_director;
 pub mod catalog;
 pub mod mixer;
@@ -233,6 +235,8 @@ pub struct AudiobookScript {
     pub target_duration_sec: u32,
     pub characters: Vec<AudiobookCharacter>,
     pub lines: Vec<AudiobookLine>,
+    #[serde(default)]
+    pub source_chapter_hash: String,
     #[serde(default)]
     pub compiled_at: String,
 }

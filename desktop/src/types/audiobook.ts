@@ -2,7 +2,7 @@
  * audiobook.ts —— NovelWriter Studio v0.4 有声读物工坊与多协议分职能模型配置领域类型定义。
  */
 
-export type AudioTtsProvider = "fish" | "doubao" | "qwen" | "custom";
+export type AudioTtsProvider = "fish" | "doubao" | "breeze" | "qwen" | "custom";
 export type AudiobookMode = "full" | "teaser";
 
 export type ApiProtocol = "openai_chat" | "openai_responses" | "anthropic" | "gemini";
@@ -250,6 +250,34 @@ export interface AudiobookRenderReceipt {
   cast: Record<string, VoiceCastEntry>;
   qaReport: AudioQaReport | null;
   renderedAt: string;
+}
+
+export interface BreezeSettingsInput {
+  mode: "local_cli" | "http" | string;
+  modelDir: string;
+  cliPath: string;
+  serverUrl: string;
+  apiKey: string;
+}
+
+export interface MaskedBreezeSettings {
+  mode: "local_cli" | "http" | string;
+  modelDir: string;
+  cliPath: string;
+  serverUrl: string;
+  apiKeyConfigured: boolean;
+}
+
+export interface BreezeStatusView {
+  ready: boolean;
+  activeMode: "local_cli" | "http" | string;
+  runtimeFound: boolean;
+  runtimePath: string;
+  modelDirValid: boolean;
+  modelArch: string;
+  modelDtype: string;
+  serverReachable: boolean;
+  summary: string;
 }
 
 export interface AudiobookEpisodeSummary {

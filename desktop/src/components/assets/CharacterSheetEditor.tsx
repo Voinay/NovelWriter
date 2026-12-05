@@ -30,6 +30,7 @@ export const CharacterSheetEditor: React.FC = () => {
   if (!activeDetail || !pack) return null;
 
   const list = pack.character_sheets ?? [];
+  const absentSet = new Set(activeDetail.syncStatus?.absentCharacterNames ?? []);
 
   const updateChar = (idx: number, patch: Partial<CharacterSheet>) => {
     const next = list.map((item, i) => (i === idx ? { ...item, ...patch } : item));
@@ -99,6 +100,11 @@ export const CharacterSheetEditor: React.FC = () => {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-1">
                 <span className="ui-badge ui-badge--accent font-mono">{ch.asset_id}</span>
+                {absentSet.has(ch.name) && (
+                  <span className="ui-badge text-[10px]" title="该角色在当前全书正文中暂未出场（已删戏或待后续登场），绝不自动删除，可按需手动移除">
+                    未在正文出场
+                  </span>
+                )}
                 <input
                   value={ch.name}
                   onChange={(e) => updateChar(idx, { name: e.target.value })}

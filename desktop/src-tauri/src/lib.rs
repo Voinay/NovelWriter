@@ -127,6 +127,13 @@ pub fn run() {
             commands::audiobook_assets_cmds::save_projects_dir_cmd,
             commands::audiobook_assets_cmds::preview_audiobook_sfx_cmd,
             commands::audiobook_assets_cmds::import_audiobook_sfx_cmd,
+            commands::breeze_cmds::get_breeze_settings_cmd,
+            commands::breeze_cmds::save_breeze_settings_cmd,
+            commands::breeze_cmds::probe_breeze_status_cmd,
+            commands::breeze_cmds::breeze_design_character_voice_cmd,
+            commands::breeze_cmds::breeze_lock_reference_audio_cmd,
+            commands::breeze_cmds::breeze_clear_reference_audio_cmd,
+            commands::breeze_cmds::breeze_preview_character_voice_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("启动 NovelWriter Studio 桌面端失败");

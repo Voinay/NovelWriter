@@ -76,6 +76,10 @@ export interface VoiceEmotionClip {
 export interface CharacterVoiceEntry {
   character_id: string;
   name: string;
+  is_narrator?: boolean;
+  voice_only?: boolean;
+  no_dialogue?: boolean;
+  source_chapter?: number;
   role?: string;
   gender?: string;
   age_band?: string;
@@ -110,6 +114,7 @@ export interface CharacterVoiceEntry {
 /** 归一化后的 `voice_casting.json` 结构。 */
 export interface VoiceCastPack {
   schema_version?: string;
+  narrator_enabled?: boolean;
   characters: CharacterVoiceEntry[];
 }
 

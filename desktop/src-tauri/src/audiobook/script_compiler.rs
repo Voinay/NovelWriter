@@ -15,6 +15,7 @@ use crate::audiobook::sfx_matcher::{format_sfx_catalog_for_prompt, scan_foley_sf
 use crate::audiobook::verbatim_parser::parse_chapter_verbatim;
 use crate::audiobook::{AudiobookCharacter, AudiobookLine, AudiobookScript, VoiceCastEntry};
 use crate::novel::llm::LLMClient;
+use crate::novel::sync_guard::chapter_text_hash;
 use crate::response::{AppError, AppResult};
 use crate::security::audio_config::resolve_audio_creds;
 
@@ -22,7 +23,7 @@ const VERBATIM_TAGGER_PROMPT: &str = r#"你是顶级商业多人有声小说（�
 下面是一整章【已拆好编号的原著文本】，你**绝不能删减或改写原文**，只需输出以下 6 项精准 JSON 标注：
 
 1. `mood`：本章情绪（suspense_tension | urban_light | comedy_quirky | warm_emotional | epic_action | none）；
-2. `characters`：仅列出本章**真正开口说话或有内心独白/遗言念白**的角色（含"旁白"；0台词纯龙套不要列出），标明 `gender`(male/female)、`role`(narrator/protagonist/supporting)与年龄/性格声线 `persona`（注意：旁白默认推荐温润沉稳、有故事感的讲书人声线，避免客服播报感）；
+2. `characters`：仅列出本章**真正开口说话或有内心独白/遗言念白**的角色（含"旁白"；0台词纯龙套或标为无对白的哑巴角色不要列出，除非明确是其内心独白）。**命名铁律：优先严格使用下方【全剧规范角色花名册】里的标准名（原文用外号/简称必须归并到对应标准名，严禁同一人起两个名字）；仅当正文出现花名册外的新发声人物（如未露面中介、电话老板、路人）时才可新增说话人名**；标明 `gender`(male/female)、`role`(narrator/protagonist/supporting)与年龄/性格声线 `persona`（旁白默认推荐温润沉稳讲书人声线）；
 3. `dialogue_cast`：仅针对 `is_dialogue: true` 的编号，给出说话人 `speaker` 与 0~2 个表演标签 `tags`（仅限 [shouting], [nervous], [whispering], [soft tone], [excited], [angry], [laughing], [calm], [surprised], [sad]）；
 4. `thought_cast`：**心里话 / 内心独白 / 书信遗言念白**！若某条 `is_dialogue: false` 或引号段落其实是某角色的心里话（如内心吐槽、心理活动）或某人留下的手写信/遗言（如“潮生，你要是看到这行字，说明我走了……”），填 `{"编号": {"speaker": "角色名", "tags": ["soft tone"], "pause_ms": 480}}`，让角色本人声线来念；
 5. `sfx_cues` & `sfx_only_ids`：
@@ -111,18 +112,67 @@ pub fn auto_assign_generic_voices(
 
 fn read_bible_context(proj_dir: &Path, slug: &str) -> (String, String) {
     let mut series_title = slug.to_string();
-    let mut summary = String::new();
+    let mut roster: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
     if let Ok(raw) = fs::read_to_string(proj_dir.join("story_bible.json")) {
         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
             if let Some(t) = v.get("series_title").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 series_title = t.to_string();
             }
             if let Some(chars) = v.get("characters").and_then(Value::as_array) {
-                let sample: Vec<Value> = chars.iter().take(10).cloned().collect();
-                summary = format!("角色设定参考：{}", Value::Array(sample));
+                for c in chars {
+                    let nm = c.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                    if nm.is_empty() || !seen.insert(nm.to_string()) { continue; }
+                    let role = c.get("role").and_then(Value::as_str).unwrap_or("");
+                    roster.push(format!("- {nm}（{role}）"));
+                }
             }
         }
     }
+    if let Ok(raw) = fs::read_to_string(proj_dir.join("drama").join("styled_assets.json")) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Some(sheets) = v.get("character_sheets").and_then(Value::as_array) {
+                for s in sheets {
+                    let nm = s.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                    if nm.is_empty() { continue; }
+                    let aliases: Vec<&str> = s.get("aliases").and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_str).filter(|x| !x.trim().is_empty()).collect())
+                        .unwrap_or_default();
+                    let role = s.get("role").and_then(Value::as_str).unwrap_or("");
+                    let alias_note = if aliases.is_empty() { String::new() } else { format!("，别名：{}", aliases.join("/")) };
+                    if seen.insert(nm.to_string()) {
+                        roster.push(format!("- {nm}（{role}{alias_note}）"));
+                    } else if !alias_note.is_empty() {
+                        roster.push(format!("- {nm}别名补充：{alias_note}"));
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(raw) = fs::read_to_string(proj_dir.join("drama").join("voice_casting.json")) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Some(chars) = v.get("characters").and_then(Value::as_array) {
+                for c in chars {
+                    let nm = c.get("name").and_then(Value::as_str).unwrap_or("").trim();
+                    if nm.is_empty() || is_narrator(nm) { continue; }
+                    let muted = c.get("no_dialogue").and_then(Value::as_bool).unwrap_or(false);
+                    let role = c.get("role").and_then(Value::as_str).unwrap_or("");
+                    let tag = if muted { "【无对白/静音】" } else { "" };
+                    if seen.insert(nm.to_string()) {
+                        roster.push(format!("- {nm}（{role}）{tag}"));
+                    } else if muted {
+                        roster.push(format!("- {nm}：{tag}（仅当有明确内心独白时才分配声音）"));
+                    }
+                }
+            }
+        }
+    }
+    let summary = if roster.is_empty() {
+        String::new()
+    } else {
+        format!("【全剧规范角色花名册（必须优先沿用此标准名）】：\n{}", roster.join("\n"))
+    };
     (series_title, summary)
 }
 
@@ -169,6 +219,7 @@ pub async fn compile_chapter_script(
             target_duration_sec,
             characters: val.get("characters").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
             lines: val.get("lines").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+            source_chapter_hash: chapter_text_hash(&chapter_text),
             compiled_at: Utc::now().to_rfc3339(),
         };
         return Ok(enforce_anti_breath_rules(workspace_root, raw_script));
@@ -281,6 +332,7 @@ pub async fn compile_chapter_script(
         target_duration_sec: (lines.len() as u32 * 5).max(60),
         characters: val.get("characters").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
         lines,
+        source_chapter_hash: chapter_text_hash(&chapter_text),
         compiled_at: Utc::now().to_rfc3339(),
     };
     Ok(enforce_anti_breath_rules(workspace_root, raw_script))

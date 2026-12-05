@@ -12,7 +12,6 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 
-use crate::drama::archivist::sync_single_chapter_archivist;
 use crate::novel::auditor::{normalize_cn_quotes, scan_readability_for_lang};
 use crate::novel::bible_v31::{compile_bible_v31, normalize_bible_v31, plan_batch_v31};
 use crate::novel::continuity_flash::{audit_continuity_flash, surgical_polish_v31};
@@ -25,9 +24,10 @@ use crate::novel::ledger_sync::{
 use crate::novel::llm::{emit_progress, LLMClient};
 use crate::novel::presets::load_creation_profile;
 use crate::novel::storage::{
-    atomic_write_json, atomic_write_text, collect_chapter_titles, list_chapter_numbers,
+    atomic_write_json, atomic_write_text, list_chapter_numbers,
     read_json_opt, rebuild_manuscripts, utc_now_iso,
 };
+use crate::novel::sync_guard::record_chapter_edit_and_detect_role_diff;
 use crate::novel::writer::write_single_chapter;
 use crate::novel::writing_rules::{
     resolve_engine_playbook, resolve_opening_curve, sanitize_bible_spoilers,
@@ -131,9 +131,12 @@ pub fn restore_chapter_revision(workspace_root: &Path, slug: &str, ch_num: u32, 
     if !snap_path.is_file() {
         return Err(AppError::not_found("找不到指定的历史快照文件"));
     }
+    let ch_path = proj_dir.join("chapters").join(format!("ch_{ch_num:03}.md"));
+    let old_txt = fs::read_to_string(&ch_path).unwrap_or_default();
     let restored = fs::read_to_string(&snap_path).map_err(|e| AppError::io(format!("读取历史快照失败: {e}")))?;
     let _ = backup_chapter_snapshot(&proj_dir, ch_num);
-    atomic_write_text(&proj_dir.join("chapters").join(format!("ch_{ch_num:03}.md")), &restored)?;
+    atomic_write_text(&ch_path, &restored)?;
+    record_chapter_edit_and_detect_role_diff(&proj_dir, &[ch_num], &old_txt);
     rebuild_manuscripts(&proj_dir)?;
     get_project_detail(workspace_root, slug)
 }
@@ -160,7 +163,12 @@ pub async fn rewrite_chapters(
     let end_ch = if cascade { max_ch } else { from_chapter };
 
     emit_progress(app, slug, "rewrite", &format!("正在备份第 {from_chapter}～{end_ch} 章原稿..."), 10);
+    let mut old_combined = String::new();
     for n in from_chapter..=end_ch {
+        if let Ok(t) = fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{n:03}.md"))) {
+            old_combined.push_str(&t);
+            old_combined.push('\n');
+        }
         let _ = backup_chapter_snapshot(&proj_dir, n);
     }
 
@@ -261,6 +269,8 @@ pub async fn rewrite_chapters(
         meta["updated_at"] = json!(utc_now_iso());
         let _ = atomic_write_json(&proj_dir.join("project.json"), &meta);
     }
+    let changed_nums: Vec<u32> = (from_chapter..=end_ch).collect();
+    record_chapter_edit_and_detect_role_diff(&proj_dir, &changed_nums, &old_combined);
     rebuild_manuscripts(&proj_dir)?;
     emit_progress(app, slug, "idle", &format!("第 {from_chapter}～{end_ch} 章已重写完成（原稿已自动备份）！"), 100);
     get_project_detail(workspace_root, slug)
@@ -311,8 +321,7 @@ pub async fn quick_fix_chapter_bugs(app: Option<&AppHandle>, workspace_root: &Pa
 
     atomic_write_text(&ch_path, &format!("{fixed_txt}\n"))?;
     atomic_write_json(&proj_dir.join("chapters").join(format!("ch_{ch_num:03}_eval.json")), &json!({"chapter_num": ch_num, "readability": fixed_scan, "continuity_audit": fixed_cont, "decision": dec}))?;
-    let titles = collect_chapter_titles(&proj_dir);
-    let _ = sync_single_chapter_archivist(&client, &proj_dir, ch_num, titles.get(&ch_num).map(String::as_str).unwrap_or("已修章节"), &fixed_txt).await;
+    record_chapter_edit_and_detect_role_diff(&proj_dir, &[ch_num], &orig_txt);
     rebuild_manuscripts(&proj_dir)?;
     emit_progress(app, slug, "idle", &format!("第 {ch_num} 章穿帮定点修复完成（旧版已备份）！"), 100);
     get_project_detail(workspace_root, slug)

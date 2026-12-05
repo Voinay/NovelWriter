@@ -6,7 +6,7 @@
 
 import React from "react";
 
-import { Copy, Download, FileAudio, Play, Sparkles, Star, Upload } from "lucide-react";
+import { Copy, Download, FileAudio, Loader2, Pin, Play, Sparkles, Star, Trash2, Upload, Volume2, VolumeX } from "lucide-react";
 
 import type {
   CharacterVoiceEntry,
@@ -20,12 +20,19 @@ interface VoiceCharacterCardProps {
   entry: CharacterVoiceEntry;
   busy: boolean;
   audioUrl?: string;
+  breezeReady: boolean;
+  canLockBreezeRef: boolean;
+  isAbsent?: boolean;
   customVoices: CustomVoiceEntry[];
   doubaoPresets: VoicePreset[];
   minimaxPresets: VoicePreset[];
   supportedLanguages: LanguageDialectOption[];
   onChange: (patch: Partial<CharacterVoiceEntry>) => void;
   onDesignVoice: () => void;
+  onBreezeDesign: () => void;
+  onLockBreezeRef: () => void;
+  onClearRef: () => void;
+  onRemoveVoiceOnly?: () => void;
   onSaveToLibrary: () => void;
   onUploadRefFile: (file: File) => void;
   onPreview: (playLocal: boolean) => void;
@@ -37,12 +44,19 @@ export const VoiceCharacterCard: React.FC<VoiceCharacterCardProps> = ({
   entry,
   busy,
   audioUrl,
+  breezeReady,
+  canLockBreezeRef,
+  isAbsent,
   customVoices,
   doubaoPresets,
   minimaxPresets,
   supportedLanguages,
   onChange,
   onDesignVoice,
+  onBreezeDesign,
+  onLockBreezeRef,
+  onClearRef,
+  onRemoveVoiceOnly,
   onSaveToLibrary,
   onUploadRefFile,
   onPreview,
@@ -50,15 +64,43 @@ export const VoiceCharacterCard: React.FC<VoiceCharacterCardProps> = ({
 }) => {
   const primarySample = entry.voice_samples?.primary_timbre?.transcript ?? "";
   const langVal = entry.language_or_dialect ?? entry.dialect_tag ?? "中文·普通话";
+  const isNarratorCard = Boolean(entry.is_narrator || entry.name === "旁白");
+  const isMuted = Boolean(entry.no_dialogue);
 
   return (
-    <div className="ui-card p-4 space-y-3">
+    <div className={`ui-card p-4 space-y-3 ${isNarratorCard ? "border-[var(--studio-accent)]" : ""} ${isMuted ? "opacity-75" : ""}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <span className="serif-heading font-bold text-base">{entry.name}</span>
-          <span className="ml-2 text-[var(--studio-text-muted)]">{entry.role ?? ""}</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="serif-heading font-bold text-base">
+            {isNarratorCard ? `🎙 ${entry.name}` : entry.name}
+          </span>
+          <span className="text-[var(--studio-text-muted)]">{entry.role ?? ""}</span>
+          {entry.voice_only && (
+            <span className="ui-badge text-[10px]" title="仅在有声/配音中出现，不占视觉画图卡">纯发声</span>
+          )}
+          {isAbsent && !isNarratorCard && (
+            <span className="ui-badge text-[10px]" title="该角色在当前全书正文中暂未出场（已删戏或待后续登场），不会自动删除，可点右侧按钮手动移除">
+              未在正文出场
+            </span>
+          )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!isNarratorCard && (
+            <button
+              type="button"
+              onClick={() => onChange({ no_dialogue: !isMuted })}
+              className="ui-btn py-0.5 px-2 text-[11px]"
+              title="天生哑巴或无台词人物可标记静音，仍在故事和视觉卡中完整保留；若需内心独白心声可随时恢复"
+            >
+              {isMuted ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
+              <span>{isMuted ? "恢复配音" : "无对白"}</span>
+            </button>
+          )}
+          {onRemoveVoiceOnly && (
+            <button type="button" onClick={onRemoveVoiceOnly} className="ui-btn py-0.5 px-1.5 text-[11px] text-[var(--studio-danger)]" title={isAbsent ? "手动移除此未出场角色卡" : "移除此纯发声配角"}>
+              <Trash2 className="w-3 h-3" />
+            </button>
+          )}
           <input
             list={`lang-list-${idx}`}
             value={langVal}
@@ -80,13 +122,19 @@ export const VoiceCharacterCard: React.FC<VoiceCharacterCardProps> = ({
             ))}
           </datalist>
           {entry.local_reference_audio && (
-            <span className="ui-badge ui-badge--success">
-              <FileAudio className="w-3 h-3" /> 已绑声纹
+            <span className="ui-badge ui-badge--success" title="已自动永久保存到本地磁盘，关闭软件不丢失，可随时覆盖或取消">
+              <FileAudio className="w-3 h-3" /> 已锁定落盘
             </span>
           )}
         </div>
       </div>
 
+      {isMuted ? (
+        <div className="rounded-lg border border-dashed border-[var(--studio-border)] bg-[var(--studio-elevated)] p-3 text-[11px] text-[var(--studio-text-secondary)]">
+          🔇 已标记为<strong>无对白 / 静音角色</strong>（如天生哑巴、昏迷角色）：人物在故事和「④ 角色造型」中依然完整保留，配音时跳过此卡。若该角色有内心独白（OS）需要专属心声，点右上角「恢复配音」即可重新配置。
+        </div>
+      ) : (
+        <>
       <div className="p-2.5 rounded-lg bg-[var(--studio-elevated)] space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <span className="font-semibold text-[var(--studio-accent)]">
@@ -96,11 +144,22 @@ export const VoiceCharacterCard: React.FC<VoiceCharacterCardProps> = ({
             <button type="button" onClick={onCopyPrompt} className="ui-btn py-0.5 px-2 text-[11px]">
               <Copy className="w-3 h-3" /> 复制
             </button>
+            {breezeReady && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onBreezeDesign}
+                className="ui-btn ui-btn--primary py-0.5 px-2 text-[11px]"
+                title="使用已检测就绪的本地 Breeze-TTS-2 免费离线捏音色（每次点击换新种子）"
+              >
+                {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />} 本地捏音色
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}
               onClick={onDesignVoice}
-              className="ui-btn ui-btn--primary py-0.5 px-2 text-[11px]"
+              className={`ui-btn py-0.5 px-2 text-[11px] ${breezeReady ? "" : "ui-btn--primary"}`}
             >
               <Sparkles className="w-3 h-3" /> 在线捏音色
             </button>
@@ -215,24 +274,46 @@ export const VoiceCharacterCard: React.FC<VoiceCharacterCardProps> = ({
               />
             </label>
             {entry.local_reference_audio && (
-              <button
-                type="button"
-                onClick={() => onPreview(true)}
-                className="ui-btn py-1 px-2 text-xs"
-              >
-                <Play className="w-3 h-3" /> 听参考声纹
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onPreview(true)}
+                  className="ui-btn py-1 px-2 text-xs"
+                >
+                  <Play className="w-3 h-3" /> 听参考声纹
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onClearRef}
+                  className="ui-btn py-1 px-2 text-xs text-[var(--studio-danger)]"
+                  title="取消当前定妆参考音并清理旧文件，方便重新捏音色"
+                >
+                  <Trash2 className="w-3 h-3" /> 取消绑定
+                </button>
+              </>
             )}
           </div>
 
           <div className="flex items-center gap-1.5">
+            {canLockBreezeRef && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onLockBreezeRef}
+                className="ui-btn ui-btn--primary py-1 px-2.5 text-xs"
+                title="将该段本地试听音色锁定为定妆参考音，自动同步给 ⑤ 有声工坊"
+              >
+                <Pin className="w-3.5 h-3.5" /> 锁定为定妆参考音
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}
               onClick={() => onPreview(false)}
               className="ui-btn py-1 px-2.5 text-xs"
             >
-              <Play className="w-3.5 h-3.5" /> 合成试听此句
+              <Play className="w-3.5 h-3.5" /> {breezeReady ? "本地合成试听" : "合成试听此句"}
             </button>
             {audioUrl && (
               <a
@@ -247,8 +328,16 @@ export const VoiceCharacterCard: React.FC<VoiceCharacterCardProps> = ({
           </div>
         </div>
 
+        {canLockBreezeRef && (
+          <p className="m-0 text-[11px] text-[var(--studio-accent)]">
+            当前为临时试听（关闭软件会清空）；满意请点上方「锁定为定妆参考音」自动永久保存{entry.local_reference_audio ? "并覆盖旧声纹" : ""}。
+          </p>
+        )}
+
         {audioUrl && <audio controls src={audioUrl} className="w-full h-8" />}
       </div>
+        </>
+      )}
     </div>
   );
 };

@@ -123,7 +123,10 @@ export const ReaderPanel: React.FC = () => {
       applyUpdatedDetail(data, timestamp);
       setActiveChapterNum(currentChapter.chapterNum);
       setEditing(false);
-      pushToast("success", withAiPolish ? "本章已完成 AI 精修并更新场记！" : "手改正文已保存！");
+      pushToast("success", withAiPolish ? "本章已完成 AI 精修！" : "手改正文已保存！");
+      if (data.syncStatus?.roleChangeNotice) {
+        pushToast("info", data.syncStatus.roleChangeNotice);
+      }
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {
@@ -216,6 +219,15 @@ export const ReaderPanel: React.FC = () => {
                   totalChapters={chapterIndex.length}
                   onClose={() => setShowRewrite(false)}
                 />
+              )}
+
+              {activeDetail.syncStatus?.roleChangeNotice && (
+                <div className="rounded-lg border border-[var(--studio-warn)] bg-[var(--studio-elevated)] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span>⚠️ {activeDetail.syncStatus.roleChangeNotice}</span>
+                  <button type="button" onClick={() => setActiveStage("assets")} className="ui-btn ui-btn--primary text-[11px] py-1 shrink-0">
+                    前往 ④ 设定中心决定是否同步
+                  </button>
+                </div>
               )}
 
               <div>
