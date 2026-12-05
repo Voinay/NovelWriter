@@ -43,12 +43,17 @@ pub fn normalize_voice_cast(
             let name = item.get("name").or_else(|| item.get("character_name")).and_then(Value::as_str).unwrap_or("角色").to_string();
             let cid = item.get("character_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("char-{:03}", idx + 1));
             let dialect = item.get("language_or_dialect").or_else(|| item.get("dialect_tag")).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or("中文·普通话").to_string();
-            let design_prompt = item
-                .get("voice_design_prompt")
-                .or_else(|| item.pointer("/minimax_speech_2_8/voice_design_prompt"))
-                .or_else(|| item.get("vocal_persona_tag"))
-                .or_else(|| item.get("speech_style"))
-                .and_then(Value::as_str)
+            let design_prompt = [
+                item.get("voice_design_prompt"),
+                item.pointer("/minimax_speech_2_8/voice_design_prompt"),
+                item.get("voice_notes"),
+                item.get("vocal_persona_tag"),
+                item.get("speech_style"),
+            ]
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find(|prompt| !prompt.trim().is_empty())
                 .unwrap_or("自然口语声线，吐字清晰，贴合角色年龄与地域特征")
                 .to_string();
             let primary_line = item

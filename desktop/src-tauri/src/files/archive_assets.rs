@@ -9,12 +9,14 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::path::Path;
+use std::io::Read;
+use std::path::{Component, Path};
 use std::time::{SystemTime, UNIX_EPOCH};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use tar::{Builder, Header};
 
+use crate::drama::voice_actions::MAX_AUDIO_UPLOAD_BYTES;
 use crate::response::{AppError, AppResult};
 
 /// 待封入归档 `assets/media/` 的角色参考音频二进制块。
@@ -46,6 +48,30 @@ fn detach_mentions(text: &str) -> String {
 fn trunc(s: &str, max_c: usize) -> String {
     let trimmed: String = detach_mentions(s).trim().chars().take(max_c).collect();
     trimmed.trim().to_string()
+}
+
+fn voice_text(value: &str) -> String {
+    let text = detach_mentions(value).replace('\0', "");
+    text[..text.floor_char_boundary(64 * 1024)].trim().to_owned()
+}
+
+fn read_bound_voice(proj_dir: &Path, reference: &Value) -> Option<(String, Vec<u8>)> {
+    let relative = Path::new(reference.get("rel_path")?.as_str()?.trim());
+    if !relative.components().all(|part| matches!(part, Component::Normal(_))) {
+        return None;
+    }
+    let ext = relative.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(ext.as_str(), "mp3" | "wav" | "m4a") {
+        return None;
+    }
+    let project = proj_dir.canonicalize().ok()?;
+    let path = project.join(relative).canonicalize().ok()?;
+    if !path.starts_with(&project) || !path.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    File::open(path).ok()?.take(MAX_AUDIO_UPLOAD_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (!bytes.is_empty() && bytes.len() <= MAX_AUDIO_UPLOAD_BYTES).then_some((ext, bytes))
 }
 
 /// 构建严格通过 `AI-Canvas` 校验的 `DramaAssetLibrary` 与 `.aicassets` 白名单数组。
@@ -137,7 +163,8 @@ pub fn build_whitelisted_assets_and_media(
     if let Some(chars) = styled_assets.get("character_sheets").and_then(Value::as_array) {
         for (idx, c) in chars.iter().enumerate() {
             let cid = c.get("asset_id").and_then(Value::as_str).unwrap_or("char-001").to_string();
-            let cname = trunc(c.get("name").and_then(Value::as_str).unwrap_or("角色"), 100);
+            let name = c.get("name").and_then(Value::as_str).unwrap_or("角色").trim();
+            let cname = trunc(name, 100);
             let role = trunc(c.get("role").and_then(Value::as_str).unwrap_or("核心角色"), 160);
             let appearance = trunc(c.get("appearance").and_then(Value::as_str).unwrap_or(""), 400);
             let wardrobe = trunc(c.get("wardrobe_default").and_then(Value::as_str).unwrap_or("日常常服"), 240);
@@ -147,11 +174,12 @@ pub fn build_whitelisted_assets_and_media(
                 .map(|a| a.iter().filter_map(Value::as_str).take(8).map(|x| trunc(x, 80)).collect())
                 .unwrap_or_default();
 
-            let matched_v = voice_chars.iter().find(|v| v.get("name").and_then(Value::as_str) == Some(&cname));
+            let matched_v = voice_chars.iter().find(|v| v.get("name").and_then(Value::as_str).map(str::trim) == Some(name));
             let v_notes = matched_v
                 .and_then(|v| v.get("voice_design_prompt").or_else(|| v.get("voice_notes")))
                 .and_then(Value::as_str)
-                .map(|s| trunc(s, 300))
+                .map(voice_text)
+                .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "吐字清晰贴合角色性格".into());
 
             let mut card = json!({
@@ -213,37 +241,28 @@ pub fn build_whitelisted_assets_and_media(
                 card["weaponIds"] = json!(w_ids);
             }
 
-            if include_voice_media {
-                if let Some(rel) = matched_v.and_then(|v| v.pointer("/local_reference_audio/rel_path")).and_then(Value::as_str) {
-                    let full = proj_dir.join(rel);
-                    if let Ok(bytes) = fs::read(&full) {
-                        if !bytes.is_empty() {
-                            let ext = full.extension().and_then(|s| s.to_str()).unwrap_or("mp3");
-                            let mid = format!("media-voice-{cid}");
-                            let rel_media_path = format!("media/{mid}.{ext}");
-                            let sha = format!("{:x}", Sha256::digest(&bytes));
-                            let clip_id = format!("clip-{cid}-ref");
-                            card["voiceClips"] = json!([{
-                                "id": clip_id,
-                                "kind": "timbre",
-                                "label": format!("{cname}·参考声纹"),
-                                "audioUrl": format!("aicasset-media:{mid}"),
-                                "transcript": "角色参考干声",
-                                "durationSec": 5.0,
-                                "createdAt": ts,
-                                "updatedAt": ts
-                            }]);
-                            card["primaryVoiceClipId"] = json!(clip_id);
-                            media_blobs.push(PackedMediaBlob {
-                                media_id: mid,
-                                rel_media_path: rel_media_path.clone(),
-                                archive_rel: format!("assets/{rel_media_path}"),
-                                sha256: sha,
-                                bytes,
-                            });
-                        }
-                    }
+            let reference = matched_v.filter(|_| include_voice_media).and_then(|v| v.get("local_reference_audio"));
+            if let Some((reference, (ext, bytes))) = reference.and_then(|entry| read_bound_voice(proj_dir, entry).map(|media| (entry, media))) {
+                let mid = format!("media-voice-{cid}");
+                let rel_media_path = format!("media/{mid}.{ext}");
+                let clip_id = format!("clip-{cid}-ref");
+                let mut clip = json!({
+                    "id": clip_id, "kind": "timbre", "label": format!("{cname}·参考声纹"),
+                    "audioUrl": format!("aicasset-media:{mid}"), "transcript": "角色参考干声",
+                    "createdAt": ts, "updatedAt": ts
+                });
+                if let Some(duration) = reference.get("duration_sec").and_then(Value::as_f64).filter(|duration| *duration > 0.0) {
+                    clip["durationSec"] = json!(duration);
                 }
+                card["voiceClips"] = json!([clip]);
+                card["primaryVoiceClipId"] = json!(clip_id);
+                media_blobs.push(PackedMediaBlob {
+                    media_id: mid,
+                    rel_media_path: rel_media_path.clone(),
+                    archive_rel: format!("assets/{rel_media_path}"),
+                    sha256: format!("{:x}", Sha256::digest(&bytes)),
+                    bytes,
+                });
             }
             chars_out.push(card);
         }

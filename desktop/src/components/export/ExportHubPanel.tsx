@@ -178,8 +178,8 @@ export const ExportHubPanel: React.FC = () => {
 
           <p className="m-0 text-xs text-[var(--studio-text-secondary)] leading-relaxed">
             {t(
-              "首次使用时打包 .aicanvas，再在 AI Canvas 项目库选择「关联 NovelWriter」。已关联的作品可在这里直接同步。",
-              "For the first transfer, build the .aicanvas archive and choose Link NovelWriter in the AI Canvas project library. Linked projects can sync directly from here.",
+              "首次使用时打包 .aicanvas，再通过 AI Canvas 项目库的「导入」打开。导入后会自动关联，后续可在这里直接同步。",
+              "For the first transfer, build the .aicanvas archive and open it through Import in the AI Canvas project library. The project links automatically after import, and you can then sync directly from here.",
             )}
           </p>
 

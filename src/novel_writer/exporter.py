@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import re
 import shutil
 import tarfile
@@ -26,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from novel_writer.asset_stylist import compile_styled_assets
+from novel_writer.desktop_asset_export import build_desktop_drama_library
+from novel_writer.desktop_episode_export import adapt_desktop_drama_pack
 from novel_writer.drama_compiler import compile_episodes_and_shotlists, strip_markdown_for_workbench
 from novel_writer.llm import LLMClient
 from novel_writer.music_director import compile_music_pack, maybe_prerender_music_tracks
@@ -109,11 +112,124 @@ def _tar_add_bytes(tar: tarfile.TarFile, arcname: str, data: bytes, mtime: int) 
     tar.addfile(info, io.BytesIO(data))
 
 
+def _project_voice_audio(voices_root: Path, path: Path) -> tuple[str, bytes] | None:
+    """Read a project-owned sample using the same formats and size cap as the desktop upload."""
+    max_bytes = 25 * 1024 * 1024
+    try:
+        source = path.resolve(strict=True)
+        ext = source.suffix.lower()
+        if not source.is_relative_to(voices_root) or ext not in {".wav", ".mp3", ".m4a"} or not source.is_file():
+            return None
+        with source.open("rb") as stream:
+            data = stream.read(max_bytes + 1)
+    except (OSError, ValueError):
+        return None
+    return (f"media/voice-{hashlib.sha256(data).hexdigest()}{ext}", data) if 0 < len(data) <= max_bytes else None
+
+
+def _voice_object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _voice_sample_clips(voice: dict[str, Any]) -> list[dict[str, Any]]:
+    samples = _voice_object(voice.get("voice_samples"))
+    emotions = samples.get("emotion_clips")
+    return [clip for clip in [samples.get("primary_timbre"), *(emotions if isinstance(emotions, list) else [])]
+            if isinstance(clip, dict)]
+
+
+def _read_saved_voice_cast(path: Path) -> dict[str, Any]:
+    saved = _voice_object(read_json(path))
+    entries = saved.get("characters")
+    if not isinstance(entries, list):
+        return saved | {"characters": []}
+    characters = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        if not isinstance(name, str) or not name.strip():
+            name = entry.get("character_name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        samples = _voice_object(entry.get("voice_samples"))
+        emotions = samples.get("emotion_clips")
+        characters.append(entry | {
+            "name": name.strip(),
+            "minimax_speech_2_8": _voice_object(entry.get("minimax_speech_2_8")),
+            "doubao_tts_2_0": _voice_object(entry.get("doubao_tts_2_0")),
+            "voice_samples": samples | {
+                "primary_timbre": _voice_object(samples.get("primary_timbre")),
+                "emotion_clips": [clip for clip in emotions if isinstance(clip, dict)] if isinstance(emotions, list) else [],
+            },
+        })
+    return saved | {"characters": characters}
+
+
+def _project_character_voices(
+    card: dict[str, Any], voice: dict[str, Any], project_dir: Path | None, now_ms: int, assets: dict[str, bytes],
+) -> dict[str, Any]:
+    """Project archives locate audio by relativePath instead of the asset-transfer token."""
+    card = dict(card)
+    minimax = _voice_object(voice.get("minimax_speech_2_8"))
+    notes = (
+        voice.get("voice_design_prompt"), minimax.get("voice_design_prompt"), voice.get("voice_notes"),
+        voice.get("voiceNotes"), card.get("voiceNotes"), voice.get("speech_style"),
+    )
+    clean_notes = (note.replace("\x00", "") for note in notes if isinstance(note, str))
+    prompt = next((note for note in clean_notes if note.strip()), None)
+    if prompt is not None:
+        card["voiceNotes"] = prompt.encode("utf-8")[:65536].decode("utf-8", errors="ignore")
+    if project_dir is None:
+        return card
+
+    voices_root = project_dir.resolve() / "drama" / "voices"
+    reference = _voice_object(voice.get("local_reference_audio"))
+    reference_path = reference.get("rel_path")
+    sources = []
+    reference_clip_id = f"clip-{card['id']}-ref"
+    if isinstance(reference_path, str) and reference_path and not Path(reference_path).is_absolute():
+        file_name = str(reference.get("file_name") or "角色参考声纹").replace("\\", "/").rsplit("/", 1)[-1]
+        sources.append(({
+            "clip_id": reference_clip_id, "kind": "timbre",
+            "label": file_name, "transcript": reference.get("transcript") or "角色参考干声",
+            "duration_sec": reference.get("duration_sec"),
+        }, reference_path))
+    sources.extend((clip, clip["prerendered_file"]) for clip in _voice_sample_clips(voice)
+                   if isinstance(clip.get("prerendered_file"), str))
+    packed: dict[str, dict[str, Any]] = {}
+    for clip, path in sources:
+        clip_id = clip.get("clip_id")
+        if not isinstance(clip_id, str) or not clip_id or clip_id in packed:
+            continue
+        audio = _project_voice_audio(voices_root, project_dir / path)
+        if audio is None:
+            continue
+        relative_path, data = audio
+        assets.setdefault(f"assets/{relative_path}", data)
+        duration = clip.get("duration_sec")
+        packed[clip_id] = {
+            "id": clip_id, "kind": clip.get("kind") or "timbre", "label": str(clip.get("label") or "角色声音"),
+            "relativePath": relative_path, "transcript": str(clip.get("transcript") or ""),
+            "createdAt": now_ms, "updatedAt": now_ms,
+        }
+        if isinstance(duration, (int, float)) and not isinstance(duration, bool) and 0 < duration < math.inf:
+            packed[clip_id]["durationSec"] = duration
+    if packed:
+        existing = [clip for clip in card.get("voiceClips") or [] if clip.get("id") not in packed]
+        card["voiceClips"] = list(packed.values()) + existing
+        if reference_clip_id in packed or not any(clip.get("id") == card.get("primaryVoiceClipId") for clip in existing):
+            card["primaryVoiceClipId"] = next(iter(packed))
+    return card
+
+
 def build_aicassets_archive(
     archive_path: Path,
     series_title: str,
     drama_library: dict[str, Any],
     voice_cast: dict[str, Any] | None = None,
+    *,
+    project_dir: Path | None = None,
 ) -> dict[str, Any]:
     """
     构建原生 `<slug>.aicassets` 归档（`ai-canvas-creative-assets` v1 标准 `tar.gz`）。
@@ -125,17 +241,19 @@ def build_aicassets_archive(
     media_blobs: dict[str, bytes] = {}
 
     # 建立角色预渲染语音索引
+    voices_root = project_dir.resolve() / "drama" / "voices" if project_dir is not None else None
     prerendered_voices_by_char: dict[str, list[dict[str, Any]]] = {}
     for vc in (voice_cast or {}).get("characters") or []:
         cid = str(vc.get("character_id") or "")
-        samples = vc.get("voice_samples") or {}
-        clips = [samples.get("primary_timbre"), *(samples.get("emotion_clips") or [])]
-        for clip in [c for c in clips if isinstance(c, dict) and c.get("prerendered_file")]:
+        for clip in [c for c in _voice_sample_clips(vc) if c.get("prerendered_file")]:
             fp = Path(str(clip["prerendered_file"]))
-            if fp.is_file() and fp.stat().st_size > 0:
-                raw_bytes = fp.read_bytes()
+            read = _project_voice_audio(voices_root, project_dir / fp) if voices_root is not None and project_dir is not None else None
+            if project_dir is not None and read is None:
+                continue
+            if read is not None or (fp.is_file() and fp.stat().st_size > 0):
+                raw_bytes = read[1] if read is not None else fp.read_bytes()
                 mid = f"media-{clip['clip_id']}"
-                ext = fp.suffix.lstrip(".").lower() or "mp3"
+                ext = (Path(read[0]) if read is not None else fp).suffix.lstrip(".").lower() or "mp3"
                 rel_media_path = f"media/{mid}.{ext}"
                 sha = hashlib.sha256(raw_bytes).hexdigest()
                 media_entries.append(
@@ -244,8 +362,8 @@ def _build_master_setup_canvas(
 
         vc = voice_by_cid.get(str(cs["asset_id"]))
         if vc:
-            mm = vc.get("minimax_speech_2_8") or {}
-            timbre = (vc.get("voice_samples") or {}).get("primary_timbre") or {}
+            mm = _voice_object(vc.get("minimax_speech_2_8"))
+            timbre = _voice_object(_voice_object(vc.get("voice_samples")).get("primary_timbre"))
             tts_nid = f"node-master-char-tts-{idx + 1:02d}"
             nodes.append(
                 {
@@ -432,7 +550,7 @@ def _build_episode_canvas(
                     "role": "generator",
                     "status": "idle",
                     "prompt": blk["prompt"],
-                    "seedanceRatio": "9:16",
+                    "seedanceRatio": blk.get("aspect_ratio") or ep.get("aspect_ratio") or "9:16",
                     "seedanceResolution": "1080p",
                     "seedanceDuration": dur,
                     "generateAudio": True,
@@ -494,7 +612,7 @@ def _render_director_guide_markdown(music_pack: dict[str, Any], voice_cast: dict
         "",
     ]
     for c in voice_cast.get("characters") or []:
-        mm = c.get("minimax_speech_2_8") or {}
+        mm = _voice_object(c.get("minimax_speech_2_8"))
         db = c.get("doubao_tts_2_0") or {}
         lines.append(
             f"- **{c['name']}**（{c.get('role', '')}）：MiniMax `{mm.get('voice_id')}` | "
@@ -526,6 +644,8 @@ def build_aicanvas_project_archive(
     voice_cast: dict[str, Any],
     drama_pack: dict[str, Any],
     music_pack: dict[str, Any],
+    *,
+    project_dir: Path | None = None,
 ) -> dict[str, Any]:
     """
     构建 `AI-Canvas` 原生整剧项目归档 `<slug>.aicanvas`（`formatVersion: 2` 标准 `tar.gz`）。
@@ -534,7 +654,7 @@ def build_aicanvas_project_archive(
     now_ms = int(time.time() * 1000)
     now_sec = int(time.time())
     episodes = drama_pack.get("episodes") or []
-    drama_library = styled_assets["ai_canvas_drama_library"]
+    drama_library = dict(styled_assets["ai_canvas_drama_library"])
     visual_style = str(styled_assets.get("visual_style_anchor") or "")
 
     master_nodes, master_edges = _build_master_setup_canvas(styled_assets, voice_cast, music_pack)
@@ -583,6 +703,17 @@ def build_aicanvas_project_archive(
         "assets/manuscripts/原文.txt": (novel_plain_text.strip() + "\n").encode("utf-8"),
         "assets/outline-documents/配乐与角色音色导演手册.md": _render_director_guide_markdown(music_pack, voice_cast).encode("utf-8"),
     }
+    voices = [entry for entry in voice_cast.get("characters") or [] if isinstance(entry, dict)]
+    voices_by_id = {entry.get("character_id"): entry for entry in voices if entry.get("character_id")}
+    voices_by_name = {entry["name"].strip(): entry for entry in voices if isinstance(entry.get("name"), str)}
+    characters = []
+    for card in drama_library.get("characters") or []:
+        voice = voices_by_id.get(card.get("id"))
+        name = str(card.get("name") or "").strip()
+        if not voice or str(voice.get("name") or "").strip() not in ("", name):
+            voice = voices_by_name.get(name, {})
+        characters.append(_project_character_voices(card, voice, project_dir, now_ms, asset_files))
+    drama_library["characters"] = characters
 
     for ep in episodes:
         ep_nodes, ep_edges = _build_episode_canvas(ep, music_pack)
@@ -649,6 +780,8 @@ def compile_production_pack(
     proj_dir: Path,
     chapter_nums: list[int] | None = None,
     prerender_audio: bool = False,
+    *,
+    voice_cast: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     一键运行上游工业化视听编译流水线：
@@ -660,7 +793,8 @@ def compile_production_pack(
     latest_ledger = read_json(ledgers[-1]) if ledgers else None
 
     series_id = f"series-{proj_dir.name}"
-    voice_cast = compile_voice_cast(client, proj_dir, bible)
+    if voice_cast is None:
+        voice_cast = compile_voice_cast(client, proj_dir, bible)
     styled_assets = compile_styled_assets(client, proj_dir, bible, voice_cast=voice_cast, greenlight_card=greenlight_card, latest_ledger=latest_ledger)
     drama_pack = compile_episodes_and_shotlists(
         client,
@@ -754,21 +888,36 @@ def export_ai_canvas_bundle(
         latest_ledger_name = "latest_rolling_ledger.json"
 
     drama_dir = proj_dir / "drama"
+    cast_path = drama_dir / "voice_casting.json"
     if (
-        (drama_dir / "voice_casting.json").exists()
+        cast_path.exists()
         and (drama_dir / "styled_assets.json").exists()
         and (drama_dir / "drama_pack.json").exists()
         and (drama_dir / "music_pack.json").exists()
     ):
-        voice_cast = read_json(drama_dir / "voice_casting.json")
+        voice_cast = _read_saved_voice_cast(cast_path)
         styled_assets = read_json(drama_dir / "styled_assets.json")
         drama_pack = read_json(drama_dir / "drama_pack.json")
         music_pack = read_json(drama_dir / "music_pack.json")
+        drama_library = styled_assets.get("ai_canvas_drama_library")
+        needs_asset_library = not isinstance(drama_library, dict) or not drama_library
+        if needs_asset_library:
+            drama_library = build_desktop_drama_library(
+                styled_assets, series_title=series_title, now_ms=int(time.time() * 1000),
+            )
+            styled_assets = {**styled_assets, "ai_canvas_drama_library": drama_library}
+        graph = drama_pack.get("story_graph")
+        if needs_asset_library or not isinstance(graph, dict) or not graph:
+            drama_pack = adapt_desktop_drama_pack(drama_pack, drama_library, series_id)
         if prerender_audio:
             maybe_prerender_voice_clips(voice_cast, drama_dir / "voices")
             maybe_prerender_music_tracks(music_pack, drama_dir / "bgm", direction_filter="ALL")
     else:
-        compiled = compile_production_pack(client=None, proj_dir=proj_dir, prerender_audio=prerender_audio)
+        existing_cast = _read_saved_voice_cast(cast_path) if cast_path.exists() else None
+        compiled = compile_production_pack(
+            client=None, proj_dir=proj_dir, prerender_audio=prerender_audio,
+            voice_cast=existing_cast if existing_cast and existing_cast.get("characters") else None,
+        )
         voice_cast = compiled["voice_cast"]
         styled_assets = compiled["styled_assets"]
         drama_pack = compiled["drama_pack"]
@@ -792,6 +941,7 @@ def export_ai_canvas_bundle(
         series_title=series_title,
         drama_library=styled_assets["ai_canvas_drama_library"],
         voice_cast=voice_cast,
+        project_dir=proj_dir,
     )
     aicanvas_info = build_aicanvas_project_archive(
         target / f"{proj_dir.name}.aicanvas",
@@ -802,6 +952,7 @@ def export_ai_canvas_bundle(
         voice_cast=voice_cast,
         drama_pack=drama_pack,
         music_pack=music_pack,
+        project_dir=proj_dir,
     )
 
     drama_lib = styled_assets["ai_canvas_drama_library"]

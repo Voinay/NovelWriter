@@ -23,7 +23,7 @@ use crate::security::config::get_minimax_creds;
 use crate::security::path_policy::resolve_project_dir;
 
 /// 单文件参考音频大小上限（25 MiB）。
-const MAX_AUDIO_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
+pub(crate) const MAX_AUDIO_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 
 /// 试听或在线捏音色返回载荷。
 #[derive(Debug, Clone, Serialize, Deserialize)]

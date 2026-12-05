@@ -135,23 +135,11 @@ pub(super) fn build_v4_project_package(
     if let Some(chars) = clean_lib.get_mut("characters").and_then(Value::as_array_mut) {
         for ch in chars {
             let cid = ch.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-            if let Some(m) = built_assets.media_blobs.iter().find(|b| b.media_id == format!("media-voice-{cid}")) {
-                ch["voiceClips"] = json!([{
-                    "id": format!("clip-{cid}-ref"),
-                    "kind": "timbre",
-                    "label": "参考声纹",
-                    "relativePath": m.rel_media_path,
-                    "transcript": "角色参考干声",
-                    "durationSec": 5,
-                    "createdAt": ts,
-                    "updatedAt": ts
-                }]);
-                ch["primaryVoiceClipId"] = json!(format!("clip-{cid}-ref"));
-            } else {
-                ch["voiceClips"] = json!([]);
-                if let Some(obj) = ch.as_object_mut() {
-                    obj.remove("primaryVoiceClipId");
-                }
+            let media = built_assets.media_blobs.iter().find(|blob| blob.media_id == format!("media-voice-{cid}"));
+            if let Some((media, clip)) = media.zip(ch.pointer_mut("/voiceClips/0").and_then(Value::as_object_mut)) {
+                clip.remove("audioUrl");
+                clip.insert("relativePath".into(), json!(media.rel_media_path));
+                clip.insert("label".into(), json!("参考声纹"));
             }
         }
     }
