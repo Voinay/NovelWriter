@@ -335,8 +335,7 @@ pub fn set_shot_duration(
         manifest["packageId"] = json!(package_id);
         for (name, value) in [("canvases.json", &canvases), ("exchange.json", &exchange)] {
             let bytes = serde_json::to_vec(value).map_err(|err| AppError::archive(err.to_string()))?;
-            let row = manifest["entries"].as_array_mut().expect("validated manifest entries")
-                .iter_mut().find(|row| row["path"] == name).expect("validated manifest entry");
+            let row = manifest["entries"].as_array_mut().expect("validated manifest entries").iter_mut().find(|row| row["path"] == name).expect("validated manifest entry");
             row["sha256"] = json!(sha256(&bytes));
             row["bytes"] = json!(bytes.len());
             entries.insert(name, bytes);

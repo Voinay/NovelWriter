@@ -79,12 +79,18 @@ jobs:
           releaseBody: |
             ## NovelWriter Studio v__VERSION__
 
+            ### Highlights
+            - **⑤ Multi-Character Audiobook Studio (`.mp3`)**: Full unabridged novel mode + 60s teaser mode, 4 TTS engines (Fish Audio default, Doubao Seed-TTS 3.0, Qwen TTS, Custom OpenAI-compatible TTS), LLM Semantic Casting Director, cross-project Saved Voices library, curated Foley SFX with inline preview & upload, bilingual fuzzy-search emotion tags, cursor split/merge/auto-save editor, and optional Blind Audio QA.
+            - **Multi-Protocol 5-Role LLM Routing & Global Proxy**: Native OpenAI Chat / Responses / Anthropic / Gemini routing, global proxy with domestic China bypass, and customizable Projects save directory.
+            - **AI-Canvas Native Direct Sync & Refreshed UI**: Direct local revision-chained sync with AI-Canvas, brand-new NovelWriter Studio icons, and narrow-window responsive header toolbar.
+
             ### Included Installers
             - **macOS (Apple Silicon / M-series)**: `*_aarch64.dmg` (ad-hoc signed)
             - **macOS (Intel / x64)**: `*_x64.dmg` (ad-hoc signed)
             - **Windows (x64)**: `*_x64_en-US.msi` and `*_x64-setup.exe` (NSIS)
 
             > macOS note: Since builds are ad-hoc signed without Apple notarization, if macOS Gatekeeper warns on first launch, run `xattr -cr "/Applications/NovelWriter Studio.app"` or right-click → Open.
-          releaseDraft: true
+            > Audiobook requirement: Install `ffmpeg` (`brew install ffmpeg` on macOS, `winget install Gyan.FFmpeg` on Windows).
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

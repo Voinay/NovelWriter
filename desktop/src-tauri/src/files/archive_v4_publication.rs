@@ -342,9 +342,7 @@ impl Publication {
             return Err(error);
         }
         // 请求已可见；若版本记录暂时无法替换，下次打开项目时凭实际请求恢复。
-        if fs::rename(&journal.0, &self.journal).is_ok() {
-            let _ = fs::remove_file(&self.pending_sync);
-        }
+        if fs::rename(&journal.0, &self.journal).is_ok() { let _ = fs::remove_file(&self.pending_sync); }
         Ok(())
     }
 }

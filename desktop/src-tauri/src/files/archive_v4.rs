@@ -341,10 +341,7 @@ pub(super) fn build_v4_project_package(
         "projectId": series_id, "projectName": series_title, "projectKind": "series",
         "episodeCount": v4_episodes.len(), "canvasCount": v4_canvases.len(), "entries": manifest_entries
     });
-    let mut json_entries = vec![V4ArchiveEntry {
-        path: "manifest.json".into(),
-        bytes: serde_json::to_vec(&manifest).map_err(|err| AppError::archive(err.to_string()))?,
-    }];
+    let mut json_entries = vec![V4ArchiveEntry { path: "manifest.json".into(), bytes: serde_json::to_vec(&manifest).map_err(|err| AppError::archive(err.to_string()))? }];
     json_entries.extend(body_entries);
     Ok(BuiltV4Package { json_entries, asset_files, episode_count: v4_episodes.len(), exchange })
 }
