@@ -1,6 +1,4 @@
-//! ④ 角色音色面板 → ⑤ 有声工坊本地 Breeze-TTS-2 声纹衔接桥。
-//!
-//! 统一复用 `drama/voice_casting.json` 中每个角色（含默认开启的「旁白」）已锁定的本地参考声纹、参考台词与捏音色提示词。
+//! ④ 角色音色面板 → ⑤ 有声工坊本地 Breeze-TTS-2 声纹衔接桥（复用 `drama/voice_casting.json` 参考声纹、台词与捏音色提示词）。
 
 use regex::Regex;
 use serde_json::{json, Value};
@@ -30,17 +28,9 @@ pub struct BreezeSpeakerProfile {
 }
 
 fn compute_file_fingerprint(path: &Path) -> String {
-    let Ok(meta) = fs::metadata(path) else {
-        return "missing".to_string();
-    };
-    let len = meta.len();
-    let secs = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!("{len}-{secs}")
+    let Ok(meta) = fs::metadata(path) else { return "missing".to_string(); };
+    let secs = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    format!("{}-{secs}", meta.len())
 }
 
 fn strip_name_paren(raw: &str) -> &str {

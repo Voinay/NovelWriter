@@ -1,9 +1,9 @@
 [package]
 name = "novelwriter-studio"
-version = "0.4.0"
+version = "0.4.1"
 description = "NovelWriter Studio — Commercial Serial Novel Engine & AI-Canvas Pre-Production Desktop App"
 authors = ["NovelWriter Contributors"]
-license = "MIT"
+license-file = "../../LICENSE"
 edition = "2021"
 default-run = "novelwriter-studio"
 

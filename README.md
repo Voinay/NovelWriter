@@ -6,16 +6,19 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-0.4.0-emerald.svg)](./pyproject.toml)
+[![GitHub Stars](https://img.shields.io/github/stars/Voinay/NovelWriter?style=flat&label=Star%20on%20GitHub)](https://github.com/Voinay/NovelWriter/stargazers)
+[![License](https://img.shields.io/badge/license-source--available-f59e0b)](./LICENSE)
+[![Version](https://img.shields.io/badge/version-0.4.1-emerald.svg)](./pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust%20%2B%20React%2019-orange.svg)](./desktop)
 [![Python](https://img.shields.io/badge/CLI-Python%203.11%2B-3776AB.svg)](./pyproject.toml)
 
 </div>
 
+> ⭐ **Open-Source Plan:** When this project reaches **1,000 (1k) GitHub Stars**, the project's own source code will transition to the **[MIT License](https://opensource.org/license/mit)**, permitting free use, modification, distribution, and commercial use with copyright and license notice retention. Until then, the current terms in [LICENSE](./LICENSE) apply.
+
 ---
 
-NovelWriter is an open-source, local-first **serial fiction writing engine**, **multi-character audiobook studio**, and **AI video pre-production compiler**, available as both a native **Tauri 2 Desktop App** (`macOS Apple Silicon`, `macOS Intel`, `Windows MSI & EXE`) and an **Agent-First Python CLI (`nw`)**.
+NovelWriter is a source-available, local-first **serial fiction writing engine**, **multi-character audiobook studio**, and **AI video pre-production compiler**, available as both a native **Tauri 2 Desktop App** (`macOS Apple Silicon`, `macOS Intel`, `Windows MSI & EXE`) and an **Agent-First Python CLI (`nw`)**.
 
 Unlike generic "prompt-wrapper" novel generators that suffer from AI clichés, exposition dumps, continuity amnesia, and voice convergence across genres, NovelWriter enforces a strict engineering philosophy:
 
@@ -23,7 +26,7 @@ Unlike generic "prompt-wrapper" novel generators that suffer from AI clichés, e
 
 ---
 
-## What's New in v0.4.0
+## What's New in v0.4.1
 
 - **⑤ Multi-Character Audiobook Studio (Pure `.mp3` Pipeline)**
   - **Full Unabridged Novel Mode (Default) & 60s Teaser Mode**: Deterministic verbatim parser preserves 100% of every character in your chapter while cleanly splitting narration, dialogue, inner monologue (`内心独白`), standalone onomatopoeia SFX replacement (`咚。`), and character micro-reactions (`她"啊"了一声`).
@@ -166,4 +169,8 @@ See [`ARCHITECTURE.md`](./ARCHITECTURE.md) and [`AGENTS.md`](./AGENTS.md) for de
 
 ## License
 
-Released under the [MIT License](./LICENSE).
+This project is released under the **NovelWriter Studio Source-Available License** — see [LICENSE](./LICENSE) for full terms.
+
+Learning, research, internal use, modification, and integration use are permitted. Unauthorized rebranding for sale, white-label distribution, source-code resale, commercial redistribution, and commercializing the project as a competing product are prohibited.
+
+> ⭐ **Open-Source Plan:** When this project reaches **1,000 (1k) GitHub Stars**, the project's own source code will transition to the **[MIT License](https://opensource.org/license/mit)**, permitting free use, modification, distribution, and commercial use with copyright and license notice retention. Until then, the current terms in [LICENSE](./LICENSE) apply.

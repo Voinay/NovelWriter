@@ -80,9 +80,11 @@ jobs:
             ## NovelWriter Studio v__VERSION__
 
             ### Highlights
-            - **⑤ Multi-Character Audiobook Studio (`.mp3`)**: Full unabridged novel mode + 60s teaser mode, 4 TTS engines (Fish Audio default, Doubao Seed-TTS 3.0, Qwen TTS, Custom OpenAI-compatible TTS), LLM Semantic Casting Director, cross-project Saved Voices library, curated Foley SFX with inline preview & upload, bilingual fuzzy-search emotion tags, cursor split/merge/auto-save editor, and optional Blind Audio QA.
+            - **⑤ Multi-Character Audiobook Studio (`.mp3`) — Now with 5 TTS Engines**: Adds **Local Breeze-TTS-2** (bring your own local CLI/model directory or cross-platform HTTP service; official 3-mode Voice Design / zero-drift Pure Voice Clone / gentle Voice Direction, auto-linked to ④ Voice Studio's locked `.wav` references, default-on Narrator, parenthetical name dedup & Breeze-native prompt sanitizer), alongside Fish Audio, Doubao Seed-TTS 3.0, Qwen TTS, and Custom OpenAI-compatible TTS.
+            - **Per-Line Audition (`▶ 听`), Same-Voice Reroll (`🔄 重读`) & 0-TTS Instant Chapter Splice (`✓ 替换进整章`)**: Audition cached lines, reroll any single line with the same locked voice & fresh seed, and remix the full chapter `.mp3` in seconds without re-synthesizing unchanged lines — plus intra-line long period pause capping (`~0.32s`) and layered inter-line pacing (`750ms` / `850ms` / `950ms`).
+            - **5-Mode Smart Foley SFX Alignment (`智能 / 句首 / 句中 / 句尾 / 纯音效`)**: Automatic character-ratio keyword anchoring with exact post-trim duration tracking so SFX never drifts across long chapters.
+            - **AI-Canvas One-Click Launch, Illustrated Audiobook Canvas & Rewrite Sync Guard**: One-click `Open AI Canvas` launch + auto-focus on direct sync, optional Illustrated Audiobook Canvas export (`source-audio` node + `.mp3` + multi-outfit/multi-scene variants) in `.aicanvas`, and automatic stale-asset/audiobook sync alerts after chapter edits.
             - **Multi-Protocol 5-Role LLM Routing & Global Proxy**: Native OpenAI Chat / Responses / Anthropic / Gemini routing, global proxy with domestic China bypass, and customizable Projects save directory.
-            - **AI-Canvas Native Direct Sync & Refreshed UI**: Direct local revision-chained sync with AI-Canvas, brand-new NovelWriter Studio icons, and narrow-window responsive header toolbar.
 
             ### Included Installers
             - **macOS (Apple Silicon / M-series)**: `*_aarch64.dmg` (ad-hoc signed)

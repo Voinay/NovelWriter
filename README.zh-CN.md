@@ -6,16 +6,19 @@
 
 [English](./README.md) | 简体中文
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-0.4.0-emerald.svg)](./pyproject.toml)
+[![GitHub Stars](https://img.shields.io/github/stars/Voinay/NovelWriter?style=flat&label=Star%20on%20GitHub)](https://github.com/Voinay/NovelWriter/stargazers)
+[![License](https://img.shields.io/badge/license-source--available-f59e0b)](./LICENSE)
+[![Version](https://img.shields.io/badge/version-0.4.1-emerald.svg)](./pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust%20%2B%20React%2019-orange.svg)](./desktop)
 [![Python](https://img.shields.io/badge/CLI-Python%203.11%2B-3776AB.svg)](./pyproject.toml)
 
 </div>
 
+> ⭐ **开源计划：** 当本项目的 GitHub Stars 达到 **1,000（1k）** 时，项目自有代码将转用 **[MIT License（MIT 许可证）](https://opensource.org/license/mit)**，允许自由使用、修改、分发和商用，须保留版权声明和许可文本。在此之前，仍以 [LICENSE](./LICENSE) 中的当前许可条款为准。
+
 ---
 
-NovelWriter 是一款开源、本地优先的**商业连载小说创作引擎、多角色有声书工坊与 AI 漫剧前置制片编译器**，同时提供 **Tauri 2 原生桌面端**（支持 `macOS Apple Silicon`、`macOS Intel`、`Windows MSI & EXE`）与 **Agent-First Python CLI（`nw`）**。
+NovelWriter 是一款源码可用、本地优先的**商业连载小说创作引擎、多角色有声书工坊与 AI 漫剧前置制片编译器**，同时提供 **Tauri 2 原生桌面端**（支持 `macOS Apple Silicon`、`macOS Intel`、`Windows MSI & EXE`）与 **Agent-First Python CLI（`nw`）**。
 
 针对普通大模型写小说常见的“AI 八股味、设定说明书、跨章吃书、千书一面”四大痛点，NovelWriter 贯彻一条核心架构铁律：
 
@@ -23,7 +26,7 @@ NovelWriter 是一款开源、本地优先的**商业连载小说创作引擎、
 
 ---
 
-## v0.4.0 重磅更新
+## v0.4.1 重磅更新
 
 - **⑤ 纯 `.mp3` 多角色有声读物工坊（Audiobook Studio）**
   - **完整原文一字不删模式（默认）& 60 秒精编试听切片**：确定性无损拆句器保证 100% 保留原著正文，智能区分旁白、角色对话、**内心独白/遗言念白**（近场空间分层）、**独立拟声词纯音效直替**（如 `咚。`）与**角色短反应微前置**（如 `她"啊"了一声`）。
@@ -164,6 +167,10 @@ cd desktop && npm run check && npm run build
 
 ---
 
-## 开源协议
+## 许可协议
 
-本项目基于 [MIT License](./LICENSE) 开源。
+本项目采用 **NovelWriter Studio Source-Available License**，完整条款见 [LICENSE](./LICENSE)。
+
+允许学习、研究、内部使用、修改和集成使用。禁止未经授权的套壳销售、白标分发、源码转售、商业再分发及将本项目作为同类产品进行商业化。本项目当前并非 OSI 定义下的开源项目；如需商业授权，请联系版权方。
+
+> ⭐ **开源计划：** 当本项目的 GitHub Stars 达到 **1,000（1k）** 时，项目自有代码将转用 **[MIT License（MIT 许可证）](https://opensource.org/license/mit)**，允许自由使用、修改、分发和商用，须保留版权声明和许可文本。在此之前，仍以 [LICENSE](./LICENSE) 中的当前许可条款为准。

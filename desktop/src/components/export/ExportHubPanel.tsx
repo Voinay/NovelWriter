@@ -9,6 +9,7 @@
 import React, { useState } from "react";
 
 import {
+  ExternalLink,
   FolderOpen,
   FolderOutput,
   PackageCheck,

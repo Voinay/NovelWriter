@@ -1,13 +1,7 @@
-/**
- * AudiobookLineRow.tsx —— 单句有声剧本精修行（光标拆分/插行/合并/删除、双语情绪模糊搜索、音效句首/句尾/纯音效与即时试听）。
- */
-
+/** 单句有声剧本精修行（光标拆分/插行/合并/删除、双语情绪模糊搜索、五档智能拟音、单句试听/重读与即时换章）。 */
 import React, { useRef } from "react";
-
 import { ArrowUpToLine, Check, Loader2, Play, Plus, RotateCcw, Scissors, Square, Trash2, X } from "lucide-react";
-
 import { EmotionTagPicker } from "./EmotionTagPicker";
-
 import type { AudiobookLine } from "../../types/audiobook";
 
 const CUE_OPTIONS = [
