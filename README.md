@@ -159,7 +159,7 @@ uv run pytest -q
 cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib
 cargo check --manifest-path desktop/src-tauri/Cargo.toml --bins
 
-# Desktop code standards (<= 350 lines/file, ESLint 0 warnings, TypeScript strict) & build
+# Desktop code standards (<= 360 lines/file, ESLint 0 warnings, TypeScript strict) & build
 cd desktop && npm run check && npm run build
 ```
 

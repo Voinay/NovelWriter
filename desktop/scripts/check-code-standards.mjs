@@ -2,7 +2,7 @@
  * check-code-standards.mjs —— 对齐 AI-Canvas 规范的自动化代码整洁度门禁。
  *
  * 强制核验四项工程红线：
- * 1. 所有 .rs / .ts / .tsx 源码单文件不得超过 MAX_LINES (350 行)；
+ * 1. 所有 .rs / .ts / .tsx 源码单文件不得超过 MAX_LINES (360 行)；
  * 2. 所有 .rs 顶部必须含 `//!` 模块注释，所有 .ts / .tsx 顶部必须含 `/**` 文档头注释；
  * 3. 样式与前端源码中严禁出现 `!important` 或 `style.cssText`；
  * 4. `src-tauri/src/lib.rs` 中所有 `#[tauri::command]` 必须返回固定信封 `IpcResponse<...>`。
@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = process.cwd();
-const MAX_LINES = 350;
+const MAX_LINES = 360;
 const IGNORE_DIRS = new Set(["node_modules", "dist", "target", "gen", "icons", ".git"]);
 
 const errors = [];

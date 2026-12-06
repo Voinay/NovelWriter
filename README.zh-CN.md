@@ -159,7 +159,7 @@ uv run pytest -q
 cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib
 cargo check --manifest-path desktop/src-tauri/Cargo.toml --bins
 
-# 桌面端代码规范门禁（全文件 <= 350 行、ESLint 零告警、TS 严格校验）与打包
+# 桌面端代码规范门禁（全文件 <= 360 行、ESLint 零告警、TS 严格校验）与打包
 cd desktop && npm run check && npm run build
 ```
 
