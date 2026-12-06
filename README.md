@@ -27,28 +27,43 @@ Unlike generic "prompt-wrapper" novel generators that suffer from AI clichés, e
 
 - **⑤ Multi-Character Audiobook Studio (Pure `.mp3` Pipeline)**
   - **Full Unabridged Novel Mode (Default) & 60s Teaser Mode**: Deterministic verbatim parser preserves 100% of every character in your chapter while cleanly splitting narration, dialogue, inner monologue (`内心独白`), standalone onomatopoeia SFX replacement (`咚。`), and character micro-reactions (`她"啊"了一声`).
-  - **4 TTS Engines Built-In**: **Fish Audio** (default, `$0` `s3-pro-free` + online Chinese voice dropdown + ID lookup + custom alias global favorites), **Volcengine Doubao Seed-TTS 3.0** (direct China access, zero proxy), **Alibaba DashScope Qwen TTS**, and **Custom OpenAI `/v1/audio/speech` Compatible TTS** (CosyVoice / IndexTTS / Kokoro / SiliconFlow).
-  - **LLM Semantic Casting Director + Global Saved Voices**: Automatically matches voices by genre, gender, age, persona, and sample lines while prioritizing your cross-project saved favorites (`⭐ 我的收藏音色`) with 1-click voice preview.
-  - **Interactive Script Polish & Anti-AI-Voice Mixing**: Cursor-based line splitting (`✂️ 拆分`), insert/merge/delete, per-line & chapter-wide speed control (`0.85x–1.25x`), 18-tag bilingual fuzzy-search emotion picker + custom tags, 1.5s silent auto-save, collapsible focus mode, subtle room-tone bed (no digital vacuum gaps), `-48dB` cutoff-safe silence trim, and optional 1-round Blind Audio QA (with 64kbps compression & retry).
-  - **Curated Foley SFX & One-Click BGM / Theme Song Import**: Manifest-driven Foley SFX engine (`sfx_library/manifest.json`) with top overview bar, inline 0-cost SFX preview, `句首 / 句尾 / 纯音效` placement, one-click custom SFX upload, and one-click BGM / theme song import into `bgm_library/`.
+  - **5 TTS Engines Built-In (Cloud + Local)**:
+    - **Local Breeze-TTS-2** *(bring your own local CLI/model directory or cross-platform HTTP service; no weights bundled, `$0` cloud cost)*: Official 3-mode pipeline — natural-language Casting-Director-Note **Voice Design** (`cfg_scale=4.0`), zero-drift **Pure Voice Clone** (`cfg_scale=1.0`) for locked narrator & character continuity, and gentle **Voice Direction** (`cfg_scale=1.6`) — automatically linked to ④ Voice Studio's locked `.wav` references (with default-on Narrator, parenthetical/short-name deduplication, and Breeze-native prompt sanitization).
+    - **Fish Audio** (`$0` `s3-pro-free` + online Chinese voice dropdown + ID lookup + custom alias global favorites), **Volcengine Doubao Seed-TTS 3.0** (direct China access, zero proxy), **Alibaba DashScope Qwen TTS**, and **Custom OpenAI `/v1/audio/speech` Compatible TTS** (CosyVoice / IndexTTS / Kokoro / SiliconFlow).
+  - **Per-Line Audition, Same-Voice Reroll & 0-TTS Chapter Splice**: Play any cached line (`▶ 听`), reroll a single line with the exact same locked voice and a fresh seed (`🔄 重读`), and splice the winner back into the full chapter `.mp3` (`✓ 替换进整章`) in seconds without re-synthesizing unchanged lines.
+  - **Interactive Script Polish & Natural-Pacing Mastering**: Cursor-based line splitting (`✂️ 拆分`), insert/merge/delete, per-line & chapter-wide speed control (`0.85x–1.25x`), 18-tag bilingual fuzzy-search emotion picker + custom tags, 1.5s silent auto-save, collapsible focus mode, intra-line long-period pause smoothing (`~0.32s`), layered inter-line pacing (`750ms` / `850ms` / `950ms`), subtle room-tone bed, `-48dB` cutoff-safe silence trim, and optional 1-round Blind Audio QA.
+  - **5-Mode Smart Foley SFX & One-Click BGM / Theme Song Import**: Manifest-driven Foley SFX engine (`sfx_library/manifest.json`) with top overview bar, inline 0-cost SFX preview, **5-mode alignment (`智能 / 句首 / 句中 / 句尾 / 纯音效`)** using character-ratio action-keyword anchoring with post-trim drift elimination, plus one-click custom SFX & BGM / theme song upload.
 - **Multi-Protocol 5-Role LLM Routing & Global Network Proxy**
   - Configure **Prose / Reasoning / Fast / Asset Review / Decision** independently across **4 native protocols** (`OpenAI Chat`, `OpenAI Responses`, `Anthropic Messages`, `Google Gemini Native`) with per-role thinking toggle (`off` / `auto` / `on`).
   - Unified **Global Proxy** with automatic domestic China bypass (`volces.com`, `aliyuncs.com`, `deepseek.com`, `localhost`), plus configurable **Projects Save Directory** (`projectsDir`).
-- **Native `AI-Canvas` Direct Sync & Refreshed Desktop Polish**
-  - Direct local project sync with [`AI-Canvas-tauri`](https://github.com/Tenney95/AI-Canvas-tauri) (`archive_v4` revision chain + recovery) alongside native `.aicanvas` / `.aicassets` bundle export.
+- **Native `AI-Canvas` Direct Sync, One-Click Launch & Rewrite Sync Guard**
+  - Direct local project sync with [`AI-Canvas-tauri`](https://github.com/Tenney95/AI-Canvas-tauri) (`archive_v4` revision chain + recovery), one-click **`Open AI Canvas`** launch & auto-focus, plus optional **Illustrated Audiobook Canvas** export (native `source-audio` node, finished `.mp3` audio track, and multi-outfit / multi-scene variants) inside `.aicanvas` / `.aicassets`.
+  - **Rewrite Sync Guard**: Editing or rewriting any chapter automatically marks stale archivist assets and rendered audiobooks for 1-click resync and flags added/removed cast members.
   - Brand-new NovelWriter Studio application icons and narrow-window adaptive header toolbar.
 
 ---
 
 ## Screenshots
 
-### 1. Collapsible Serial Reader & Audit Stage
+### 1. Collapsible Serial Reader & Audit Stage (`② Novel`)
 ![NovelWriter Studio Reader Stage](./docs/screenshots/reader-stage.png)
 
-### 2. 2×2 Premise Studio & 3-Tier High-Concept Cards
+### 2. 2×2 Premise Studio & 3-Tier High-Concept Cards (`① Premise`)
 ![NovelWriter Studio Premise Studio](./docs/screenshots/premise-studio.png)
 
-### 3. Unified Multi-Role LLM, Proxy & Audio Settings
+### 3. Multilingual Voice Studio & Local Breeze Reference Locking (`④ Assets · Voices`)
+![NovelWriter Studio Voice Studio](./docs/screenshots/voice-studio.png)
+
+### 4. Multi-Character Audiobook Studio — 5 TTS Engines & One-Click `.mp3` (`⑤ Audiobook`)
+![NovelWriter Studio Audiobook Studio](./docs/screenshots/audiobook-studio.png)
+
+### 5. Per-Line Audition / Reroll & 5-Mode Smart Foley SFX Editor (`⑤ Focus Mode`)
+![NovelWriter Studio Audiobook Editor](./docs/screenshots/audiobook-editor.png)
+
+### 6. Standalone Delivery & Native `AI-Canvas` Illustrated Audiobook Sync (`⑥ Export`)
+![NovelWriter Studio Export Hub](./docs/screenshots/export-hub.png)
+
+### 7. Unified Multi-Protocol 5-Role LLM, Audio TTS & Global Proxy Settings
 ![NovelWriter Studio LLM Settings](./docs/screenshots/llm-settings.png)
 
 ---
