@@ -133,7 +133,15 @@ export interface CharacterSheet {
   weapon_ids?: string[];
 }
 
-/** 16:9 四宫格场景与 180° 反打锚点卡。 */
+/** 同场景多状态变化（如昼夜/天气/剧情破坏前后，共享母场景空间结构锚点）。 */
+export interface SceneStateVariant {
+  variant_name: string;
+  time_of_day?: string;
+  atmosphere?: string;
+  state_prompt: string;
+}
+
+/** 16:9 四宫格场景与 180° 反打锚点卡（支持同场景多状态变化）。 */
 export interface SceneSheet {
   asset_id: string;
   name: string;
@@ -142,6 +150,7 @@ export interface SceneSheet {
   spatial_notes?: string;
   four_view_prompt: string;
   reverse_angle_prompt?: string;
+  state_variants?: SceneStateVariant[];
   aspect_ratio?: string;
 }
 
@@ -303,6 +312,7 @@ export interface AiCanvasExportOptions {
   bgmDirectionChoice: "A" | "B" | "AB";
   videoAspectRatio: "9:16" | "16:9";
   includeLocalVoiceClips: boolean;
+  includeIllustratedAudiobook?: boolean;
 }
 
 export interface ExportBundleReceipt {

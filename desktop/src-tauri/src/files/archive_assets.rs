@@ -17,6 +17,10 @@ use flate2::Compression;
 use tar::{Builder, Header};
 
 use crate::drama::voice_actions::MAX_AUDIO_UPLOAD_BYTES;
+use crate::files::archive_assets_ext::{
+    append_extra_voice_cards, build_voice_notes, extract_voice_transcript, find_matching_voice,
+    format_char_visual_notes, format_scene_visual_notes,
+};
 use crate::response::{AppError, AppResult};
 
 /// 待封入归档 `assets/media/` 的角色参考音频二进制块。
@@ -137,29 +141,23 @@ pub fn build_whitelisted_assets_and_media(
             let ptype = trunc(s.get("place_type").and_then(Value::as_str).unwrap_or("内景"), 40);
             let tod = trunc(s.get("time_of_day").and_then(Value::as_str).unwrap_or("夜晚"), 40);
             let spatial = trunc(s.get("spatial_notes").and_then(Value::as_str).unwrap_or(""), 500);
+            let scene_vnotes = format_scene_visual_notes(&spatial, s.get("state_variants"));
             scenes_out.push(json!({
-                "id": sid,
-                "kind": "scene",
-                "name": sname,
-                "key": format!("scene_{:03}", idx + 1),
+                "id": sid, "kind": "scene", "name": sname, "key": format!("scene_{:03}", idx + 1),
                 "summary": trunc(&format!("{sname}（{ptype}·{tod}）"), 400),
-                "visualNotes": trunc(&format!("正反打空间锚点：{spatial}"), 600),
+                "visualNotes": trunc(&scene_vnotes, 1600),
                 "importance": if idx < 6 { "main" } else { "supporting" },
-                "confirmed": true,
-                "createdAt": ts,
-                "updatedAt": ts,
-                "source": "ai",
-                "placeType": ptype,
-                "timeOfDay": tod,
-                "atmosphere": "电影级戏剧光影层次",
-                "spatialNotes": spatial,
-                "referenceImages": []
+                "confirmed": true, "createdAt": ts, "updatedAt": ts, "source": "ai",
+                "placeType": ptype, "timeOfDay": tod, "atmosphere": "电影级戏剧光影层次",
+                "spatialNotes": spatial, "referenceImages": []
             }));
         }
     }
 
     let voice_chars = voice_cast.get("characters").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut chars_out = Vec::new();
+    let mut exported_ids = std::collections::HashSet::new();
+    let mut exported_names = std::collections::HashSet::new();
     if let Some(chars) = styled_assets.get("character_sheets").and_then(Value::as_array) {
         for (idx, c) in chars.iter().enumerate() {
             let cid = c.get("asset_id").and_then(Value::as_str).unwrap_or("char-001").to_string();
@@ -174,47 +172,28 @@ pub fn build_whitelisted_assets_and_media(
                 .map(|a| a.iter().filter_map(Value::as_str).take(8).map(|x| trunc(x, 80)).collect())
                 .unwrap_or_default();
 
-            let matched_v = voice_chars.iter().find(|v| v.get("name").and_then(Value::as_str).map(str::trim) == Some(name));
-            let v_notes = matched_v
-                .and_then(|v| v.get("voice_design_prompt").or_else(|| v.get("voice_notes")))
-                .and_then(Value::as_str)
-                .map(voice_text)
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "吐字清晰贴合角色性格".into());
+            let matched_v = find_matching_voice(&voice_chars, &cid, name, &aliases);
+            let v_notes = build_voice_notes(matched_v, voice_text);
+            let char_vnotes = format_char_visual_notes(&appearance, &wardrobe, c.get("outfit_variants"));
+            exported_ids.insert(cid.clone());
+            exported_names.insert(name.to_string());
 
             let mut card = json!({
-                "id": cid,
-                "libraryOrder": idx,
-                "kind": "character",
-                "name": cname,
-                "key": format!("char_{:03}", idx + 1),
-                "aliases": aliases,
+                "id": cid, "libraryOrder": idx, "kind": "character", "name": cname,
+                "key": format!("char_{:03}", idx + 1), "aliases": aliases,
                 "summary": trunc(&format!("{role}。{appearance}"), 480),
-                "visualNotes": trunc(&format!("【外观】{appearance} 【默认常服】{wardrobe}"), 600),
-                "storyRole": role,
-                "importance": if idx < 4 { "main" } else { "supporting" },
-                "confirmed": true,
-                "createdAt": ts,
-                "updatedAt": ts,
-                "source": "ai",
-                "identity": role,
-                "ageBand": "青年",
+                "visualNotes": trunc(&char_vnotes, 1600),
+                "storyRole": role, "importance": if idx < 4 { "main" } else { "supporting" },
+                "confirmed": true, "createdAt": ts, "updatedAt": ts, "source": "ai",
+                "identity": role, "ageBand": "青年",
                 "gender": if v_notes.contains("女") || role.contains("女主") { "女" } else { "男" },
-                "personality": appearance,
-                "wardrobeDefault": wardrobe,
-                "voiceNotes": v_notes,
-                "relationships": [],
-                "referenceImages": [],
-                "voiceClips": [],
-                "refmods": [],
+                "personality": appearance, "wardrobeDefault": wardrobe, "voiceNotes": v_notes,
+                "relationships": [], "referenceImages": [], "voiceClips": [], "refmods": [],
                 "actions": [{
-                    "id": format!("act-{cid}-sig"),
-                    "category": "interacting",
+                    "id": format!("act-{cid}-sig"), "category": "interacting",
                     "name": format!("{cname}·招牌动作").trim(),
                     "prompt": trunc(&format!("{cname}（{wardrobe}）展现标志性动作神态"), 200),
-                    "media": [],
-                    "createdAt": ts,
-                    "updatedAt": ts
+                    "media": [], "createdAt": ts, "updatedAt": ts
                 }]
             });
 
@@ -246,9 +225,10 @@ pub fn build_whitelisted_assets_and_media(
                 let mid = format!("media-voice-{cid}");
                 let rel_media_path = format!("media/{mid}.{ext}");
                 let clip_id = format!("clip-{cid}-ref");
+                let transcript = extract_voice_transcript(matched_v, voice_text);
                 let mut clip = json!({
                     "id": clip_id, "kind": "timbre", "label": format!("{cname}·参考声纹"),
-                    "audioUrl": format!("aicasset-media:{mid}"), "transcript": "角色参考干声",
+                    "audioUrl": format!("aicasset-media:{mid}"), "transcript": transcript,
                     "createdAt": ts, "updatedAt": ts
                 });
                 if let Some(duration) = reference.get("duration_sec").and_then(Value::as_f64).filter(|duration| *duration > 0.0) {
@@ -267,6 +247,10 @@ pub fn build_whitelisted_assets_and_media(
             chars_out.push(card);
         }
     }
+    append_extra_voice_cards(
+        proj_dir, &voice_chars, &exported_ids, &exported_names, include_voice_media, ts,
+        &mut chars_out, &mut media_blobs, read_bound_voice, voice_text, trunc,
+    );
 
     let mut flat_transfer_assets = Vec::with_capacity(props_out.len() + scenes_out.len() + chars_out.len());
     flat_transfer_assets.extend(props_out.iter().cloned());

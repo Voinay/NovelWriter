@@ -14,7 +14,7 @@ import {
 import { useStudioStore } from "../../store/useStudioStore";
 
 import { SavedVoiceQuickDrawer } from "./SavedVoiceQuickDrawer";
-import { syncMissingAudiobookSpeakers } from "./syncCastToVoiceStudio";
+import { findMatchingVoiceEntry, syncMissingAudiobookSpeakers } from "./syncCastToVoiceStudio";
 
 import type {
   AudioTtsProvider,
@@ -203,8 +203,10 @@ export const AudiobookCastBar: React.FC<AudiobookCastBarProps> = ({
               </div>
 
               {provider === "breeze" ? (() => {
-                const assetEntry = activeDetail?.voiceCast?.characters?.find(
-                  (c) => c.name === ch.name || (ch.role === "narrator" && (c.is_narrator || c.name === "旁白")),
+                const assetEntry = findMatchingVoiceEntry(
+                  activeDetail?.voiceCast?.characters,
+                  ch.name,
+                  ch.role === "narrator",
                 );
                 const lockedRef = assetEntry?.local_reference_audio;
                 return (

@@ -14,6 +14,7 @@ use crate::audiobook::breeze_local::{
     breeze_design_voice_wav, breeze_synthesize_line_mp3, probe_breeze_status,
     tags_to_breeze_instruct,
 };
+use crate::audiobook::tts_clients::probe_duration_ms;
 use crate::drama::normalizer::{normalize_styled_assets, normalize_voice_cast};
 use crate::drama::normalizer_audio::ensure_voice_prompt_gender;
 use crate::drama::voice_actions::VoicePreviewResult;
@@ -188,14 +189,24 @@ pub fn breeze_lock_reference_audio_cmd(
                         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
                         .collect();
                     let target_name = format!("{safe_id}_breeze_ref.{ext}");
-                    fs::write(voices_dir.join(&target_name), &bytes).map_err(|e| AppError::io(e.to_string()))?;
+                    let saved_path = voices_dir.join(&target_name);
+                    fs::write(&saved_path, &bytes).map_err(|e| AppError::io(e.to_string()))?;
+                    let _ = fs::remove_file(saved_path.with_extension("breeze_clean_24k.wav"));
+                    let dur_sec = probe_duration_ms(&saved_path)
+                        .ok()
+                        .map(|ms| ((ms as f64) / 10.0).round() / 100.0)
+                        .filter(|d| *d > 0.0);
                     item["voice_design_prompt"] = json!(design_prompt.trim());
-                    item["local_reference_audio"] = json!({
+                    let mut ref_meta = json!({
                         "file_name": target_name,
                         "rel_path": format!("drama/voices/{target_name}"),
                         "mime_type": mime,
                         "size_bytes": bytes.len()
                     });
+                    if let Some(sec) = dur_sec {
+                        ref_meta["duration_sec"] = json!(sec);
+                    }
+                    item["local_reference_audio"] = ref_meta;
                     let clean_ref_txt = strip_stage_directions(&preview_text);
                     if !clean_ref_txt.is_empty() {
                         item["voice_samples"]["primary_timbre"]["transcript"] = json!(clean_ref_txt);
@@ -238,6 +249,7 @@ pub fn breeze_clear_reference_audio_cmd(
                             let target = proj_dir.join(rel);
                             let _ = fs::remove_file(&target);
                             let _ = fs::remove_file(target.with_extension("breeze_24k.wav"));
+                            let _ = fs::remove_file(target.with_extension("breeze_clean_24k.wav"));
                         }
                     }
                     if let Some(obj) = item.as_object_mut() {
@@ -291,9 +303,10 @@ pub async fn breeze_preview_character_voice_cmd(
             None => (None, "", "中文·普通话", ""),
         };
         let ref_text = strip_stage_directions(ref_text_raw);
-        let instruct = tags_to_breeze_instruct(&character_name, &[], dialect, false, prompt);
+        let has_ref = ref_path.is_some() && !ref_text.is_empty();
+        let instruct = tags_to_breeze_instruct(&character_name, &[], dialect, false, prompt, has_ref);
         let tmp_mp3 = proj_dir.join("drama").join("voices").join("_breeze_preview.mp3");
-        breeze_synthesize_line_mp3(&cfg, ref_path, &ref_text, &instruct, &sample, 42, &tmp_mp3).await?;
+        breeze_synthesize_line_mp3(&cfg, ref_path, &ref_text, &instruct, &sample, 42, false, &tmp_mp3).await?;
         let bytes = fs::read(&tmp_mp3).map_err(|e| AppError::io(e.to_string()))?;
         let _ = fs::remove_file(&tmp_mp3);
         let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);

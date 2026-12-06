@@ -10,6 +10,9 @@ use std::collections::{hash_map::Entry, HashMap, HashSet};
 
 use crate::drama::shotlist_compiler::sha256_hex;
 use crate::files::archive_assets::BuiltDramaAssets;
+use crate::files::archive_audiobook::{
+    build_illustrated_audiobook_canvas, build_variant_setup_nodes, AudiobookExportChapter,
+};
 use crate::files::archive_nodes::{build_episode_canvas, AiCanvasExportOptions};
 use crate::files::archive_v4_canonical::{build_exchange_bundle_v2, V4FileEntry};
 use crate::files::story_graph::{build_episode_roster_and_creative, build_valid_story_graph};
@@ -89,22 +92,12 @@ fn build_cast_setup_row_for_ep1(styled_assets: &Value) -> Vec<Value> {
             let prompt = item.get("primary_sheet_prompt").and_then(Value::as_str).unwrap_or("");
             let ratio = item.get("aspect_ratio").and_then(Value::as_str).unwrap_or("4:5");
             out.push(json!({
-                "id": format!("node-ep1-cast-setup-{:02}", idx + 1),
-                "type": "ai-image",
+                "id": format!("node-ep1-cast-setup-{:02}", idx + 1), "type": "ai-image",
                 "position": { "x": 80 + (idx as i32) * 360, "y": -480 },
                 "data": {
-                    "type": "ai-image",
-                    "displayId": 100 + (idx as u32),
-                    "label": format!("【角色定妆】{name}"),
-                    "role": "generator",
-                    "status": "idle",
-                    "dramaAssetId": id,
-                    "dramaAssetKind": "character",
-                    "aspectRatio": ratio,
-                    "imageSize": "2K",
-                    "prompt": prompt,
-                    "nodeWidth": 320,
-                    "nodeHeight": 400
+                    "type": "ai-image", "displayId": 100 + (idx as u32), "label": format!("【角色定妆】{name}"),
+                    "role": "generator", "status": "idle", "dramaAssetId": id, "dramaAssetKind": "character",
+                    "aspectRatio": ratio, "imageSize": "2K", "prompt": prompt, "nodeWidth": 320, "nodeHeight": 400
                 }
             }));
         }
@@ -121,6 +114,7 @@ pub(super) fn build_v4_project_package(
     styled: &Value,
     drama_pack: &Value,
     music_pack: Option<&Value>,
+    audiobook_chapters: &[AudiobookExportChapter],
     built_assets: &BuiltDramaAssets,
     opts: &AiCanvasExportOptions,
     ts: u64,
@@ -207,6 +201,7 @@ pub(super) fn build_v4_project_package(
         let (mut ep_nodes, ep_edges) = build_episode_canvas(ep, &ep_id, music_pack, ep_num, opts);
         if idx == 0 {
             let mut setup_nodes = build_cast_setup_row_for_ep1(styled);
+            setup_nodes.extend(build_variant_setup_nodes(styled));
             setup_nodes.extend(ep_nodes);
             ep_nodes = setup_nodes;
         }
@@ -251,44 +246,70 @@ pub(super) fn build_v4_project_package(
         sg_ep_tuples.push((ep_id, ep_num, ep_title, ep_outline, script));
     }
 
+    // 方案 A：附带「带图有声读物」画布（共享完全一致的角色、场景与声纹资产，并内嵌成品 MP3）
+    for ab in audiobook_chapters {
+        if let (Some(rel), Some(bytes)) = (ab.audio_rel_path.as_deref(), ab.audio_bytes.as_ref()) {
+            register_file(rel, bytes.clone(), "mp3", "audio");
+        }
+        let ep_id = format!("ep-ab-{:03}", ab.chapter_num);
+        let canvas_id = format!("canvas-ep-ab-{:03}", ab.chapter_num);
+        let order_rank = v4_episodes.len();
+        let display_no = (order_rank + 1) as u32;
+        let (ab_nodes, ab_edges, ab_text) = build_illustrated_audiobook_canvas(ab, &clean_lib, &ep_id, opts);
+        let ab_fname = format!("AB_CH{:03}.txt", ab.chapter_num);
+        let rel_script = format!("manuscripts/{ab_fname}");
+        register_file(&rel_script, format!("{ab_text}\n").into_bytes(), "txt", "file");
+        let (raw_roster, creative) = build_episode_roster_and_creative(
+            display_no, &ab.title, "带图有声读物章节（与短剧共享角色/场景/音色）", &ab_text, 180, &clean_lib, context.content_time,
+        );
+        v4_episodes.push(json!({
+            "id": ep_id, "projectId": series_id, "canvasId": canvas_id,
+            "name": format!("带图有声·第{}章 {}", ab.chapter_num, ab.title),
+            "orderRank": order_rank, "displayNo": display_no,
+            "settingsPolicy": { "mode": "inherit", "overrides": {} }
+        }));
+        v4_canvases.push(json!({
+            "id": canvas_id, "projectId": series_id, "episodeId": ep_id,
+            "storageRootRef": "shared", "revisionScope": "project",
+            "nodes": sanitize_for_v4(&Value::Array(ab_nodes), &valid_assets, &drama_re),
+            "edges": sanitize_for_v4(&Value::Array(ab_edges), &valid_assets, &drama_re),
+            "groups": []
+        }));
+        v4_ep_contents.push(json!({
+            "episodeId": ep_id,
+            "data": {
+                "storageRootRef": "shared",
+                "outline": "带图有声读物（与短剧共享角色造型、场景锚点与音色参考）",
+                "script": sanitize_for_v4(&json!(ab_text), &valid_assets, &drama_re),
+                "scriptFile": { "fileName": ab_fname, "relativePath": rel_script, "digest": sha256_hex(&format!("{ab_text}\n")), "sourceName": ab_fname },
+                "creative": sanitize_for_v4(&creative, &valid_assets, &drama_re),
+                "assetRoster": sanitize_for_v4(&raw_roster, &valid_assets, &drama_re)
+            }
+        }));
+    }
+
     let story_graph = build_valid_story_graph(series_id, &clean_lib, &sg_ep_tuples);
     let visual_style = styled.get("visual_style_anchor").and_then(Value::as_str).unwrap_or("高质感电影光影");
 
     let v4_project = json!({
-        "id": series_id,
-        "name": series_title,
-        "kind": "series",
+        "id": series_id, "name": series_title, "kind": "series",
         "storageRoots": [{ "id": "shared", "role": "shared" }],
         "defaultSettings": {
-            "visualStyle": {
-                "styleId": "custom",
-                "styleName": "NovelWriter 锁定剧集母风格",
-                "prompt": visual_style,
-                "locked": true
-            },
+            "visualStyle": { "styleId": "custom", "styleName": "NovelWriter 锁定剧集母风格", "prompt": visual_style, "locked": true },
             "modelAutoRouting": true,
             "generation": {
-                "imageAspectRatio": "4:5",
-                "imageSize": "2K",
-                "videoAspectRatio": opts.video_aspect_ratio,
-                "videoResolution": "1080p",
-                "videoDuration": 15
+                "imageAspectRatio": "4:5", "imageSize": "2K",
+                "videoAspectRatio": opts.video_aspect_ratio, "videoResolution": "1080p", "videoDuration": 15
             }
         }
     });
-
     let v4_contents = json!({
         "project": {
             "projectId": series_id,
             "data": {
-                "originalWork": {
-                    "fileName": "原文.txt",
-                    "relativePath": "manuscripts/原文.txt",
-                    "addedAt": context.content_time
-                },
+                "originalWork": { "fileName": "原文.txt", "relativePath": "manuscripts/原文.txt", "addedAt": context.content_time },
                 "script": sanitize_for_v4(&json!(combined_scripts.join("\n\n====================\n\n")), &valid_assets, &drama_re),
-                "storyGraph": story_graph,
-                "dramaAssets": clean_lib
+                "storyGraph": story_graph, "dramaAssets": clean_lib
             }
         },
         "episodes": v4_ep_contents
@@ -296,29 +317,17 @@ pub(super) fn build_v4_project_package(
 
     let media_vec: Vec<Value> = media_by_id.into_values().collect();
     let mut exchange = history::extend(build_exchange_bundle_v2(
-        &package_id,
-        context.lineage_id,
-        &v4_project,
-        &v4_episodes,
-        &v4_canvases,
-        &v4_contents,
-        media_vec,
-        &v4_files,
+        &package_id, context.lineage_id, &v4_project, &v4_episodes, &v4_canvases, &v4_contents, media_vec, &v4_files,
     ), context.previous_exchange)?;
     let package_id = format!("pkg-{}-{ts}", exchange["head"]["revisionId"].as_str().expect("已校验的修订编号"));
     exchange["packageId"] = json!(package_id);
 
-    let episodes_val = json!(v4_episodes);
-    let canvases_val = json!(v4_canvases);
+    let (episodes_val, canvases_val) = (json!(v4_episodes), json!(v4_canvases));
     let raw_pairs = [
-        ("project.json", &v4_project),
-        ("episodes.json", &episodes_val),
-        ("canvases.json", &canvases_val),
-        ("contents.json", &v4_contents),
-        ("exchange.json", &exchange),
+        ("project.json", &v4_project), ("episodes.json", &episodes_val), ("canvases.json", &canvases_val),
+        ("contents.json", &v4_contents), ("exchange.json", &exchange),
     ];
-    let mut body_entries = Vec::new();
-    let mut manifest_entries = Vec::new();
+    let (mut body_entries, mut manifest_entries) = (Vec::new(), Vec::new());
     for (p, val) in raw_pairs {
         let bytes = serde_json::to_vec(val).map_err(|err| AppError::archive(err.to_string()))?;
         manifest_entries.push(json!({ "path": p, "bytes": bytes.len(), "sha256": format!("{:x}", Sha256::digest(&bytes)) }));

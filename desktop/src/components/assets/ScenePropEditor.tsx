@@ -149,6 +149,76 @@ export const ScenePropEditor: React.FC = () => {
                 onChange={(e) => updateScene(idx, { four_view_prompt: e.target.value })}
                 className="ui-textarea text-xs"
               />
+              <div className="pt-2 border-t border-[var(--studio-border)] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[var(--studio-text-secondary)]">
+                    同场景多状态变化 ({sc.state_variants?.length ?? 0}) · 共享空间格局
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateScene(idx, {
+                        state_variants: [
+                          ...(sc.state_variants ?? []),
+                          { variant_name: "深夜断电版", time_of_day: "深夜", state_prompt: "保持房间户型与家具摆位不变，灯光熄灭仅留窗外冷月光..." },
+                        ],
+                      })
+                    }
+                    className="ui-btn py-0.5 px-2 text-[11px]"
+                  >
+                    <Plus className="w-3 h-3" /> 新增变化
+                  </button>
+                </div>
+                {(sc.state_variants ?? []).map((sv, sidx) => (
+                  <div key={sidx} className="flex items-center gap-1.5 bg-[var(--studio-elevated)] p-1.5 rounded">
+                    <input
+                      value={sv.variant_name}
+                      onChange={(e) => {
+                        const next = (sc.state_variants ?? []).map((x, j) =>
+                          j === sidx ? { ...x, variant_name: e.target.value } : x,
+                        );
+                        updateScene(idx, { state_variants: next });
+                      }}
+                      placeholder="状态名"
+                      className="ui-input py-0.5 text-xs w-24 shrink-0"
+                    />
+                    <input
+                      value={sv.time_of_day ?? ""}
+                      onChange={(e) => {
+                        const next = (sc.state_variants ?? []).map((x, j) =>
+                          j === sidx ? { ...x, time_of_day: e.target.value } : x,
+                        );
+                        updateScene(idx, { state_variants: next });
+                      }}
+                      placeholder="昼/夜"
+                      className="ui-input py-0.5 text-xs w-16 shrink-0"
+                    />
+                    <input
+                      value={sv.state_prompt}
+                      onChange={(e) => {
+                        const next = (sc.state_variants ?? []).map((x, j) =>
+                          j === sidx ? { ...x, state_prompt: e.target.value } : x,
+                        );
+                        updateScene(idx, { state_variants: next });
+                      }}
+                      placeholder="光线/天气/陈设变化细节..."
+                      className="ui-input py-0.5 text-xs flex-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateScene(idx, {
+                          state_variants: (sc.state_variants ?? []).filter((_, j) => j !== sidx),
+                        })
+                      }
+                      className="ui-btn ui-btn--ghost p-1"
+                      title="移除此场景变化"
+                    >
+                      <Trash2 className="w-3 h-3 text-[var(--studio-danger)]" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           ))}
         </div>

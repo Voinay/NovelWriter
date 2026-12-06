@@ -7,15 +7,18 @@ use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::audiobook::casting_director::fetch_fish_voice_candidates;
 use crate::audiobook::catalog::build_catalog_view;
+use crate::audiobook::line_ops::{
+    read_single_line_audio_uri, reroll_single_line_audio, SingleLineAudioResult,
+};
 use crate::audiobook::pipeline::{
     clip_cache_name, compile_and_save_script, list_project_audiobooks, load_episode_workspace,
     read_audiobook_mp3_data_uri, render_chapter_audiobook, save_episode_workspace,
 };
 use crate::audiobook::tts_clients::synthesize_line;
 use crate::audiobook::{
-    AudiobookCatalogView, AudiobookEpisodeSummary, AudiobookMixConfig, AudiobookRenderReceipt,
-    AudiobookRenderRequest, AudiobookScript, AudiobookWorkspaceBundle, FishVoiceOption,
-    VoiceCastEntry,
+    AudiobookCatalogView, AudiobookEpisodeSummary, AudiobookLine, AudiobookMixConfig,
+    AudiobookRenderReceipt, AudiobookRenderRequest, AudiobookScript, AudiobookWorkspaceBundle,
+    FishVoiceOption, VoiceCastEntry,
 };
 use crate::novel::llm::emit_progress;
 use crate::response::{AppError, IpcResponse};
@@ -276,4 +279,48 @@ pub async fn preview_audiobook_voice_cmd(
         }
         Err(e) => Ok(IpcResponse::err(AppError::io(format!("读取试听音频失败: {e}")))),
     }
+}
+
+/// 读取有声剧本中指定单句的本地缓存音频（供单行即时回放试听）。
+#[tauri::command]
+pub fn read_audiobook_line_audio_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    chapter_num: u32,
+    line_index: usize,
+    provider: String,
+    fish_model: Option<String>,
+) -> IpcResponse<SingleLineAudioResult> {
+    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
+        read_single_line_audio_uri(&state.root(), &slug, chapter_num, line_index, &provider, fish_model.as_deref())
+    }))
+}
+
+/// 不换音色、换新随机种子单句重读并覆盖本地缓存；`remix_chapter`/`remix_only` 可零额外配音快速复混替换进整章 `.mp3`。
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn reroll_audiobook_line_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    chapter_num: u32,
+    line_index: usize,
+    updated_line: Option<AudiobookLine>,
+    provider: String,
+    fish_model: Option<String>,
+    proxy_override: Option<String>,
+    seed: Option<u32>,
+    remix_chapter: bool,
+    remix_only: Option<bool>,
+) -> Result<IpcResponse<SingleLineAudioResult>, String> {
+    if let Err(e) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(e));
+    }
+    let root = state.root();
+    let res = reroll_single_line_audio(
+        &root, &slug, chapter_num, line_index, updated_line, &provider,
+        fish_model.as_deref(), proxy_override.as_deref(), seed, remix_chapter, remix_only.unwrap_or(false),
+    ).await;
+    Ok(IpcResponse::from_result(res))
 }

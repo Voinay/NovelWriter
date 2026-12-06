@@ -7,6 +7,31 @@ import { saveVoiceCast } from "../../services/studioService";
 import type { CharacterVoiceEntry, ProjectDetail } from "../../types";
 import type { AudiobookCharacter, AudiobookLine } from "../../types/audiobook";
 
+/** 剥离角色名末尾括号注释（如「参会长（老海参）」→「参会长」），确保全称与简称互通匹配。 */
+export function stripCharacterNameParen(name: string): string {
+  const trimmed = name.trim();
+  const base = trimmed.split(/[（(]/)[0]?.trim();
+  return base || trimmed;
+}
+
+/** 在 ④ 音色库角色列表中按全名、去括号简称或旁白身份查找对应角色条目。 */
+export function findMatchingVoiceEntry(
+  entries: CharacterVoiceEntry[] | undefined,
+  speakerName: string,
+  isNarratorRole = false,
+): CharacterVoiceEntry | undefined {
+  if (!entries || entries.length === 0) return undefined;
+  const clean = speakerName.trim();
+  const base = stripCharacterNameParen(clean);
+  return (
+    entries.find((c) => c.name.trim() === clean) ??
+    entries.find((c) => stripCharacterNameParen(c.name) === base) ??
+    (isNarratorRole || clean === "旁白"
+      ? entries.find((c) => c.is_narrator || c.name.trim() === "旁白")
+      : undefined)
+  );
+}
+
 /** 检测并补建有声剧本中缺失于 ④ 角色音色面板的说话角色，返回新增角色名列表。 */
 export async function syncMissingAudiobookSpeakers(
   detail: ProjectDetail,
@@ -16,20 +41,30 @@ export async function syncMissingAudiobookSpeakers(
 ): Promise<string[]> {
   const existing = detail.voiceCast?.characters ?? [];
   const existingNames = new Set(existing.map((c) => c.name.trim()));
+  const existingBases = new Set(existing.map((c) => stripCharacterNameParen(c.name)));
+  for (const sheet of detail.styledAssets?.character_sheets ?? []) {
+    const base = stripCharacterNameParen(sheet.name);
+    if (base) existingBases.add(base);
+    for (const al of sheet.aliases ?? []) {
+      if (al.trim()) existingNames.add(al.trim());
+    }
+  }
   const missing: CharacterVoiceEntry[] = [];
 
   for (const ch of characters) {
     const name = ch.name.trim();
-    if (!name || existingNames.has(name)) continue;
+    const base = stripCharacterNameParen(name);
+    if (!name || existingNames.has(name) || existingBases.has(base)) continue;
     if (ch.role === "narrator" || name === "旁白") continue;
 
     const isFemale = ch.gender === "female";
-    const genderLabel = isFemale ? "女声" : "男声";
     const sample =
       lines.find((l) => l.speaker === name && !l.sfxOnly && l.text.trim().length >= 4)?.text.trim() ??
       `你好，我是${name}，这段用来定一下我的声音质感。`;
-    const persona = ch.persona?.trim() || "自然口语声线，吐字清晰贴合人物身份";
     const cid = `char-ab-${existing.length + missing.length + 1}`;
+    const designPrompt = isFemale
+      ? "一位声音清脆明亮的年轻女性，使用标准普通话，语速轻快，语气自然亲切。"
+      : "一位声音清晰沉稳的年轻男性，使用标准普通话，语速适中，语气自然真诚。";
 
     missing.push({
       character_id: cid,
@@ -39,7 +74,7 @@ export async function syncMissingAudiobookSpeakers(
       voice_only: true,
       dialect_tag: "中文·普通话",
       language_or_dialect: "中文·普通话",
-      voice_design_prompt: `${genderLabel}，${persona}`,
+      voice_design_prompt: designPrompt,
       doubao_tts_2_0: {
         voice_id: isFemale
           ? "zh_female_shuangkuaisisi_emo_v2_mars_bigtts"

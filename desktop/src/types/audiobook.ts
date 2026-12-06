@@ -161,11 +161,21 @@ export interface AudiobookLine {
   tags: string[];
   bgmCue: "normal" | "climax_mute" | "scene_break_silence" | "ending_return" | string;
   sfxCue?: string;
-  sfxPosition?: "start" | "end" | string;
+  sfxPosition?: "auto" | "start" | "middle" | "end" | string;
+  sfxAnchor?: string;
   sfxOnly?: boolean;
   innerThought?: boolean;
   speed?: number;
   gapAfterMs: number;
+}
+
+export interface SingleLineAudioResult {
+  lineIndex: number;
+  audioDataUrl: string;
+  durationMs: number;
+  seedUsed: number;
+  remixedOutputMp3?: string | null;
+  remixedDurationSec?: number | null;
 }
 
 export interface VoiceCastEntry {

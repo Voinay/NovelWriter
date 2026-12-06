@@ -240,9 +240,9 @@ def compile_voice_cast(
             "你是资深动画与短剧配音导演（精通字节火山引擎 Doubao TTS 2.0 与 MiniMax Speech 2.8 声音指导）。\n"
             "请从下方给定的【官方真实音色 ID 白名单】中，为每位角色（含会说话的家具/器灵）选配最贴脸的字节 `doubao_voice_id` 与 MiniMax `minimax_voice_id`，"
             "并撰写该角色的：\n"
-            "1. `voice_design_prompt`（用于 MiniMax 音色捏脸的声学颗粒度描述：年龄、性别、共鸣位置、口音特色、基准语速）；\n"
+            "1. `voice_design_prompt`（20~42 字 Breeze-TTS-2 自然选角句：如「一位声音清脆明亮的年轻女性，使用标准普通话，语速轻快，语气亲切自然。」；全用正面听感形容词，严禁否定词、棚录术语、剧情梗、引号台词或双重冲突情绪）；\n"
             "2. `singing_vocal_tags`（英文逗号标签，供角色主题曲演唱绑定声线质感）；\n"
-            "3. `primary_timbre_line`（1 句 18~28 字最具该角色辨识度与口头禅的基准干声试音台词）；\n"
+            "3. `primary_timbre_line`（1 句 18~28 字角色直接开口说出的纯口语试音台词，严禁写话术总结、设定说明或括号动作）；\n"
             "4. `emotion_samples`（3 档核心情绪台词：常态算账/冷幽默、惊恐破音/急促、爆发怒怼/镇场，每条含 `label`、`minimax_emotion`、`vocal_bracket` 物理发声括号、`transcript`）。\n\n"
             f"【字节 Doubao TTS 2.0 可选音色库】：\n{json.dumps(DOUBAO_TTS_2_CATALOG, ensure_ascii=False)}\n\n"
             f"【MiniMax Speech 2.8 可选音色库】：\n{json.dumps(MINIMAX_SPEECH_28_CATALOG, ensure_ascii=False)}\n\n"
@@ -302,10 +302,15 @@ def compile_voice_cast(
         gender = str(picked.get("gender") or ("女" if db_meta["gender"] == "f" else "男"))
         age_band = str(picked.get("age_band") or "青年")
         dialect = str(picked.get("dialect_tag") or db_meta["dialect"])
-        design_prompt = str(
-            picked.get("voice_design_prompt")
-            or f"{age_band}{gender}声，{dialect}，{str(ch.get('speech_style') or ch.get('vivid_traits') or '')[:80]}"
-        )
+        raw_design = str(picked.get("voice_design_prompt") or "").strip()
+        if not raw_design or any(k in raw_design for k in ("话术", "吐槽", "批注体", "口头禅", "不说话", "触手拼字")):
+            clean_dialect = "使用标准普通话" if "普通话" in dialect else f"带有{dialect}口音"
+            if gender == "女":
+                design_prompt = f"一位声音清脆明亮的年轻女性，{clean_dialect}，语速轻快，语气自然亲切。"
+            else:
+                design_prompt = f"一位声音清晰沉稳的年轻男性，{clean_dialect}，语速适中，语气自然真诚。"
+        else:
+            design_prompt = raw_design
         singing_tags = str(
             picked.get("singing_vocal_tags")
             or ("clear expressive Mandarin female vocal, crisp diction" if gender == "女" else "vivid Mandarin male storytelling vocal, natural chest tone")
@@ -317,10 +322,11 @@ def compile_voice_cast(
             f"声线特征：{design_prompt[:140]}"
         )
 
-        primary_line = str(
-            picked.get("primary_timbre_line")
-            or str(ch.get("speech_style") or f"我是{name}，这事儿咱得先把账算明白。")[:42]
-        )
+        raw_primary = str(picked.get("primary_timbre_line") or "").strip()
+        if not raw_primary or any(k in raw_primary for k in ("话术", "吐槽", "批注体", "口头禅", "不说话", "触手拼字")):
+            primary_line = f"这事咱们先不急，把来龙去脉理清楚，该怎么算就怎么算。"
+        else:
+            primary_line = raw_primary
         raw_emos = picked.get("emotion_samples") if isinstance(picked.get("emotion_samples"), list) else []
         if len(raw_emos) < 3:
             raw_emos = [

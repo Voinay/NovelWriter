@@ -80,6 +80,7 @@ pub fn normalize_styled_assets(
                     "spatial_notes": anchor,
                     "four_view_prompt": format!("16:9四宫格场景设定图（无人物），{name}，{anchor}"),
                     "reverse_angle_prompt": format!("180度反打立面视角，{name}，{anchor}"),
+                    "state_variants": [],
                     "aspect_ratio": "16:9"
                 })
             })
@@ -149,6 +150,7 @@ pub fn normalize_styled_assets(
                 "spatial_notes": s.get("spatial_notes").or_else(|| s.get("environment")).and_then(Value::as_str).unwrap_or(""),
                 "four_view_prompt": s.get("four_view_prompt").or_else(|| s.get("prompt")).and_then(Value::as_str).unwrap_or(""),
                 "reverse_angle_prompt": s.get("reverse_angle_prompt").or_else(|| s.get("reverse_angle_anchor")).and_then(Value::as_str).unwrap_or(""),
+                "state_variants": s.get("state_variants").cloned().unwrap_or_else(|| json!([])),
                 "aspect_ratio": "16:9"
             })).collect();
         doc["scene_sheets"] = json!(mapped);
@@ -172,6 +174,14 @@ pub fn normalize_styled_assets(
                 })
             }).collect();
         doc["prop_sheets"] = json!(mapped);
+    }
+
+    if let Some(scenes) = doc.get_mut("scene_sheets").and_then(Value::as_array_mut) {
+        for s in scenes.iter_mut() {
+            if s.get("state_variants").is_none() {
+                s["state_variants"] = json!([]);
+            }
+        }
     }
 
     if let Some(props) = doc.get_mut("prop_sheets").and_then(Value::as_array_mut) {

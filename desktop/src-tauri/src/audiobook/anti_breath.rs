@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::audiobook::catalog::load_presets;
+use crate::audiobook::sfx_matcher::{normalize_sfx_position, pick_clause_for_sfx};
 use crate::audiobook::{AudiobookCharacter, AudiobookLine, AudiobookScript};
 
 pub fn is_narrator(speaker: &str) -> bool {
@@ -181,21 +182,36 @@ pub fn format_tts_text(plain_text: &str, tags: &[String], provider: &str, speake
     format!("{} {}", mapped.join(" "), clean)
 }
 
-/// 对有声剧本执行去重呼吸与自然连贯硬化，并自动剔除全章 0 台词龙套角色。
+pub fn looks_like_third_person_narration(speaker: &str, text: &str) -> bool {
+    if is_narrator(speaker) { return false; }
+    let trimmed = text.trim();
+    let chars = spoken_char_count(trimmed);
+    let third_cues = [
+        "他把", "她把", "他低头", "她低头", "他抬头", "她抬头", "他转身", "她转身",
+        "他开始", "她开始", "他攥", "她攥", "他看了", "她看了", "他伸手", "她伸手",
+        "他站", "她站", "他走", "她走", "他坐", "她坐", "他深呼吸", "她深呼吸",
+        "他决定", "她决定", "他认了", "她认了",
+    ];
+    let named_cues = [
+        format!("{speaker}把"), format!("{speaker}低头"), format!("{speaker}抬头"),
+        format!("{speaker}转身"), format!("{speaker}攥"), format!("{speaker}伸手"),
+        format!("{speaker}深呼吸"), format!("{speaker}看"),
+    ];
+    if third_cues.iter().any(|c| trimmed.contains(c)) || named_cues.iter().any(|c| trimmed.contains(c)) {
+        return true;
+    }
+    if !trimmed.contains('我') && (trimmed.starts_with('他') || trimmed.starts_with('她') || trimmed.starts_with(speaker)) {
+        return true;
+    }
+    chars > 65 && (trimmed.contains('他') || trimmed.contains('她') || trimmed.contains(speaker))
+}
+
+/// 对有声剧本执行去重呼吸、第三人称串戏拦截、超长台词切分与 0 台词龙套剔除。
 pub fn enforce_anti_breath_rules(workspace_root: &Path, mut script: AudiobookScript) -> AudiobookScript {
     let presets = load_presets(workspace_root);
     let is_full = !script.mode.eq_ignore_ascii_case("teaser");
-    let max_chars = if is_full {
-        presets.anti_breath_rules.full_narrator_sentence_chars.clamp(45, 85)
-    } else {
-        presets.anti_breath_rules.max_narrator_clause_chars.max(12)
-    };
-    let allowed: HashSet<String> = presets
-        .anti_breath_rules
-        .allowed_character_tags
-        .into_iter()
-        .map(|s| s.to_ascii_lowercase())
-        .collect();
+    let max_chars = if is_full { presets.anti_breath_rules.full_narrator_sentence_chars.clamp(45, 85) } else { presets.anti_breath_rules.max_narrator_clause_chars.max(12) };
+    let allowed: HashSet<String> = presets.anti_breath_rules.allowed_character_tags.into_iter().map(|s| s.to_ascii_lowercase()).collect();
 
     let mut clean_lines = Vec::new();
     let mut speaking_set: HashSet<String> = HashSet::new();
@@ -203,75 +219,53 @@ pub fn enforce_anti_breath_rules(workspace_root: &Path, mut script: AudiobookScr
 
     for ln in script.lines {
         let sp = if ln.speaker.trim().is_empty() { "旁白".to_string() } else { ln.speaker.trim().to_string() };
-        let norm_sp = if is_narrator(&sp) { "旁白".to_string() } else { sp };
+        let mut norm_sp = if is_narrator(&sp) { "旁白".to_string() } else { sp };
+        let mut inner_thought = ln.inner_thought;
         let cue = match ln.bgm_cue.trim() {
             "climax_mute" | "scene_break_silence" | "ending_return" => ln.bgm_cue.trim().to_string(),
             _ => "normal".to_string(),
         };
         let gap_ms = ln.gap_after_ms.clamp(45, 1400);
         let sfx = ln.sfx_cue.trim().to_string();
-        let (plain, clean_tags) = sanitize_line_tags(&norm_sp, &ln.text, &ln.tags, &allowed);
-        if plain.is_empty() {
-            continue;
+        let (plain, mut clean_tags) = sanitize_line_tags(&norm_sp, &ln.text, &ln.tags, &allowed);
+        if plain.is_empty() { continue; }
+        if inner_thought && looks_like_third_person_narration(&norm_sp, &plain) {
+            norm_sp = "旁白".to_string();
+            inner_thought = false;
+            clean_tags.clear();
         }
-        let verified_sfx_only = ln.sfx_only
-            && !sfx.is_empty()
+        let verified_sfx_only = ln.sfx_only && !sfx.is_empty()
             && (is_pure_onomatopoeia_line(&plain) || plain == sfx || plain.starts_with("（音效") || plain.starts_with("[音效"));
         if !verified_sfx_only && speaking_set.insert(norm_sp.clone()) {
             seen_speakers.push(norm_sp.clone());
         }
 
         let safe_speed = if ln.speed <= 0.1 { 1.0 } else { ln.speed.clamp(0.75, 1.35) };
-        let sfx_pos = if ln.sfx_position.trim().eq_ignore_ascii_case("end") { "end".to_string() } else { "start".to_string() };
+        let sfx_pos = normalize_sfx_position(&ln.sfx_position);
+        let sfx_anchor = ln.sfx_anchor.trim().to_string();
         if verified_sfx_only {
             clean_lines.push(AudiobookLine {
-                index: clean_lines.len(),
-                scene: ln.scene.max(1),
-                speaker: "旁白".to_string(),
-                text: plain,
-                tags: Vec::new(),
-                bgm_cue: cue,
-                sfx_cue: sfx,
-                sfx_position: sfx_pos,
-                sfx_only: true,
-                inner_thought: false,
-                speed: 1.0,
-                gap_after_ms: gap_ms.max(420),
+                index: clean_lines.len(), scene: ln.scene.max(1), speaker: "旁白".to_string(),
+                text: plain, tags: Vec::new(), bgm_cue: cue, sfx_cue: sfx, sfx_position: sfx_pos,
+                sfx_anchor, sfx_only: true, inner_thought: false, speed: 1.0, gap_after_ms: gap_ms.max(420),
             });
-        } else if is_narrator(&norm_sp) && !ln.inner_thought {
-            let clauses = split_narrator_text(&plain, max_chars);
+        } else {
+            let split_limit = if is_narrator(&norm_sp) && !inner_thought { max_chars } else { max_chars.max(60) };
+            let clauses = split_narrator_text(&plain, split_limit);
             let total = clauses.len();
+            let sfx_target_idx = if sfx.is_empty() { 0 } else { pick_clause_for_sfx(&clauses, &sfx, &sfx_pos, &sfx_anchor) };
             for (idx, cl) in clauses.into_iter().enumerate() {
+                let attach_sfx = !sfx.is_empty() && idx == sfx_target_idx;
                 clean_lines.push(AudiobookLine {
-                    index: clean_lines.len(),
-                    scene: ln.scene.max(1),
-                    speaker: "旁白".to_string(),
-                    text: cl,
-                    tags: Vec::new(),
+                    index: clean_lines.len(), scene: ln.scene.max(1), speaker: norm_sp.clone(),
+                    text: cl, tags: if is_narrator(&norm_sp) { Vec::new() } else { clean_tags.clone() },
                     bgm_cue: if idx == 0 || cue == "scene_break_silence" { cue.clone() } else { "normal".to_string() },
-                    sfx_cue: if (sfx_pos == "end" && idx + 1 == total) || (sfx_pos != "end" && idx == 0) { sfx.clone() } else { String::new() },
-                    sfx_position: sfx_pos.clone(),
-                    sfx_only: false,
-                    inner_thought: false,
-                    speed: safe_speed,
+                    sfx_cue: if attach_sfx { sfx.clone() } else { String::new() },
+                    sfx_position: sfx_pos.clone(), sfx_anchor: if attach_sfx { sfx_anchor.clone() } else { String::new() },
+                    sfx_only: false, inner_thought, speed: safe_speed,
                     gap_after_ms: if idx + 1 == total { gap_ms.max(180) } else { 145 },
                 });
             }
-        } else {
-            clean_lines.push(AudiobookLine {
-                index: clean_lines.len(),
-                scene: ln.scene.max(1),
-                speaker: norm_sp,
-                text: plain,
-                tags: clean_tags,
-                bgm_cue: cue,
-                sfx_cue: sfx,
-                sfx_position: sfx_pos,
-                sfx_only: false,
-                inner_thought: ln.inner_thought,
-                speed: safe_speed,
-                gap_after_ms: gap_ms,
-            });
         }
     }
 
@@ -340,5 +334,7 @@ mod tests {
         assert!(is_pure_onomatopoeia_line("咚。"));
         assert!(is_pure_onomatopoeia_line("咚、咚、咚。"));
         assert!(!is_pure_onomatopoeia_line("他听见咚的一声倒地。"));
+        assert!(looks_like_third_person_narration("陆拾", "没事没事没事。他把胶带卷揣回兜里，开始检查柜子。"));
+        assert!(!looks_like_third_person_narration("陆拾", "我得赶紧算算这单能挣多少钱。"));
     }
 }

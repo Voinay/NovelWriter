@@ -20,6 +20,7 @@ use crate::drama::normalizer::{
 use crate::files::archive_assets::{
     append_tar_bytes, build_whitelisted_assets_and_media, write_aicassets_archive, BuiltDramaAssets,
 };
+use crate::files::archive_audiobook::{load_project_audiobook_chapters, AudiobookExportChapter};
 use crate::files::archive_nodes::AiCanvasExportOptions;
 use crate::files::archive_v4::{build_v4_project_package, BuiltV4Package, V4ExportContext};
 use crate::novel::storage::{
@@ -117,6 +118,7 @@ struct ProjectMaterial {
     voice_cast: Value,
     drama_pack: Value,
     music_pack: Option<Value>,
+    audiobook_chapters: Vec<AudiobookExportChapter>,
     assets: BuiltDramaAssets,
 }
 
@@ -142,7 +144,12 @@ fn load_ai_canvas_material(proj_dir: &Path, slug: &str, opts: &AiCanvasExportOpt
         .unwrap_or_else(|_| format!("《{series_title}》\n"));
     let original_work = format!("{}\n", raw_novel.trim());
     let assets = build_whitelisted_assets_and_media(proj_dir, &series_title, &styled, &voice_cast, opts.include_local_voice_clips);
-    Ok(ProjectMaterial { series_title, original_work, styled, voice_cast, drama_pack, music_pack, assets })
+    let audiobook_chapters = if opts.include_illustrated_audiobook {
+        load_project_audiobook_chapters(proj_dir)
+    } else {
+        Vec::new()
+    };
+    Ok(ProjectMaterial { series_title, original_work, styled, voice_cast, drama_pack, music_pack, audiobook_chapters, assets })
 }
 
 fn project_v4_bundle(
@@ -159,6 +166,7 @@ fn project_v4_bundle(
         &material.styled,
         &material.drama_pack,
         material.music_pack.as_ref(),
+        &material.audiobook_chapters,
         &material.assets,
         opts,
         ts,
@@ -199,6 +207,56 @@ pub fn reveal_or_open_export(workspace_root: &Path, target_path: &str, open_dire
         Command::new("explorer").arg(format!("/select,{}", safe_path.display())).spawn().map_err(|e| AppError::io(e.to_string()))?;
     }
     Ok(safe_path.to_string_lossy().into_owned())
+}
+
+/// 直接拉起本机已安装的 AI Canvas 桌面应用（跨平台定位常见安装路径与 Bundle ID）。
+pub fn launch_ai_canvas_app() -> AppResult<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut candidates = vec![std::path::PathBuf::from("/Applications/AI Canvas.app")];
+        if let Ok(home) = std::env::var("HOME") {
+            candidates.push(std::path::PathBuf::from(home).join("Applications/AI Canvas.app"));
+        }
+        for app_path in &candidates {
+            if app_path.exists() {
+                let ok = Command::new("open").arg("-a").arg(app_path).status().map(|s| s.success()).unwrap_or(false);
+                if ok {
+                    return Ok(app_path.to_string_lossy().into_owned());
+                }
+            }
+        }
+        let by_id = Command::new("open").args(["-b", "com.aicanvas.app"]).status().map(|s| s.success()).unwrap_or(false);
+        if by_id {
+            return Ok("com.aicanvas.app".to_string());
+        }
+        return Err(AppError::not_found("未在本机检测到已安装的 AI Canvas，请先将 AI Canvas.app 安装至 /Applications"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut candidates = Vec::new();
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            candidates.push(std::path::PathBuf::from(local).join("AI Canvas\\AI Canvas.exe"));
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            candidates.push(std::path::PathBuf::from(pf).join("AI Canvas\\AI Canvas.exe"));
+        }
+        for exe in &candidates {
+            if exe.is_file() {
+                Command::new(exe).spawn().map_err(|e| AppError::io(format!("拉起 AI Canvas 失败: {e}")))?;
+                return Ok(exe.to_string_lossy().into_owned());
+            }
+        }
+        return Err(AppError::not_found("未在本机检测到已安装的 AI Canvas.exe，请先安装 AI Canvas"));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        for bin in ["ai-canvas", "ai-canvas-tauri"] {
+            if Command::new(bin).spawn().is_ok() {
+                return Ok(bin.to_string());
+            }
+        }
+        return Err(AppError::not_found("未在本机 PATH 中检测到 ai-canvas 可执行程序"));
+    }
 }
 
 #[cfg(test)]

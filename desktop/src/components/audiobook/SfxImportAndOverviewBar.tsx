@@ -141,7 +141,15 @@ export const SfxImportAndOverviewBar: React.FC<SfxImportAndOverviewBarProps> = (
         <div className="flex flex-wrap gap-1.5">
           {sfxLines.map(({ idx, ln }) => {
             const cue = ln.sfxCue?.trim() || "";
-            const modeTag = ln.sfxOnly ? "纯音效" : ln.sfxPosition === "end" ? "句尾" : "句首";
+            const modeTag = ln.sfxOnly
+              ? "纯音效"
+              : ln.sfxPosition === "end"
+                ? "句尾"
+                : ln.sfxPosition === "middle"
+                  ? "句中"
+                  : ln.sfxPosition === "start"
+                    ? "句首"
+                    : "智能";
             return (
               <div
                 key={`sfx-chip-${idx}`}

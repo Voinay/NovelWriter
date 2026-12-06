@@ -8,6 +8,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+fn default_true() -> bool { true }
+
 /// AI-Canvas 专区导出可调选项。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -15,6 +17,8 @@ pub struct AiCanvasExportOptions {
     pub bgm_direction_choice: String,
     pub video_aspect_ratio: String,
     pub include_local_voice_clips: bool,
+    #[serde(default = "default_true")]
+    pub include_illustrated_audiobook: bool,
 }
 
 impl Default for AiCanvasExportOptions {
@@ -23,6 +27,7 @@ impl Default for AiCanvasExportOptions {
             bgm_direction_choice: "AB".into(),
             video_aspect_ratio: "9:16".into(),
             include_local_voice_clips: true,
+            include_illustrated_audiobook: true,
         }
     }
 }

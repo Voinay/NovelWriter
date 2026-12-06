@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 
 import { useI18n } from "../../i18n";
-import { revealOrOpenExport } from "../../services/studioService";
+import { launchAiCanvas, revealOrOpenExport } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
 import { useAiCanvasSync } from "./useAiCanvasSync";
 
@@ -43,6 +43,7 @@ export const ExportHubPanel: React.FC = () => {
     bgmDirectionChoice: "AB",
     videoAspectRatio: "9:16",
     includeLocalVoiceClips: true,
+    includeIllustratedAudiobook: true,
   });
 
   if (!activeDetail) {
@@ -60,6 +61,15 @@ export const ExportHubPanel: React.FC = () => {
   const handleOpenPath = async (path: string, openApp: boolean) => {
     try {
       await revealOrOpenExport(path, openApp);
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleLaunchAiCanvas = async () => {
+    try {
+      await launchAiCanvas();
+      pushToast("success", t("已拉起 AI Canvas", "AI Canvas launched"));
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     }
@@ -218,7 +228,7 @@ export const ExportHubPanel: React.FC = () => {
               </select>
             </div>
 
-            <div className="flex items-end pb-1.5">
+            <div className="flex flex-col justify-end gap-1.5 pb-1">
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -227,7 +237,17 @@ export const ExportHubPanel: React.FC = () => {
                     setAiOpts({ ...aiOpts, includeLocalVoiceClips: e.target.checked })
                   }
                 />
-                <span>将本地参考音频封入角色卡 `voiceClips`</span>
+                <span>封入角色/旁白参考声纹与音色描述 (`voiceClips`)</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={aiOpts.includeIllustratedAudiobook !== false}
+                  onChange={(e) =>
+                    setAiOpts({ ...aiOpts, includeIllustratedAudiobook: e.target.checked })
+                  }
+                />
+                <span>同步带图有声读物画布、成品音轨与多服装/多场景变体</span>
               </label>
             </div>
           </div>
@@ -251,6 +271,15 @@ export const ExportHubPanel: React.FC = () => {
             >
               <PackageCheck className="w-4 h-4" />
               <span>🚀 打包生成 .aicanvas + .aicassets</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleLaunchAiCanvas()}
+              className="ui-btn"
+            >
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{t("打开 AI Canvas", "Open AI Canvas")}</span>
             </button>
 
             {aicanvasPath && (

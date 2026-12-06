@@ -12,6 +12,7 @@ import { useStudioStore } from "../../store/useStudioStore";
 import { AudiobookCastBar } from "./AudiobookCastBar";
 import { AudiobookLineRow } from "./AudiobookLineRow";
 import { SfxImportAndOverviewBar } from "./SfxImportAndOverviewBar";
+import { useLineAudition } from "./useLineAudition";
 
 import type {
   AudioTtsProvider,
@@ -32,6 +33,7 @@ interface AudiobookScriptEditorProps {
   onToggleUpperCollapsed?: () => void;
   onChangeWorkspace: (next: AudiobookWorkspaceBundle) => void;
   onCatalogUpdated: (next: AudiobookCatalogView) => void;
+  onChapterRemixed?: (outputMp3: string, durationSec: number) => void;
   onSave: () => void;
 }
 
@@ -68,20 +70,14 @@ function smartSplitIndex(text: string, cursorPos: number | null): number {
 }
 
 export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
-  workspace,
-  provider,
-  catalog,
-  saving,
-  hasUnsaved,
-  lastSavedAt,
-  upperCollapsed,
-  onToggleUpperCollapsed,
-  onChangeWorkspace,
-  onCatalogUpdated,
-  onSave,
+  workspace, provider, catalog, saving, hasUnsaved, lastSavedAt,
+  upperCollapsed, onToggleUpperCollapsed, onChangeWorkspace, onCatalogUpdated, onChapterRemixed, onSave,
 }) => {
   const pushToast = useStudioStore((s) => s.pushToast);
   const { script, cast } = workspace;
+  const lineAud = useLineAudition({
+    slug: script.projectSlug, chapterNum: script.chapterNum, provider, onChapterRemixed,
+  });
   const sfxNames = catalog?.sfxNames ?? [];
   const speakerNames = Array.from(new Set(["旁白", ...script.characters.map((c) => c.name)]));
   const rowRefs = useRef<Record<number, HTMLDivElement | null>>({});
@@ -145,7 +141,8 @@ export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
       tags: [],
       bgmCue: "normal",
       sfxCue: "",
-      sfxPosition: "start",
+      sfxPosition: "auto",
+      sfxAnchor: "",
       sfxOnly: false,
       innerThought: false,
       speed: cur?.speed && cur.speed > 0.1 ? cur.speed : 1.0,
@@ -313,7 +310,7 @@ export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
         sfxCount={catalog?.sfxFileCount ?? sfxNames.length}
         onJumpToLine={handleJumpToLine}
         onPreviewSfx={(name) => void handlePreviewSfx(name)}
-        onRemoveSfx={(idx) => updateLine(idx, { sfxCue: "", sfxOnly: false, sfxPosition: "start" })}
+        onRemoveSfx={(idx) => updateLine(idx, { sfxCue: "", sfxOnly: false, sfxPosition: "auto", sfxAnchor: "" })}
         onCatalogUpdated={onCatalogUpdated}
       />
 
@@ -327,15 +324,20 @@ export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
             speakerNames={speakerNames}
             sfxNames={sfxNames}
             highlighted={highlightIdx === idx}
-            rowRef={(el) => {
-              rowRefs.current[idx] = el;
-            }}
+            isPlayingLine={lineAud.playingIdx === idx}
+            isRerollingLine={lineAud.rerollingIdx === idx}
+            isRemixingLine={lineAud.remixingIdx === idx}
+            hasPendingRemix={lineAud.pendingRemixSet.has(idx)}
+            rowRef={(el) => { rowRefs.current[idx] = el; }}
             onUpdate={(patch) => updateLine(idx, patch)}
             onSplitAt={(pos) => splitLineAt(idx, pos)}
             onInsertBelow={() => insertLineBelow(idx)}
             onMergeUp={() => mergeLineUp(idx)}
             onDelete={() => deleteLine(idx)}
             onPreviewSfx={(name) => void handlePreviewSfx(name)}
+            onPlayLine={() => void lineAud.playLine(idx)}
+            onRerollLine={() => void lineAud.rerollLine(idx, ln)}
+            onApplyRemixLine={() => void lineAud.applyRemixLine(idx, ln)}
           />
         ))}
       </div>

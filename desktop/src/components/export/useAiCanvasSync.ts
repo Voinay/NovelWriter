@@ -1,6 +1,11 @@
 /** 导出中心的本机关联查找与应答等待。原生层负责授权、排队和作品验证。 */
 import { useEffect, useRef, useState } from "react";
-import { getAiCanvasSyncReceipt, getAiCanvasSyncTarget, syncToAiCanvas } from "../../services/studioService";
+import {
+  getAiCanvasSyncReceipt,
+  getAiCanvasSyncTarget,
+  launchAiCanvas,
+  syncToAiCanvas,
+} from "../../services/studioService";
 import type { AiCanvasExportOptions } from "../../types";
 import type { AiCanvasSyncReceipt, AiCanvasSyncTarget } from "../../types/novel";
 
@@ -82,6 +87,7 @@ export function useAiCanvasSync(slug: string | undefined) {
       setDeliveries((previous) => ({ ...previous, [storageKey]: { requestId: data.requestId, receipt: null } }));
       try { window.localStorage.setItem(storageKey, data.requestId); }
       catch { /* The native receipt remains available for the open panel. */ }
+      void launchAiCanvas().catch(() => undefined);
     } finally {
       busy.current = false;
       setSubmitting(false);

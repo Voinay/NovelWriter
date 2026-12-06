@@ -168,6 +168,66 @@ export const CharacterSheetEditor: React.FC = () => {
                 className="ui-textarea text-xs leading-relaxed"
               />
             </div>
+
+            <div className="pt-2 border-t border-[var(--studio-border)] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--studio-text-secondary)]">
+                  同人物多服装变体 ({ch.outfit_variants?.length ?? 0}) · 共享同脸同音色
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateChar(idx, {
+                      outfit_variants: [
+                        ...(ch.outfit_variants ?? []),
+                        { variant_name: "新服装造型", outfit_prompt: "保持脸型与发型一致，更换服装描述..." },
+                      ],
+                    })
+                  }
+                  className="ui-btn py-0.5 px-2 text-[11px]"
+                >
+                  <Plus className="w-3 h-3" /> 新增换装
+                </button>
+              </div>
+              {(ch.outfit_variants ?? []).map((ov, oidx) => (
+                <div key={oidx} className="flex items-start gap-1.5 bg-[var(--studio-elevated)] p-2 rounded">
+                  <input
+                    value={ov.variant_name}
+                    onChange={(e) => {
+                      const next = (ch.outfit_variants ?? []).map((x, j) =>
+                        j === oidx ? { ...x, variant_name: e.target.value } : x,
+                      );
+                      updateChar(idx, { outfit_variants: next });
+                    }}
+                    placeholder="服装名（如雨夜外套）"
+                    className="ui-input py-1 text-xs w-28 shrink-0"
+                  />
+                  <input
+                    value={ov.outfit_prompt}
+                    onChange={(e) => {
+                      const next = (ch.outfit_variants ?? []).map((x, j) =>
+                        j === oidx ? { ...x, outfit_prompt: e.target.value } : x,
+                      );
+                      updateChar(idx, { outfit_variants: next });
+                    }}
+                    placeholder="颜色、材质、款式等服装细节..."
+                    className="ui-input py-1 text-xs flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateChar(idx, {
+                        outfit_variants: (ch.outfit_variants ?? []).filter((_, j) => j !== oidx),
+                      })
+                    }
+                    className="ui-btn ui-btn--ghost p-1"
+                    title="移除此换装"
+                  >
+                    <Trash2 className="w-3 h-3 text-[var(--studio-danger)]" />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         ))}
       </div>

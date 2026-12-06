@@ -14,6 +14,7 @@ pub mod breeze_cast;
 pub mod breeze_local;
 pub mod casting_director;
 pub mod catalog;
+pub mod line_ops;
 pub mod mixer;
 pub mod pipeline;
 pub mod saved_voices;
@@ -129,6 +130,8 @@ pub struct AudiobookLine {
     #[serde(default = "default_sfx_position")]
     pub sfx_position: String,
     #[serde(default)]
+    pub sfx_anchor: String,
+    #[serde(default)]
     pub sfx_only: bool,
     #[serde(default)]
     pub inner_thought: bool,
@@ -139,7 +142,7 @@ pub struct AudiobookLine {
 }
 
 fn default_sfx_position() -> String {
-    "start".to_string()
+    "auto".to_string()
 }
 
 fn default_speed() -> f64 {

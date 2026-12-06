@@ -9,3 +9,4 @@ pub mod normalizer_audio;
 pub mod shotlist_compiler;
 pub mod voice_actions;
 pub mod voice_catalog;
+pub mod voice_prompt_sanitizer;

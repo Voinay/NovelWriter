@@ -213,6 +213,10 @@ export function revealOrOpenExport(targetPath: string, openDirectly: boolean) {
   return callIpc<string>("reveal_export_cmd", { targetPath, openDirectly });
 }
 
+export function launchAiCanvas() {
+  return callIpc<string>("launch_ai_canvas_cmd");
+}
+
 export function fetchChapterFull(slug: string, chapterNum: number) {
   return callIpc<ChapterFull>("get_chapter_full_cmd", { slug, chapterNum });
 }

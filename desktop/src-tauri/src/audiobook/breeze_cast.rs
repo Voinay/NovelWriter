@@ -43,6 +43,14 @@ fn compute_file_fingerprint(path: &Path) -> String {
     format!("{len}-{secs}")
 }
 
+fn strip_name_paren(raw: &str) -> &str {
+    raw.trim()
+        .split(['（', '('])
+        .next()
+        .unwrap_or(raw.trim())
+        .trim()
+}
+
 /// 读取项目 ④ 角色音色面板中全部角色（及旁白）的本地参考声纹与提示词映射。
 pub fn load_project_breeze_cast(proj_dir: &Path) -> HashMap<String, BreezeSpeakerProfile> {
     let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
@@ -127,6 +135,10 @@ pub fn load_project_breeze_cast(proj_dir: &Path) -> HashMap<String, BreezeSpeake
             ref_fingerprint,
         };
         out.insert(name.to_string(), profile.clone());
+        let base_name = strip_name_paren(name);
+        if !base_name.is_empty() && base_name != name {
+            out.entry(base_name.to_string()).or_insert_with(|| profile.clone());
+        }
         if is_nar {
             out.entry("旁白".to_string()).or_insert(profile);
         }
@@ -184,29 +196,35 @@ pub fn auto_assign_breeze_voices(
     cast
 }
 
-/// 为有声工坊单句计算 Breeze 缓存文件名（包含参考音指纹、指令与台词，换定妆音或改情绪自动失效重录）。
+/// 为有声工坊单句计算 Breeze 缓存文件名（包含参考音指纹、声学版本、指令与台词，换定妆音或改情绪自动失效重录）。
 pub fn breeze_line_cache_name(
     profiles: &HashMap<String, BreezeSpeakerProfile>,
     ln: &AudiobookLine,
 ) -> (String, String) {
     let lookup = if is_narrator(&ln.speaker) { "旁白" } else { ln.speaker.as_str() };
     let prof = profiles.get(lookup).or_else(|| profiles.get(&ln.speaker));
-    let (fp, dialect, prompt) = match prof {
-        Some(p) => (p.ref_fingerprint.as_str(), p.dialect.as_str(), p.design_prompt.as_str()),
-        None => ("none", "中文·普通话", ""),
+    let (fp, dialect, prompt, has_ref) = match prof {
+        Some(p) => (
+            p.ref_fingerprint.as_str(),
+            p.dialect.as_str(),
+            p.design_prompt.as_str(),
+            p.ref_audio_path.is_some() && !p.ref_text.is_empty(),
+        ),
+        None => ("none", "中文·普通话", "", false),
     };
-    let instruct = tags_to_breeze_instruct(&ln.speaker, &ln.tags, dialect, ln.inner_thought, prompt);
-    let cache_key = format!("{lookup}|{fp}|{instruct}");
+    let instruct = tags_to_breeze_instruct(&ln.speaker, &ln.tags, dialect, ln.inner_thought, prompt, has_ref);
+    let cache_key = format!("v5|{lookup}|{fp}|{instruct}");
     let fname = clip_cache_name("breeze", "local-breeze", &cache_key, &ln.text);
     (fname, instruct)
 }
 
-/// 按 ④ 角色音色面板的锁定声纹 + 本句情绪指令合成单句 `.mp3`。
-pub async fn synthesize_breeze_script_line(
+/// 按 ④ 角色音色面板的锁定声纹 + 本句情绪指令合成单句 `.mp3`（支持自定义随机种子单句重读）。
+pub async fn synthesize_breeze_script_line_with_seed(
     cfg: &ResolvedBreezeConfig,
     profiles: &HashMap<String, BreezeSpeakerProfile>,
     ln: &AudiobookLine,
     instruct: &str,
+    seed: u32,
     out_mp3: &Path,
 ) -> AppResult<()> {
     let lookup = if is_narrator(&ln.speaker) { "旁白" } else { ln.speaker.as_str() };
@@ -215,7 +233,19 @@ pub async fn synthesize_breeze_script_line(
         Some(p) => (p.ref_audio_path.as_deref(), p.ref_text.as_str()),
         None => (None, ""),
     };
-    breeze_synthesize_line_mp3(cfg, ref_path, ref_text, instruct, &ln.text, 42, out_mp3).await
+    let emotional = !is_narrator(&ln.speaker) && (!ln.tags.is_empty() || ln.inner_thought);
+    breeze_synthesize_line_mp3(cfg, ref_path, ref_text, instruct, &ln.text, seed, emotional, out_mp3).await
+}
+
+/// 按默认种子 42 合成单句 `.mp3`。
+pub async fn synthesize_breeze_script_line(
+    cfg: &ResolvedBreezeConfig,
+    profiles: &HashMap<String, BreezeSpeakerProfile>,
+    ln: &AudiobookLine,
+    instruct: &str,
+    out_mp3: &Path,
+) -> AppResult<()> {
+    synthesize_breeze_script_line_with_seed(cfg, profiles, ln, instruct, 42, out_mp3).await
 }
 
 /// 单一数据源回写：有声章节编译后，自动把新发现的纯发声角色（如未露面中介）登记到 `drama/voice_casting.json`，
@@ -250,9 +280,14 @@ pub fn sync_script_speakers_to_voice_cast(proj_dir: &Path, script: &AudiobookScr
             continue;
         }
         let canon = alias_map.get(name).map(String::as_str).unwrap_or(name);
+        let base = strip_name_paren(name);
+        let canon_base = strip_name_paren(canon);
         let exists = arr.iter().any(|item| {
             let nm = item.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            nm == name || nm == canon
+            let nm_base = strip_name_paren(nm);
+            nm == name
+                || nm == canon
+                || (!base.is_empty() && (nm_base == base || nm_base == canon_base))
         });
         if exists {
             continue;

@@ -11,7 +11,7 @@ pub use crate::audiobook::anti_breath::{
     sanitize_line_tags, split_narrator_text,
 };
 use crate::audiobook::catalog::load_presets;
-use crate::audiobook::sfx_matcher::{format_sfx_catalog_for_prompt, scan_foley_sfx_library};
+use crate::audiobook::sfx_matcher::{format_sfx_catalog_for_prompt, parse_sfx_cue_value, scan_foley_sfx_library};
 use crate::audiobook::verbatim_parser::parse_chapter_verbatim;
 use crate::audiobook::{AudiobookCharacter, AudiobookLine, AudiobookScript, VoiceCastEntry};
 use crate::novel::llm::LLMClient;
@@ -25,9 +25,9 @@ const VERBATIM_TAGGER_PROMPT: &str = r#"你是顶级商业多人有声小说（�
 1. `mood`：本章情绪（suspense_tension | urban_light | comedy_quirky | warm_emotional | epic_action | none）；
 2. `characters`：仅列出本章**真正开口说话或有内心独白/遗言念白**的角色（含"旁白"；0台词纯龙套或标为无对白的哑巴角色不要列出，除非明确是其内心独白）。**命名铁律：优先严格使用下方【全剧规范角色花名册】里的标准名（原文用外号/简称必须归并到对应标准名，严禁同一人起两个名字）；仅当正文出现花名册外的新发声人物（如未露面中介、电话老板、路人）时才可新增说话人名**；标明 `gender`(male/female)、`role`(narrator/protagonist/supporting)与年龄/性格声线 `persona`（旁白默认推荐温润沉稳讲书人声线）；
 3. `dialogue_cast`：仅针对 `is_dialogue: true` 的编号，给出说话人 `speaker` 与 0~2 个表演标签 `tags`（仅限 [shouting], [nervous], [whispering], [soft tone], [excited], [angry], [laughing], [calm], [surprised], [sad]）；
-4. `thought_cast`：**心里话 / 内心独白 / 书信遗言念白**！若某条 `is_dialogue: false` 或引号段落其实是某角色的心里话（如内心吐槽、心理活动）或某人留下的手写信/遗言（如“潮生，你要是看到这行字，说明我走了……”），填 `{"编号": {"speaker": "角色名", "tags": ["soft tone"], "pause_ms": 480}}`，让角色本人声线来念；
+4. `thought_cast`：**纯心里话 / 纯第一人称内心独白 / 书信遗言念白**！仅当整条文本**纯属某角色心理念白或手写信/遗言**（不含第三人称动作描写）时才填 `{"编号": {"speaker": "角色名", "tags": ["soft tone"], "pause_ms": 420}}`；**严禁将包含第三人称主语动作描写（如“他把胶带卷揣回兜里，开始检查柜子”“陆拾把手收回来，深呼吸三次”）的段落标为 `thought_cast`，此类必须留给 `旁白`**；
 5. `sfx_cues` & `sfx_only_ids`：
-   - 从下方提供的【可用标准音效清单】中挑选 **6~12 处**与该句内容**严格发生在该时刻**的物理动作/环境编号填入 `sfx_cues`（严禁错位：如大白天绝不可标 `夏夜虫鸣`、断电绝不可标 `水缸冒泡`、没开门绝不可标 `木门打开`；必须直接选用清单里的精确名称，宁缺毋滥；连续相同动作允许复用同一音效）；
+   - 从下方提供的【可用标准音效清单】中挑选 **6~12 处**与该句内容**严格发生在该时刻**的物理动作/环境编号填入 `sfx_cues`（严禁错位：如大白天绝不可标 `夏夜虫鸣`、断电绝不可标 `水缸冒泡`、没开门绝不可标 `木门打开`；必须直接选用清单里的精确名称，宁缺毋滥）；支持写对象 `{"cue": "猫叫", "pos": "middle", "anchor": "野猫叫"}` 标明动作发生在句首(`start`)/句中(`middle`)/句尾(`end`)及原文触发词 `anchor`；
    - 若某编号是**独立成行/独立短句的纯拟声词**（例如整段只有 `咚。` / `咔哒。`），且清单里有对应音效（如 `深沉重音_咚`），把该编号加入 `sfx_only_ids` 数组，让系统直接用震撼真实音效替代人声念出；
 6. `inline_reactions`：若某旁白句中出现 `某人"啊/咦/啧/哼"了一声`（如 `她"啊"了一声——不是尖叫……`），填 `{"编号": {"speaker": "沈潮生", "utterance": "啊？"}}`（用 `？` 引导二声短促惊诧，用 `！` 引导四声），系统将在该旁白前用角色本人声线紧凑插入这声短促反应音，同时保持原著一字不删！
 
@@ -38,7 +38,7 @@ const VERBATIM_TAGGER_PROMPT: &str = r#"你是顶级商业多人有声小说（�
   "characters": [{"name": "旁白", "gender": "male", "role": "narrator", "persona": "温润沉稳的有声书讲书人"}],
   "dialogue_cast": {"2": {"speaker": "周律师", "tags": ["calm"]}},
   "thought_cast": {"48": {"speaker": "沈潮生", "tags": ["soft tone"], "pause_ms": 420}},
-  "sfx_cues": {"15": "敲木门", "17": "木门打开", "60": "深沉重音_咚"},
+  "sfx_cues": {"15": {"cue": "敲木门", "pos": "start", "anchor": "敲门"}, "17": {"cue": "木门打开", "pos": "middle", "anchor": "推门"}, "60": "深沉重音_咚"},
   "sfx_only_ids": ["60"],
   "inline_reactions": {"22": {"speaker": "沈潮生", "utterance": "啊？"}}
 }"#;
@@ -271,7 +271,8 @@ pub async fn compile_chapter_script(
                         tags: vec!["surprised".to_string()],
                         bgm_cue: "normal".to_string(),
                         sfx_cue: String::new(),
-                        sfx_position: "start".to_string(),
+                        sfx_position: "auto".to_string(),
+                        sfx_anchor: String::new(),
                         sfx_only: false,
                         inner_thought: false,
                         speed: 1.05,
@@ -296,12 +297,7 @@ pub async fn compile_chapter_script(
             ("旁白".to_string(), Vec::new(), false, None)
         };
 
-        let sfx_cue = sfx_cues
-            .and_then(|m| m.get(&id_str))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        let (sfx_cue, sfx_position, sfx_anchor) = parse_sfx_cue_value(sfx_cues.and_then(|m| m.get(&id_str)));
         let sfx_only = sfx_only_set.contains(&id_str) && !sfx_cue.is_empty() && is_pure_onomatopoeia_line(&seg.text);
         let gap_ms = custom_pause.unwrap_or(if seg.paragraph_end { 360 } else { 180 });
 
@@ -313,7 +309,8 @@ pub async fn compile_chapter_script(
             tags,
             bgm_cue: "normal".to_string(),
             sfx_cue,
-            sfx_position: "start".to_string(),
+            sfx_position,
+            sfx_anchor,
             sfx_only,
             inner_thought,
             speed: if inner_thought { 0.96 } else { 1.0 },

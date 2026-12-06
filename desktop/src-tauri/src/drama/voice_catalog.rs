@@ -167,11 +167,14 @@ pub async fn compile_voice_cast(
         .and_then(|s| s.get("character_sheets"))
         .unwrap_or_else(|| bible.get("characters").unwrap_or(&Value::Null));
 
-    let sys = "你是资深多语种与全方言影视配音导演。请为每位角色完成声音设计：\n\
-1. 准确标注该角色的 `gender_age`（如“28岁女”“26岁男”“60岁老年男”）与口音/语种 `language_or_dialect`（如“中文·普通话”“中文·东北话”“中文·四川话”“中文·粤语”“英语 (English)”）；\n\
-2. 撰写极具辨识度的 `voice_design_prompt`（捏音色抽卡提示词）：开头前 10 个字必须明确写死【年龄 + 性别女声/男声 + 核心声线质感】（例如“28岁青年女性，清脆利落微哑女声，语速干脆……”），再补充共鸣腔、方言口音与说话习惯，严禁漏写性别；\n\
+    let sys = "你是资深多语种与全方言影视声音设计师。请为每位角色完成稳定、可直接用于 Voice Design 捏音色的声音设定：\n\
+1. 准确标注该角色的 `gender_age`（如“23岁女”“26岁男”“60岁老年男”）与口音/语种 `language_or_dialect`（如“中文·普通话”“中文·东北话”“中文·四川话”“中文·粤语”“英语 (English)”）；\n\
+2. 严格按【Breeze-TTS-2 官方选角笔记风格】撰写 `voice_design_prompt`（20~42 字自然完整句）：\n\
+   公式：`一位[声音质感词]的[年龄段+性别(年轻女性/年轻女孩/中年男性/中老年女性/年迈老年男性)]，[使用标准普通话/带有XX方言口音]，声音[2个直白听感词]，语速[偏快/适中/偏慢]，语气[2个性格态度词]。`\n\
+   【五项严禁】：①严禁写否定词（如“无混响”“不发虚”“不刺耳”“不喊叫”）；②严禁写录音棚工程黑话（如“近场棚录纯干声”“胸腔共鸣”“头腔共鸣”）；③严禁写剧情梗、职业职能、引号示范台词或外貌材质；④严禁写两种互相冲突的双重情绪；⑤提示词语言须与台词语言一致。\n\
+   正确示例：“一位声音清脆明亮的年轻女性，使用标准普通话，语速轻快，语气礼貌自然、带着亲和力。” / “一位声音低沉粗犷的中老年男性，带点沙哑质感，中气十足，说话干脆直爽、语速偏快有力。”。\n\
 3. 从给定音色库挑选与性别严格一致的 `doubao_voice_id` 与 `minimax_voice_id`；\n\
-4. 设计 1 句纯口语试音台词 `primary_timbre_line`（20~35字，严禁在台词中夹带任何（动作/神态）括号说明，只写角色直接开口说出的原话）。\n\
+4. 设计 1 句纯口语试音台词 `primary_timbre_line`（20~35字，必须是角色直接开口说出的自然原话，严禁写文学旁白、话术总结或括号动作说明）。\n\
 严格输出单个 JSON Object：\n\
 {\"characters\": [{\"character_id\": \"char-001\", \"name\": str, \"role\": str, \"gender_age\": str, \"language_or_dialect\": str, \"voice_design_prompt\": str, \"singing_vocal_tags\": str, \"doubao_voice_id\": str, \"minimax_voice_id\": str, \"speed\": 1.0, \"primary_timbre_line\": str}]}";
 

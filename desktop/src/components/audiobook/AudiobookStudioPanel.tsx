@@ -92,9 +92,8 @@ export const AudiobookStudioPanel: React.FC = () => {
       setCatalog(catRes.data);
       setAudioSettings(setRes.data);
       setBreezeStatus(brRes.data);
-      if (!setRes.data.fishAudioKeyConfigured && setRes.data.volcengineKeyConfigured) {
-        setProvider("doubao");
-      }
+      if (brRes.data.ready) setProvider((cur) => (cur === "fish" ? "breeze" : cur));
+      else if (!setRes.data.fishAudioKeyConfigured && setRes.data.volcengineKeyConfigured) setProvider("doubao");
     } catch { /* 静默降级 */ }
   }, []);
 
@@ -108,6 +107,9 @@ export const AudiobookStudioPanel: React.FC = () => {
       setEpisodes(listRes.data);
       setWorkspace(wsRes.data);
       const currentEp = listRes.data.find((e) => e.chapterNum === chapterNum);
+      if (currentEp?.provider && ["breeze", "fish", "doubao", "qwen", "custom"].includes(currentEp.provider)) {
+        setProvider(currentEp.provider as AudioTtsProvider);
+      }
       if (currentEp?.hasMp3 && currentEp.outputMp3) {
         void handleLoadAudio(
           currentEp.outputMp3,
@@ -336,6 +338,7 @@ export const AudiobookStudioPanel: React.FC = () => {
               setDirtyCount((c) => c + 1);
             }}
             onCatalogUpdated={setCatalog}
+            onChapterRemixed={(mp3, dur) => { void handleLoadAudio(mp3, `${workspace.script.title}（${provider} · ${dur}s）`); void refreshProjectState(); }}
             onSave={() => void handleSaveWorkspace()}
           />
         )}

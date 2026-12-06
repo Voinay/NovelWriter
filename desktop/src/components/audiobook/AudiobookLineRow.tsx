@@ -4,7 +4,7 @@
 
 import React, { useRef } from "react";
 
-import { ArrowUpToLine, Play, Plus, Scissors, Trash2, X } from "lucide-react";
+import { ArrowUpToLine, Check, Loader2, Play, Plus, RotateCcw, Scissors, Square, Trash2, X } from "lucide-react";
 
 import { EmotionTagPicker } from "./EmotionTagPicker";
 
@@ -33,6 +33,10 @@ interface AudiobookLineRowProps {
   speakerNames: string[];
   sfxNames: string[];
   highlighted: boolean;
+  isPlayingLine?: boolean;
+  isRerollingLine?: boolean;
+  isRemixingLine?: boolean;
+  hasPendingRemix?: boolean;
   rowRef: (el: HTMLDivElement | null) => void;
   onUpdate: (patch: Partial<AudiobookLine>) => void;
   onSplitAt: (cursorPos: number | null) => void;
@@ -40,22 +44,16 @@ interface AudiobookLineRowProps {
   onMergeUp: () => void;
   onDelete: () => void;
   onPreviewSfx: (sfxName: string) => void;
+  onPlayLine?: () => void;
+  onRerollLine?: () => void;
+  onApplyRemixLine?: () => void;
 }
 
 export const AudiobookLineRow: React.FC<AudiobookLineRowProps> = ({
-  idx,
-  total,
-  line,
-  speakerNames,
-  sfxNames,
-  highlighted,
-  rowRef,
-  onUpdate,
-  onSplitAt,
-  onInsertBelow,
-  onMergeUp,
-  onDelete,
-  onPreviewSfx,
+  idx, total, line, speakerNames, sfxNames, highlighted,
+  isPlayingLine, isRerollingLine, isRemixingLine, hasPendingRemix,
+  rowRef, onUpdate, onSplitAt, onInsertBelow, onMergeUp, onDelete, onPreviewSfx,
+  onPlayLine, onRerollLine, onApplyRemixLine,
 }) => {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const isNarr = line.speaker === "旁白";
@@ -63,7 +61,11 @@ export const AudiobookLineRow: React.FC<AudiobookLineRowProps> = ({
   const curSfx = line.sfxCue ?? "";
   const hasSfx = curSfx.trim().length > 0;
   const sfxInList = curSfx === "" || sfxNames.includes(curSfx);
-  const sfxMode = line.sfxOnly ? "only" : line.sfxPosition === "end" ? "end" : "start";
+  const sfxMode = line.sfxOnly
+    ? "only"
+    : line.sfxPosition === "start" || line.sfxPosition === "middle" || line.sfxPosition === "end"
+      ? line.sfxPosition
+      : "auto";
   const textRows = Math.min(5, Math.max(2, Math.ceil((line.text.length || 1) / 26)));
 
   const handleSplitClick = () => {
@@ -105,6 +107,42 @@ export const AudiobookLineRow: React.FC<AudiobookLineRowProps> = ({
 
         <div className="flex items-center gap-1 flex-wrap text-[10px]">
           <span className="text-[var(--studio-text-muted)]">场{line.scene}</span>
+          {onPlayLine && (
+            <button
+              type="button"
+              onClick={onPlayLine}
+              disabled={Boolean(isRerollingLine || isRemixingLine)}
+              className="px-1.5 py-0.5 rounded border border-[var(--studio-border)] hover:border-[var(--studio-accent)] text-[var(--studio-text-secondary)] inline-flex items-center gap-0.5 cursor-pointer"
+              title="试听第本句当前缓存音频"
+            >
+              {isPlayingLine ? <Square className="w-2.5 h-2.5 text-[var(--studio-danger)]" /> : <Play className="w-2.5 h-2.5 text-[var(--studio-accent)]" />}
+              <span>{isPlayingLine ? "停" : "听"}</span>
+            </button>
+          )}
+          {onRerollLine && !line.sfxOnly && (
+            <button
+              type="button"
+              onClick={onRerollLine}
+              disabled={Boolean(isRerollingLine || isRemixingLine)}
+              className="px-1.5 py-0.5 rounded border border-[var(--studio-border)] hover:border-[var(--studio-accent)] text-[var(--studio-accent)] inline-flex items-center gap-0.5 cursor-pointer"
+              title="保持原角色音色不变，换新随机种子重读这一句并自动试听"
+            >
+              {isRerollingLine ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <RotateCcw className="w-2.5 h-2.5" />}
+              <span>{isRerollingLine ? "重读中" : "重读"}</span>
+            </button>
+          )}
+          {hasPendingRemix && onApplyRemixLine && (
+            <button
+              type="button"
+              onClick={onApplyRemixLine}
+              disabled={Boolean(isRerollingLine || isRemixingLine)}
+              className="px-1.5 py-0.5 rounded border border-[var(--studio-accent)] bg-[var(--studio-accent-soft)] text-[var(--studio-accent)] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+              title="不重录其他句，直接用刚重读好的本句快速复混替换进整章成品"
+            >
+              {isRemixingLine ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Check className="w-2.5 h-2.5" />}
+              <span>{isRemixingLine ? "替换中" : "替换进整章"}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onUpdate({ innerThought: !line.innerThought })}
@@ -287,15 +325,17 @@ export const AudiobookLineRow: React.FC<AudiobookLineRowProps> = ({
                   }
                 }}
                 className="ui-select text-[10.5px] py-0.5 px-1 w-16 shrink-0"
-                title="设置音效在句首响、句尾响，或纯音效直替不念文字"
+                title="智能：按台词动作词自动对齐；也可手动指定句首、句中、句尾或纯音效"
               >
+                <option value="auto">智能</option>
                 <option value="start">句首</option>
+                <option value="middle">句中</option>
                 <option value="end">句尾</option>
                 <option value="only">纯音效</option>
               </select>
               <button
                 type="button"
-                onClick={() => onUpdate({ sfxCue: "", sfxOnly: false, sfxPosition: "start" })}
+                onClick={() => onUpdate({ sfxCue: "", sfxOnly: false, sfxPosition: "auto", sfxAnchor: "" })}
                 className="ui-btn text-[10px] py-0.5 px-1 shrink-0 text-[var(--studio-danger)]"
                 title="取消/清除本句音效"
               >

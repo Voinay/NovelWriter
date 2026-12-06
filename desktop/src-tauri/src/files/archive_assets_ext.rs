@@ -1,0 +1,189 @@
+//! AI-Canvas 资产扩展辅助模块 —— 同人物多服装、同场景多变化、真实参考台词与旁白/纯发声角色打包。
+
+use regex::Regex;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::path::Path;
+
+use crate::files::archive_assets::PackedMediaBlob;
+
+/// 优先按 `character_id`、其次按名称、再次按别名匹配 `voice_casting.json` 中的声音档案。
+pub fn find_matching_voice<'a>(
+    voice_chars: &'a [Value],
+    cid: &str,
+    name: &str,
+    aliases: &[String],
+) -> Option<&'a Value> {
+    voice_chars
+        .iter()
+        .find(|v| v.get("character_id").and_then(Value::as_str).map(str::trim) == Some(cid))
+        .or_else(|| {
+            voice_chars
+                .iter()
+                .find(|v| v.get("name").and_then(Value::as_str).map(str::trim) == Some(name))
+        })
+        .or_else(|| {
+            voice_chars.iter().find(|v| {
+                let vn = v.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
+                !vn.is_empty() && aliases.iter().any(|a| a.trim() == vn)
+            })
+        })
+}
+
+/// 提取角色音色描述（保留原始 `voice_design_prompt` 精准文本，仅在有非普通话方言或静音锁时补充标注）。
+pub fn build_voice_notes(matched_v: Option<&Value>, sanitize: fn(&str) -> String) -> String {
+    let base = matched_v
+        .and_then(|v| v.get("voice_design_prompt").or_else(|| v.get("voice_notes")))
+        .and_then(Value::as_str)
+        .map(sanitize)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "吐字清晰贴合角色性格".into());
+    let Some(v) = matched_v else { return base };
+    let mut parts = vec![base.clone()];
+    if v.get("no_dialogue").and_then(Value::as_bool) == Some(true) && !base.contains("无对白") {
+        parts.push("【无对白/静音角色】".into());
+    }
+    let dialect = v
+        .get("language_or_dialect")
+        .or_else(|| v.get("dialect_tag"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if !dialect.is_empty() && dialect != "中文·普通话" {
+        let short = dialect.strip_prefix("中文·").unwrap_or(dialect).trim();
+        if !short.is_empty() && !base.contains(short) {
+            parts.push(format!("【语种/方言锁：{short}】"));
+        }
+    }
+    sanitize(&parts.join(" "))
+}
+
+/// 提取角色锁定参考音对应的真实参考台词（去除动作括号，兜底 `"角色参考干声"`）。
+pub fn extract_voice_transcript(matched_v: Option<&Value>, sanitize: fn(&str) -> String) -> String {
+    let raw = matched_v
+        .and_then(|v| v.pointer("/voice_samples/primary_timbre/transcript"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if raw.is_empty() {
+        return "角色参考干声".into();
+    }
+    let cleaned = Regex::new(r"（[^）]*）|\([^)]*\)|【[^】]*】")
+        .map(|re| re.replace_all(raw, "").split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_else(|_| raw.to_string());
+    let safe = sanitize(&cleaned);
+    if safe.is_empty() { "角色参考干声".into() } else { safe.chars().take(200).collect() }
+}
+
+/// 组装包含「同人物多服装变体（共享脸部与音色）」的结构化角色 `visualNotes`。
+pub fn format_char_visual_notes(appearance: &str, wardrobe: &str, outfit_variants: Option<&Value>) -> String {
+    let mut out = format!("【外观】{appearance} 【默认常服】{wardrobe}");
+    let Some(arr) = outfit_variants.and_then(Value::as_array) else { return out };
+    let mut items = Vec::new();
+    for (i, v) in arr.iter().take(8).enumerate() {
+        let nm = v.get("variant_name").or_else(|| v.get("label")).and_then(Value::as_str).unwrap_or("").trim();
+        let pr = v.get("outfit_prompt").or_else(|| v.get("wardrobe_desc")).and_then(Value::as_str).unwrap_or("").trim();
+        if !nm.is_empty() || !pr.is_empty() {
+            items.push(format!("{}.{}：{}", i + 1, if nm.is_empty() { "换装" } else { nm }, pr));
+        }
+    }
+    if !items.is_empty() {
+        out.push_str(" 【同人物多服装变体】");
+        out.push_str(&items.join("；"));
+    }
+    out
+}
+
+/// 组装包含「同场景多状态变化（共享空间结构）」的结构化场景 `visualNotes`。
+pub fn format_scene_visual_notes(spatial: &str, state_variants: Option<&Value>) -> String {
+    let mut out = format!("正反打空间锚点：{spatial}");
+    let Some(arr) = state_variants.and_then(Value::as_array) else { return out };
+    let mut items = Vec::new();
+    for (i, v) in arr.iter().take(8).enumerate() {
+        let nm = v.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
+        let tod = v.get("time_of_day").and_then(Value::as_str).unwrap_or("").trim();
+        let pr = v.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim();
+        if !nm.is_empty() || !pr.is_empty() {
+            let t = if tod.is_empty() { String::new() } else { format!("({tod})") };
+            items.push(format!("{}.{}{t}：{}", i + 1, if nm.is_empty() { "变体" } else { nm }, pr));
+        }
+    }
+    if !items.is_empty() {
+        out.push_str(" 【同场景多状态变化】");
+        out.push_str(&items.join("；"));
+    }
+    out
+}
+
+/// 追加「旁白」与「纯发声角色（如未露面中介）」的标准化声纹角色卡，确保短剧与有声书 100% 同音色。
+#[allow(clippy::too_many_arguments)]
+pub fn append_extra_voice_cards(
+    proj_dir: &Path,
+    voice_chars: &[Value],
+    exported_ids: &HashSet<String>,
+    exported_names: &HashSet<String>,
+    include_voice_media: bool,
+    ts: u64,
+    chars_out: &mut Vec<Value>,
+    media_blobs: &mut Vec<PackedMediaBlob>,
+    read_bound_voice: fn(&Path, &Value) -> Option<(String, Vec<u8>)>,
+    sanitize: fn(&str) -> String,
+    trunc_fn: fn(&str, usize) -> String,
+) {
+    for v in voice_chars {
+        let cid = v.get("character_id").and_then(Value::as_str).unwrap_or("").trim();
+        let name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        if cid.is_empty() || name.is_empty() || exported_ids.contains(cid) || exported_names.contains(name) {
+            continue;
+        }
+        let is_nar = v.get("is_narrator").and_then(Value::as_bool) == Some(true) || name == "旁白";
+        let is_vo = v.get("voice_only").and_then(Value::as_bool) == Some(true);
+        let has_ref = v.pointer("/local_reference_audio/rel_path").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+        if !is_vo && !has_ref {
+            continue;
+        }
+        let idx = chars_out.len();
+        let cname = trunc_fn(name, 100);
+        let role = trunc_fn(
+            v.get("role").and_then(Value::as_str).unwrap_or(if is_nar { "旁白 / 讲述人" } else { "纯发声配角" }),
+            160,
+        );
+        let v_notes = build_voice_notes(Some(v), sanitize);
+        let mut card = json!({
+            "id": cid, "libraryOrder": idx, "kind": "character", "name": cname,
+            "key": format!("char_{:03}", idx + 1), "aliases": [],
+            "summary": trunc_fn(&format!("{role}（声音角色卡，供短剧/有声读物统一配音）"), 480),
+            "visualNotes": trunc_fn(&format!("【声音定位】{role}（纯声音/画外音资产，无需强行出镜）"), 600),
+            "storyRole": role, "importance": "supporting", "confirmed": true,
+            "createdAt": ts, "updatedAt": ts, "source": "ai", "identity": role,
+            "ageBand": "青年", "gender": if v_notes.contains('女') { "女" } else { "男" },
+            "personality": role, "wardrobeDefault": "画外音/无固定造型",
+            "voiceNotes": v_notes, "relationships": [], "referenceImages": [],
+            "voiceClips": [], "refmods": [], "actions": []
+        });
+        let reference = if include_voice_media { v.get("local_reference_audio") } else { None };
+        if let Some((reference, (ext, bytes))) = reference.and_then(|e| read_bound_voice(proj_dir, e).map(|m| (e, m))) {
+            let mid = format!("media-voice-{cid}");
+            let rel_media_path = format!("media/{mid}.{ext}");
+            let clip_id = format!("clip-{cid}-ref");
+            let transcript = extract_voice_transcript(Some(v), sanitize);
+            let mut clip = json!({
+                "id": clip_id, "kind": "timbre", "label": format!("{cname}·参考声纹"),
+                "audioUrl": format!("aicasset-media:{mid}"), "transcript": transcript,
+                "createdAt": ts, "updatedAt": ts
+            });
+            if let Some(d) = reference.get("duration_sec").and_then(Value::as_f64).filter(|d| *d > 0.0) {
+                clip["durationSec"] = json!(d);
+            }
+            card["voiceClips"] = json!([clip]);
+            card["primaryVoiceClipId"] = json!(clip_id);
+            media_blobs.push(PackedMediaBlob {
+                media_id: mid, rel_media_path: rel_media_path.clone(),
+                archive_rel: format!("assets/{rel_media_path}"),
+                sha256: format!("{:x}", Sha256::digest(&bytes)), bytes,
+            });
+        }
+        chars_out.push(card);
+    }
+}

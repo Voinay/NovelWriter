@@ -116,7 +116,7 @@ pub async fn run_blind_audio_judge(
     let mix_json = serde_json::to_string(mix_cfg).unwrap_or_else(|_| "{}".to_string());
 
     let prompt = format!(
-        "你是顶级商业有声剧终审听觉质检导演（Audio QA Judge）。\n请认真盲听这段 .mp3 音频，逐字对照剧本检查：\n1. 读音与吞字截断错误；\n2. 重呼吸与机械断句瑕疵（旁白严禁加任何情感标签）；\n3. 节奏停顿与音效/BGM 混音平衡（当前参数：{mix_json}）。\n\n剧本台词列表：\n{lines_json}\n\n严格输出 JSON（最多只重录 3 句最影响听感的问题行；若已达商业水准 overall_score >= 8.5 则 verdict=PASS 且 line_repairs 为空）：\n{{\"overall_score\": 8.8, \"verdict\": \"PASS 或 REPAIR\", \"summary\": \"2句总评\", \"line_repairs\": [{{\"index\": 0, \"new_text\": \"修改后纯文本\", \"new_tags\": []}}], \"mix_repairs\": {{\"bgm_volume\": 0.38, \"scene_gap_ms\": 850, \"mute_pad_after_ms\": 320}}}}"
+        "你是顶级商业有声剧终审听觉质检导演（Audio QA Judge）。\n请认真盲听这段 .mp3 音频，逐字对照剧本严格检查（存在以下任一明显缺陷则 overall_score 必须 < 8.5 且 verdict=REPAIR）：\n1. 声场一致性：旁白与各角色必须同为近场干声，严禁出现空旷大厅混响/教堂回声与干声割裂；\n2. 响度与音质：各角色之间音量必须均衡，严禁突然尖叫爆音刺耳或某角色闷声过小；\n3. 读音与人称归属：严禁吞字截断、严禁第三人称动作描写错用角色声音念出；\n4. 重呼吸与断句：旁白严禁重吸气或诡异慢速拖腔断句（当前混音参数：{mix_json}）。\n\n剧本台词列表：\n{lines_json}\n\n严格输出 JSON（最多只重录 3 句最影响听感的问题行；若已达商业水准 overall_score >= 8.5 则 verdict=PASS 且 line_repairs 为空）：\n{{\"overall_score\": 8.8, \"verdict\": \"PASS 或 REPAIR\", \"summary\": \"2句总评\", \"line_repairs\": [{{\"index\": 0, \"new_text\": \"修改后纯文本\", \"new_tags\": []}}], \"mix_repairs\": {{\"bgm_volume\": 0.38, \"scene_gap_ms\": 850, \"mute_pad_after_ms\": 320}}}}"
     );
 
     let (url, payload, is_openai) = if creds.audio_qa_protocol == "openai_chat" {

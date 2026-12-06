@@ -131,7 +131,7 @@ pub async fn sync_single_chapter_archivist(
 请完整阅读本章正文，对照《已有资产花名册》，输出本章《增量资产变更单与出场账本》：\n\
 【硬性铁律】：\n\
 1. 识别别名防重：若本章人物是花名册已有角色的外号/本名，严禁重复建新角色，归入已有角色并在 `aliases` 补充；\n\
-2. 零遗漏角色：本章新出场的有名人物、关键配角或开口植物器物角色（设 `is_object_speaker: true`）全部收入 `new_characters`，并标注其口音语种 `language_or_dialect`（默认 `{default_lang_tag}`，若有特定方言或跨国口音则如实标注）；\n\
+2. 零遗漏角色：本章新出场的有名人物、关键配角或开口植物器物角色（设 `is_object_speaker: true`）全部收入 `new_characters`，标注口音语种 `language_or_dialect`（默认 `{default_lang_tag}`）；其 `voice_design_prompt` 必须是 20~42 字自然选角句（如“一位声音清脆明亮的年轻女性，使用标准普通话，语速轻快，语气亲切自然。”），严禁写否定词、棚录术语、外貌材质、剧情梗或引号台词；\n\
 3. 换装追踪：若已有角色在本章换了新服饰，写入 `character_outfit_updates`；\n\
 4. 原子化单件道具：每件关键实物道具/法器/载具必须单独列一条 `new_props`（严禁把多件物品合并成一条！）；\n\
 5. 用与本章正文一致的语言提炼 2～3 句话 `synopsis`（本章剧情简要）与 1 句话 `hook_note`（章末悬念钩子）。\n\

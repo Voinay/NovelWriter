@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::audiobook::catalog::find_media_binary;
-use crate::audiobook::sfx_matcher::{match_foley_sfx, SfxEntry};
+use crate::audiobook::sfx_matcher::{match_foley_sfx, resolve_sfx_placement, SfxEntry};
 use crate::audiobook::tts_clients::probe_duration_ms;
 use crate::audiobook::{AudiobookLine, AudiobookMixConfig};
 use crate::response::{AppError, AppResult};
@@ -94,7 +94,7 @@ pub fn render_audiobook_mix(
     let pad_after = cfg.mute_pad_after_ms.clamp(150, 800) as u64;
     let hp_hz = cfg.debreath_highpass_hz.clamp(60, 160);
     let gate_th = cfg.debreath_gate_threshold.clamp(0.006, 0.04);
-    let gate_ratio = cfg.debreath_gate_ratio.clamp(1.5, 5.0);
+    let soft_ratio = cfg.debreath_gate_ratio.clamp(1.3, 2.0);
     let max_overlay_sfx = ((lines.len() as f64) / 4.0).ceil().clamp(12.0, 32.0) as usize;
 
     let work_dir = out_mp3.parent().unwrap_or_else(|| Path::new(".")).join("_mix_tmp");
@@ -106,6 +106,7 @@ pub fn render_audiobook_mix(
     let mut direct_sfx_log: Vec<String> = Vec::new();
     let mut cursor_ms: u64 = 350;
     let mut prev_scene: Option<u32> = None;
+    let mut prev_thought = false;
     let mut climax_window: Option<(f64, f64)> = None;
     let mut silence_start_sec: Option<f64> = None;
     let mut ending_return_sec: Option<f64> = None;
@@ -132,17 +133,72 @@ pub fn render_audiobook_mix(
                 }
             }
         }
-        if ln.inner_thought && extra_lead_ms == 0 {
-            extra_lead_ms = 220;
+        if ln.inner_thought && !prev_thought && extra_lead_ms == 0 {
+            extra_lead_ms = 120;
         }
         prev_scene = Some(ln.scene);
+        prev_thought = ln.inner_thought;
 
-        let raw_dur_ms = probe_duration_ms(path)?;
-        let eff_speed = if ln.sfx_only || ln.speed <= 0.1 { 1.0 } else { ln.speed.clamp(0.75, 1.35) };
-        let dur_ms = ((raw_dur_ms as f64) / eff_speed).round().max(80.0) as u64;
-        let st = cursor_ms + extra_lead_ms;
-        let en = st + dur_ms;
+        // 内心独白不再强制 atempo 放慢（避免金属变调与发虚），仅尊重显式非默认语速
+        let eff_speed = if ln.sfx_only || ln.inner_thought || ln.speed <= 0.1 { 1.0 } else { ln.speed.clamp(0.75, 1.35) };
         let cue = ln.bgm_cue.trim();
+
+        let mut gap = (ln.gap_after_ms as u64).clamp(45, 1400);
+        if gap == 0 { gap = default_gap; }
+        // 句内句号由 silenceremove 保持在 ~0.32s；单条之间留足从容呼吸：同人 750ms、换人 850ms、段尾 950ms
+        if !ln.sfx_only && gap > 80 {
+            gap = if gap < 260 {
+                gap.max(default_gap.max(750))
+            } else {
+                gap.max(950)
+            };
+            let switches_speaker = lines.get(idx + 1).is_some_and(|nxt| !nxt.sfx_only && nxt.speaker != ln.speaker);
+            if switches_speaker {
+                gap = gap.max(850);
+            }
+        }
+        if cue == "climax_mute" { gap = gap.max(climax_gap.max(950)); }
+        let trail_ms = if idx + 1 == lines.len() { 1400 } else { gap };
+        let delay_part = if extra_lead_ms > 0 { format!(",adelay={extra_lead_ms}|{extra_lead_ms}") } else { String::new() };
+        let tempo_part = if !ln.sfx_only && (eff_speed - 1.0).abs() > 0.02 {
+            format!(",atempo={eff_speed:.2}")
+        } else {
+            String::new()
+        };
+
+        let seg_wav = work_dir.join(format!("seg_{idx:04}.wav"));
+        let is_loud_emotion = ln.tags.iter().any(|t| matches!(t.as_str(), "shouting" | "angry" | "excited"));
+        let is_whisper = ln.tags.iter().any(|t| matches!(t.as_str(), "whispering" | "whisper"));
+        let target_i = if is_whisper { "-19.5" } else if is_loud_emotion { "-16.5" } else { "-18.0" };
+        let soft_gate = (gate_th * 0.45).clamp(0.004, 0.012);
+        let af = if ln.sfx_only {
+            format!(
+                "aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:3.0,volume=0.88{delay_part},apad=pad_dur={:.3}",
+                trail_ms as f64 / 1000.0
+            )
+        } else {
+            // 全频段清晰吐字 + 响度归一 + 轻柔压缩句内超长句号停顿（上限 ~0.32s，自然保留短逗号呼吸）
+            format!(
+                "aformat=sample_rates=48000:channel_layouts=stereo{tempo_part},highpass=f={hp_hz},agate=threshold={soft_gate:.4}:ratio={soft_ratio:.1}:attack=8:release=110,loudnorm=I={target_i}:TP=-1.8:LRA=8,aresample=48000,silenceremove=start_periods=1:start_duration=0.02:start_threshold=-42dB:start_silence=0.04:stop_periods=-1:stop_duration=0.19:stop_threshold=-42dB:stop_silence=0.13:detection=rms,alimiter=limit=0.89:attack=5:release=50{delay_part},apad=pad_dur={:.3}",
+                trail_ms as f64 / 1000.0
+            )
+        };
+        run_ffmpeg_checked(
+            &ffmpeg,
+            &[
+                "-y".into(), "-i".into(), path.to_string_lossy().into_owned(),
+                "-af".into(), af, "-ar".into(), "48000".into(), "-ac".into(), "2".into(),
+                "-c:a".into(), "pcm_s16le".into(),
+                seg_wav.to_string_lossy().into_owned(),
+            ],
+            &format!("规范化第 {} 句音频失败", idx + 1),
+        )?;
+
+        // 按压缩静音后的真实切片时长锚定时间轴，确保 100~500 句长章零漂移且音效精确对齐
+        let seg_total_ms = probe_duration_ms(&seg_wav)?;
+        let voiced_ms = seg_total_ms.saturating_sub(extra_lead_ms + trail_ms).max(80);
+        let st = cursor_ms + extra_lead_ms;
+        let en = st + voiced_ms;
         if cue == "climax_mute" && climax_window.is_none() {
             climax_window = Some((st.saturating_sub(pad_before) as f64 / 1000.0, (en + pad_after) as f64 / 1000.0));
         } else if cue == "scene_break_silence" && silence_start_sec.is_none() {
@@ -156,56 +212,17 @@ pub fn render_audiobook_mix(
             direct_sfx_log.push(format!("[拟声直替] {} -> {fname}", ln.text.trim()));
         } else if placed_sfx.len() < max_overlay_sfx && !ln.sfx_cue.trim().is_empty() && !sfx_catalog.is_empty() {
             if let Some(hit) = match_foley_sfx(&ln.sfx_cue, sfx_catalog) {
-                let is_end = ln.sfx_position.trim().eq_ignore_ascii_case("end");
-                let sfx_start_ms = if is_end { en.saturating_sub(140) } else { st.saturating_sub(100) };
-                let pos_lbl = if is_end { "句尾" } else { "句首" };
+                let pl = resolve_sfx_placement(&ln.text, &ln.sfx_cue, &ln.sfx_position, &ln.sfx_anchor, &hit, voiced_ms);
+                let sfx_start_ms = st.saturating_add(pl.offset_ms).saturating_sub(pl.pre_roll_ms);
                 placed_sfx.push(PlacedSfx {
                     path: hit.path,
-                    rel: format!("{}({pos_lbl}) -> {}", ln.sfx_cue.trim(), hit.rel),
+                    rel: format!("{}({}) -> {}", ln.sfx_cue.trim(), pl.position_label, hit.rel),
                     start_ms: sfx_start_ms,
                 });
             }
         }
-
-        let mut gap = (ln.gap_after_ms as u64).clamp(45, 1400);
-        if gap == 0 { gap = default_gap; }
-        if cue == "climax_mute" { gap = gap.max(climax_gap); }
-        let trail_ms = if idx + 1 == lines.len() { 1500 } else { gap };
-        let delay_part = if extra_lead_ms > 0 { format!(",adelay={extra_lead_ms}|{extra_lead_ms}") } else { String::new() };
-        let tempo_part = if !ln.sfx_only && (eff_speed - 1.0).abs() > 0.02 {
-            format!(",atempo={eff_speed:.2}")
-        } else {
-            String::new()
-        };
-
-        let seg_wav = work_dir.join(format!("seg_{idx:04}.wav"));
-        let af = if ln.sfx_only {
-            format!(
-                "aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:3.0,volume=0.88{delay_part},apad=pad_dur={:.3}",
-                trail_ms as f64 / 1000.0
-            )
-        } else if ln.inner_thought {
-            format!(
-                "aformat=sample_rates=48000:channel_layouts=stereo{tempo_part},highpass=f={hp_hz},agate=threshold={gate_th:.4}:ratio={gate_ratio:.1}:attack=8:release=90,aecho=0.8:0.88:28:0.15{delay_part},apad=pad_dur={:.3}",
-                trail_ms as f64 / 1000.0
-            )
-        } else {
-            format!(
-                "aformat=sample_rates=48000:channel_layouts=stereo{tempo_part},highpass=f={hp_hz},agate=threshold={gate_th:.4}:ratio={gate_ratio:.1}:attack=8:release=90{delay_part},apad=pad_dur={:.3}",
-                trail_ms as f64 / 1000.0
-            )
-        };
-        run_ffmpeg_checked(
-            &ffmpeg,
-            &[
-                "-y".into(), "-i".into(), path.to_string_lossy().into_owned(),
-                "-af".into(), af, "-c:a".into(), "pcm_s16le".into(),
-                seg_wav.to_string_lossy().into_owned(),
-            ],
-            &format!("规范化第 {} 句音频失败", idx + 1),
-        )?;
         concat_lines.push(format!("file '{}'", seg_wav.to_string_lossy().replace('\'', "'\\''")));
-        cursor_ms = en + trail_ms;
+        cursor_ms += seg_total_ms;
     }
 
     let concat_list = work_dir.join("concat.txt");

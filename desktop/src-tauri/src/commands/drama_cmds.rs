@@ -22,7 +22,9 @@ use crate::files::archive_nodes::AiCanvasExportOptions;
 use crate::files::general_export::{
     export_general_standard_pack, GeneralExportOptions, GeneralExportReceipt,
 };
-use crate::files::project_archive::{export_ai_canvas_bundle_for_desktop, reveal_or_open_export, ExportBundleReceipt};
+use crate::files::project_archive::{
+    export_ai_canvas_bundle_for_desktop, launch_ai_canvas_app, reveal_or_open_export, ExportBundleReceipt,
+};
 use crate::files::project_archive::sync_delivery::{self, SyncReceipt, SyncTarget, SyncTicket};
 use crate::novel::detail::ProjectDetail;
 use crate::response::{AppError, IpcResponse};
@@ -244,7 +246,7 @@ pub async fn ai_canvas_sync_receipt_cmd(
     IpcResponse::from_result(result)
 }
 
-/// 在 Finder 中定位导出目录/文件，或直接唤起 AI-Canvas 打开。
+/// 在 Finder 中定位导出目录/文件，或直接唤起打开。
 #[tauri::command]
 pub fn reveal_export_cmd(
     window: WebviewWindow,
@@ -255,6 +257,12 @@ pub fn reveal_export_cmd(
     IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
         reveal_or_open_export(&state.root(), &target_path, open_directly)
     }))
+}
+
+/// 一键拉起或切到前台本机已安装的 AI Canvas 桌面应用。
+#[tauri::command]
+pub fn launch_ai_canvas_cmd(window: WebviewWindow) -> IpcResponse<String> {
+    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| launch_ai_canvas_app()))
 }
 
 /// 运行专职「单章场记与资产账本 Agent」逐章补全人物、换装、独立道具与剧情简要。

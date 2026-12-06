@@ -8,6 +8,7 @@ import type {
   AudioSettingsInput,
   AudiobookCatalogView,
   AudiobookEpisodeSummary,
+  AudiobookLine,
   AudiobookMixConfig,
   AudiobookRenderReceipt,
   AudiobookRenderRequest,
@@ -21,6 +22,7 @@ import type {
   MaskedRoleAndProxyView,
   RoleAndProxySettingsInput,
   SavedAudiobookVoice,
+  SingleLineAudioResult,
   VoiceCastEntry,
 } from "../types/audiobook";
 import type { MaskedSettingsView, ProjectDetail, VoicePreviewResult } from "../types";
@@ -94,6 +96,48 @@ export function cancelAudiobookTask() {
 
 export function readAudiobookAudioUri(slug: string, audioPath: string) {
   return callIpc<string>("read_audiobook_audio_cmd", { slug, audioPath });
+}
+
+export function readAudiobookLineAudio(params: {
+  slug: string;
+  chapterNum: number;
+  lineIndex: number;
+  provider: string;
+  fishModel?: string;
+}) {
+  return callIpc<SingleLineAudioResult>("read_audiobook_line_audio_cmd", {
+    slug: params.slug,
+    chapterNum: params.chapterNum,
+    lineIndex: params.lineIndex,
+    provider: params.provider,
+    fishModel: params.fishModel ?? null,
+  });
+}
+
+export function rerollAudiobookLine(params: {
+  slug: string;
+  chapterNum: number;
+  lineIndex: number;
+  updatedLine?: AudiobookLine;
+  provider: string;
+  fishModel?: string;
+  proxyOverride?: string;
+  seed?: number;
+  remixChapter?: boolean;
+  remixOnly?: boolean;
+}) {
+  return callIpc<SingleLineAudioResult>("reroll_audiobook_line_cmd", {
+    slug: params.slug,
+    chapterNum: params.chapterNum,
+    lineIndex: params.lineIndex,
+    updatedLine: params.updatedLine ?? null,
+    provider: params.provider,
+    fishModel: params.fishModel ?? null,
+    proxyOverride: params.proxyOverride ?? null,
+    seed: params.seed ?? null,
+    remixChapter: Boolean(params.remixChapter),
+    remixOnly: Boolean(params.remixOnly),
+  });
 }
 
 export function fetchFishVoices() {
