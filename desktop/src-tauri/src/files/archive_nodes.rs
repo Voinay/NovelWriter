@@ -154,6 +154,11 @@ pub fn build_episode_canvas(
                 })
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "（本段按分镜提示词发声）".into());
+            let audio_label = if prompt.contains("无配乐") || prompt.contains("无BGM") {
+                "无配乐；同期人声与真实环境声"
+            } else {
+                "同期人声、真实环境声与克制配乐"
+            };
             json!({
                 "id": row_id,
                 "shotNo": (i + 1).to_string(),
@@ -162,7 +167,7 @@ pub fn build_episode_canvas(
                 "camera": "运动跟拍",
                 "content": if summary.is_empty() { prompt } else { summary },
                 "dialogue": dlg,
-                "audio": "无BGM；现场真实物理音效",
+                "audio": audio_label,
                 "transition": "切",
                 "duration": dur,
                 "note": format!("{}（≤{}图/≤{}音）", model_spec.display_name, model_spec.max_images, model_spec.max_audios)

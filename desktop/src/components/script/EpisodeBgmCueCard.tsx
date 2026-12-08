@@ -43,12 +43,16 @@ export const EpisodeBgmCueCard: React.FC<EpisodeBgmCueCardProps> = ({
   };
   const cues = sheet.cues ?? [];
 
-  const matchedEpMusic = musicPack?.directions?.[0]?.episode_scene_cues?.find(
-    (c) => c.episode_num === episodeNum,
-  );
+  const selectedDirId = musicPack?.selected_direction_id ?? "A";
+  const activeDir =
+    musicPack?.directions?.find((d) => d.direction_id === selectedDirId) ??
+    musicPack?.directions?.[0];
+  const libraryBeds = activeDir?.pure_instrumental_beds ?? [];
+  const matchedEpMusic = activeDir?.episode_scene_cues?.find((c) => c.episode_num === episodeNum);
   const bgmGenPrompt =
     matchedEpMusic?.suno_api?.payload?.prompt ||
     matchedEpMusic?.minimax_music_api?.payload?.prompt ||
+    libraryBeds[0]?.suno_api?.payload?.style ||
     "";
 
   const updateCue = (idx: number, patch: Partial<BgmCuePoint>) => {
@@ -61,25 +65,26 @@ export const EpisodeBgmCueCard: React.FC<EpisodeBgmCueCardProps> = ({
   const handleCopyCueSheet = () => {
     const lines = [
       `【EP${String(episodeNum).padStart(3, "0")} 后期独立 BGM 配乐与剪映卡点建议单】`,
+      activeDir ? `联动 ④ 配乐方向：方向 ${activeDir.direction_id} · ${activeDir.direction_name}` : "",
       `推荐氛围：${sheet.recommended_mood ?? ""}`,
       `对白闪避：建议 ${sheet.ducking_db ?? -16}dB（剪映开启“智能闪避”）`,
       ...cues.map(
         (c) =>
-          `- [${c.time_range}] (${c.block_id}) ${c.action} ｜ 对位画面/台词：${c.anchor_quote} ｜ ${c.note}`,
+          `- [${c.time_range}] (${c.block_id})${c.track_title ? ` 曲目：${c.track_title} ｜` : ""} ${c.action} ｜ 对位画面/台词：${c.anchor_quote} ｜ ${c.note}`,
       ),
-    ];
+    ].filter(Boolean);
     void navigator.clipboard.writeText(lines.join("\n"));
     onCopySuccess("已复制本集《后期 BGM 卡点建议单》，可在剪映后期对照贴音乐！");
   };
 
   return (
     <div className="space-y-3 text-xs">
-      {/* 置顶主卡：本集后期独立 BGM 时间点建议单 */}
+      {/* 置顶主卡：本集后期独立 BGM 剧情情绪分段单 */}
       <div className="ui-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 font-semibold text-sm text-[var(--studio-accent)]">
             <Music className="w-4 h-4 shrink-0" />
-            <span>后期 BGM 与卡点建议单 ({cues.length} 处)</span>
+            <span>后期剪辑 BGM 情绪分段单 ({cues.length} 段)</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -98,7 +103,7 @@ export const EpisodeBgmCueCard: React.FC<EpisodeBgmCueCardProps> = ({
             )}
             <button type="button" onClick={handleCopyCueSheet} className="ui-btn py-1 px-2 text-xs">
               <Copy className="w-3 h-3" />
-              <span>复制卡点单</span>
+              <span>复制配乐单</span>
             </button>
             <button
               type="button"
@@ -108,11 +113,11 @@ export const EpisodeBgmCueCard: React.FC<EpisodeBgmCueCardProps> = ({
                   cues: [
                     ...cues,
                     {
-                      time_range: "00:30-00:45",
-                      block_id: `S0${cues.length + 1}`,
+                      time_range: "00:35-00:40",
+                      block_id: "S03-S04",
                       anchor_quote: "反转台词/动作锚点",
-                      action: "黄金卡点·硬切静音 1 秒",
-                      note: "留白突出台词反差",
+                      action: "剧情转折 · 硬切静音留白 1.5s",
+                      note: "留白突出台词反差后再切入副曲",
                     },
                   ],
                 })
@@ -120,10 +125,25 @@ export const EpisodeBgmCueCard: React.FC<EpisodeBgmCueCardProps> = ({
               className="ui-btn py-1 px-2 text-xs"
             >
               <Plus className="w-3 h-3" />
-              <span>加卡点</span>
+              <span>加情绪段</span>
             </button>
           </div>
         </div>
+
+        {activeDir && (
+          <div className="rounded-md bg-[var(--studio-elevated)] border border-[var(--studio-border)] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="text-[var(--studio-text-secondary)] truncate">
+              联动 ④ 主推曲库：<strong className="text-[var(--studio-text)]">方向 {activeDir.direction_id} · {activeDir.direction_name}</strong>（{libraryBeds.length} 首）
+            </span>
+            <button type="button" onClick={onJumpToVoices} className="ui-btn py-0.5 px-2 text-[11px] shrink-0">
+              去 ④ 换曲库/改曲风
+            </button>
+          </div>
+        )}
+
+        <p className="m-0 text-[11px] text-[var(--studio-text-muted)] leading-relaxed">
+          按剧情起承转合跨切片连续铺曲（1 集通常 2～4 段），可直接选用 ④ 曲库曲目、静音留白或手填自有音乐。
+        </p>
 
         <div className="flex items-center gap-2">
           <input
@@ -131,15 +151,15 @@ export const EpisodeBgmCueCard: React.FC<EpisodeBgmCueCardProps> = ({
             value={sheet.recommended_mood ?? ""}
             onChange={(e) => onChangeCueSheet({ ...sheet, recommended_mood: e.target.value })}
             placeholder="本集推荐 BGM 曲风情绪（后期可自由换曲）"
-            className="ui-input py-1.5 text-xs flex-1"
+            className="ui-input py-1.5 px-2.5 text-xs flex-1 min-w-0"
           />
           <div className="flex items-center gap-1 shrink-0">
-            <span className="text-[var(--studio-text-muted)]">闪避:</span>
+            <span className="text-[var(--studio-text-muted)] whitespace-nowrap">人声闪避:</span>
             <input
               type="number"
               value={sheet.ducking_db ?? -16}
               onChange={(e) => onChangeCueSheet({ ...sheet, ducking_db: Number(e.target.value) })}
-              className="ui-input py-1.5 px-2 text-xs w-16"
+              className="ui-input py-1.5 px-2 text-xs font-mono text-center w-16"
             />
             <span className="text-[var(--studio-text-muted)]">dB</span>
           </div>
@@ -151,37 +171,82 @@ export const EpisodeBgmCueCard: React.FC<EpisodeBgmCueCardProps> = ({
               key={idx}
               className="bg-[var(--studio-elevated)] border border-[var(--studio-border)] p-2.5 rounded-lg space-y-1.5"
             >
-              <div className="flex items-center gap-1.5">
+              <div className="grid grid-cols-12 gap-1.5 items-center">
                 <input
                   type="text"
                   value={c.block_id}
                   onChange={(e) => updateCue(idx, { block_id: e.target.value })}
-                  placeholder="S01"
-                  className="ui-input py-1 px-2 text-xs font-mono w-14 shrink-0"
+                  placeholder="S01-S03"
+                  title="覆盖分镜范围（如 S01-S03）"
+                  className="ui-input col-span-3 py-1 px-2 text-xs font-mono"
                 />
                 <input
                   type="text"
                   value={c.time_range}
                   onChange={(e) => updateCue(idx, { time_range: e.target.value })}
-                  placeholder="00:00-00:15"
-                  className="ui-input py-1 px-2 text-xs font-mono w-28 shrink-0"
+                  placeholder="00:00-00:45"
+                  title="预计时间区间"
+                  className="ui-input col-span-3 py-1 px-2 text-xs font-mono"
                 />
                 <input
                   type="text"
                   value={c.action}
                   onChange={(e) => updateCue(idx, { action: e.target.value })}
-                  placeholder="渐入 / 闪避-16dB / 硬切静音"
-                  className="ui-input py-1 px-2 text-xs font-semibold flex-1"
+                  placeholder="开篇铺底 / 反转静音 / 高潮尾钩"
+                  className="ui-input col-span-5 py-1 px-2 text-xs font-semibold"
                 />
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangeCueSheet({ ...sheet, cues: cues.filter((_, i) => i !== idx) })
+                <div className="col-span-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeCueSheet({ ...sheet, cues: cues.filter((_, i) => i !== idx) })
+                    }
+                    className="ui-btn ui-btn--ghost p-1 text-[var(--studio-danger)]"
+                    title="删除本段配乐建议"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={
+                    !c.track_title
+                      ? ""
+                      : c.track_title === "静音留白"
+                        ? "静音留白"
+                        : libraryBeds.some((b) => b.title === c.track_title)
+                          ? c.track_title
+                          : "__custom__"
                   }
-                  className="ui-btn ui-btn--ghost p-1 text-[var(--studio-danger)] shrink-0"
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    updateCue(idx, { track_title: v === "__custom__" ? c.track_title || "自有外部音乐" : v });
+                  }}
+                  className="ui-select py-1 px-2 text-[11px] flex-1 min-w-0"
+                  title="选择 ④ 曲库曲目、静音留白或外部自有音乐"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                  <option value="">🎵 未指定曲目（点击从 ④ 曲库选用）</option>
+                  {libraryBeds.map((b, bi) => (
+                    <option key={b.track_id || bi} value={b.title}>
+                      🎵 {b.title}{b.usage_scenario ? `（${b.usage_scenario}）` : ""}
+                    </option>
+                  ))}
+                  <option value="静音留白">🔇 硬切静音留白（无配乐）</option>
+                  <option value="__custom__">✏️ 自定义 / 外部自有音乐</option>
+                </select>
+                {c.track_title &&
+                  c.track_title !== "静音留白" &&
+                  !libraryBeds.some((b) => b.title === c.track_title) && (
+                    <input
+                      type="text"
+                      value={c.track_title}
+                      onChange={(e) => updateCue(idx, { track_title: e.target.value })}
+                      placeholder="输入自有音乐名"
+                      className="ui-input py-1 px-2 text-[11px] w-36 shrink-0"
+                    />
+                  )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -189,14 +254,14 @@ export const EpisodeBgmCueCard: React.FC<EpisodeBgmCueCardProps> = ({
                   type="text"
                   value={c.anchor_quote}
                   onChange={(e) => updateCue(idx, { anchor_quote: e.target.value })}
-                  placeholder="对位台词或动作锚点"
+                  placeholder="对位关键台词或剧情转折点"
                   className="ui-input py-1 px-2 text-xs"
                 />
                 <input
                   type="text"
                   value={c.note}
                   onChange={(e) => updateCue(idx, { note: e.target.value })}
-                  placeholder="后期混音/剪映卡点提示"
+                  placeholder="后期混音 / 剪映卡点提示"
                   className="ui-input py-1 px-2 text-xs"
                 />
               </div>

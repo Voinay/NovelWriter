@@ -162,29 +162,28 @@ export const SettingsModal: React.FC = () => {
   const handleSaveRoleAndNetwork = async () => {
     setSaving(true);
     try {
-      const [rpRes, stRes] = await Promise.all([
-        saveRoleAndProxySettings({
-          globalProxy,
-          bypassDomesticProxy: bypassDomestic,
-          roles: rolesDraft,
-        }),
-        saveStudioSettings({
-          llmBaseUrl,
-          llmApiKey,
-          slotReasoning: rolesDraft.reasoning?.model || settings?.slotReasoning || "",
-          slotProse: rolesDraft.prose?.model || settings?.slotProse || "",
-          slotFast: rolesDraft.fast?.model || settings?.slotFast || "",
-          slotDecision: rolesDraft.decision?.model || settings?.slotDecision || "",
-          qwenBaseUrl: settings?.qwenBaseUrl ?? "",
-          qwenApiKey: "",
-          googleBaseUrl: settings?.googleBaseUrl ?? "",
-          googleApiKey: "",
-          openaiBaseUrl: settings?.openaiBaseUrl ?? "",
-          openaiApiKey: "",
-          minimaxBaseUrl: settings?.minimaxBaseUrl ?? "",
-          minimaxApiKey: "",
-        }),
-      ]);
+      // 串行写入避免并发覆盖 desktop_settings.json；留空 slot* 保持与 .env 实时联动，界面覆盖统一走 roleConfigs
+      const stRes = await saveStudioSettings({
+        llmBaseUrl,
+        llmApiKey,
+        slotReasoning: "",
+        slotProse: "",
+        slotFast: "",
+        slotDecision: "",
+        qwenBaseUrl: settings?.qwenBaseUrl ?? "",
+        qwenApiKey: "",
+        googleBaseUrl: settings?.googleBaseUrl ?? "",
+        googleApiKey: "",
+        openaiBaseUrl: settings?.openaiBaseUrl ?? "",
+        openaiApiKey: "",
+        minimaxBaseUrl: settings?.minimaxBaseUrl ?? "",
+        minimaxApiKey: "",
+      });
+      const rpRes = await saveRoleAndProxySettings({
+        globalProxy,
+        bypassDomesticProxy: bypassDomestic,
+        roles: rolesDraft,
+      });
       setMaskedRoles(rpRes.data.roles);
       setSettingsState(stRes.data);
       setLlmApiKey("");

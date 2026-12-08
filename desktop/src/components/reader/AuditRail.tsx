@@ -15,12 +15,13 @@ import {
   FileText,
   PanelRightClose,
   ShieldAlert,
+  Sparkles,
   Wrench,
 } from "lucide-react";
 
 import { AuditRailAiCard } from "./AuditRailAiCard";
 import { useI18n } from "../../i18n";
-import { quickFixChapterBugs } from "../../services/studioService";
+import { deAiPolishChapter, quickFixChapterBugs } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
 
 import type { ChapterFull, StoryBible } from "../../types";
@@ -63,6 +64,21 @@ export const AuditRail: React.FC<AuditRailProps> = ({
     }
   };
 
+  const handleQuickDeAi = async () => {
+    if (!activeSlug || busyLabel) return;
+    setBusyLabel(`正在一键消除第 ${chapter.chapterNum} 章套话与 AI 味（旧版自动备份）...`);
+    try {
+      const { data, timestamp } = await deAiPolishChapter(activeSlug, chapter.chapterNum, "deep");
+      applyUpdatedDetail(data.detail, timestamp);
+      pushToast(data.keptOriginal ? "info" : "success", data.summary);
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyLabel(null);
+      setProgressEvent(null);
+    }
+  };
+
   const scan = chapter.readability;
   const dec = chapter.eval?.decision;
   const cont = chapter.eval?.continuity_audit;
@@ -75,6 +91,22 @@ export const AuditRail: React.FC<AuditRailProps> = ({
   const hookScore = dec?.page_turner_hook_pull;
   const riskProb = dec?.formulaic_or_loredump_risk ?? dec?.synopsis_summary_feel;
   const actionExcessTotal = Object.values(scan.actionTicExcess ?? {}).reduce((a, b) => a + b, 0);
+  const jargonTotal = scan.wikiLectureCount + scan.camJargonCount + scan.strayEnglishWords.length;
+  const spoilerTotal = (scan.spoilerHits?.length ?? 0) + (scan.openingPrematureTerms?.length ?? 0);
+
+  const pendingReasons: string[] = [];
+  if (highBugs.length > 0) pendingReasons.push(`章内高危穿帮 ${highBugs.length} 处`);
+  if (scan.aiSlopCount > 0) pendingReasons.push(`AI 八股套话命中 ${scan.aiSlopCount} 处`);
+  if ((scan.negationPivotCount ?? 0) > 1) pendingReasons.push(`“不是…而是…”否定转折 ${scan.negationPivotCount} 处（建议 ≤ 1）`);
+  if ((scan.announcerLineCount ?? 0) > 1) pendingReasons.push(`报幕式单行句 ${scan.announcerLineCount} 处（建议 ≤ 1）`);
+  if ((scan.mindMouthTicCount ?? 0) > 1) pendingReasons.push(`“心里…嘴上…”口癖 ${scan.mindMouthTicCount} 处（建议 ≤ 1）`);
+  if (actionExcessTotal > 0) pendingReasons.push(`微动作复读超频 ${actionExcessTotal} 处`);
+  if (jargonTotal > 0) pendingReasons.push(`说明书/镜头词/散落英文 ${jargonTotal} 处`);
+  if (spoilerTotal > 0) pendingReasons.push(`越界剧透/过早专有名词 ${spoilerTotal} 处`);
+  if (!scan.allClean && pendingReasons.length === 0) {
+    pendingReasons.push(...(scan.aiRiskHints?.slice(0, 2) ?? ["存在轻微 AI 句式/结尾预告痕"]));
+  }
+  const allPassed = scan.allClean && highBugs.length === 0;
 
   return (
     <aside className="w-72 shrink-0 border-l border-[var(--studio-border)] bg-[var(--studio-sidebar)] flex flex-col min-h-0">
@@ -100,17 +132,56 @@ export const AuditRail: React.FC<AuditRailProps> = ({
         <div className="flex items-center justify-between gap-1.5">
           <span className="text-xs font-semibold flex items-center gap-1.5">
             <Award className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
-            <span>v3.1 Decision 盲读门控</span>
+            <span>主编盲读质检</span>
           </span>
-          <span className={`ui-badge ${scan.allClean && highBugs.length === 0 ? "ui-badge--success" : "ui-badge--warn"}`}>
-            {scan.allClean && highBugs.length === 0 ? "双审绿标" : "待微调"}
+          <span className={`ui-badge ${allPassed ? "ui-badge--success" : "ui-badge--warn"}`}>
+            {allPassed ? "双审绿标" : `待微调 (${pendingReasons.length})`}
           </span>
         </div>
 
+        <p className="m-0 text-[11px] text-[var(--studio-text-muted)] leading-snug">
+          综合「主编盲读打分 + 穿帮审计 + 静态洁癖」判定本章是否达到直接连载标准。
+        </p>
+
+        {!allPassed && (
+          <div className="rounded-lg p-2.5 bg-[var(--studio-elevated)] border border-[var(--studio-warn)] space-y-2 text-[11px]">
+            <div className="font-semibold text-[var(--studio-warn)]">触发「待微调」的原因：</div>
+            <ul className="m-0 pl-4 space-y-0.5 text-[var(--studio-text-secondary)] list-disc">
+              {pendingReasons.map((r, idx) => (
+                <li key={idx}>{r}</li>
+              ))}
+            </ul>
+            <div className="flex flex-col gap-1.5 pt-1">
+              {highBugs.length > 0 && (
+                <button
+                  type="button"
+                  disabled={Boolean(busyLabel)}
+                  onClick={() => void handleQuickFixBugs()}
+                  className="ui-btn ui-btn--primary w-full justify-center text-[11px] py-1"
+                >
+                  <Wrench className="w-3 h-3" />
+                  <span>⚡ 一键定点修复 {highBugs.length} 处穿帮</span>
+                </button>
+              )}
+              {!scan.allClean && (
+                <button
+                  type="button"
+                  disabled={Boolean(busyLabel)}
+                  onClick={() => void handleQuickDeAi()}
+                  className="ui-btn ui-btn--primary w-full justify-center text-[11px] py-1"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>✨ 一键消除套话与 AI 味（自动备份）</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {isDegraded ? (
-          <div className="rounded p-2 bg-[var(--studio-elevated)] border border-[var(--studio-warn)] text-[11.5px] text-[var(--studio-text-secondary)] flex items-start gap-1.5">
+          <div className="rounded p-2 bg-[var(--studio-elevated)] border border-[var(--studio-border)] text-[11px] text-[var(--studio-text-secondary)] flex items-start gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 text-[var(--studio-warn)] shrink-0 mt-0.5" />
-            <span>Decision 门控已降级或未核验（不伪造分数），当前仅依赖静态洁癖与 Flash 穿帮审计。</span>
+            <span>未启用独立概率评分模型（不伪造分数），当前由穿帮审计与静态洁癖把关；可在右上角设置中按需配置 ⑤ 概率门控模型。</span>
           </div>
         ) : (
           <>

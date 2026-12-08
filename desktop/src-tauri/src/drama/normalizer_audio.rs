@@ -175,30 +175,64 @@ pub fn normalize_drama_pack(raw: Option<Value>) -> Option<Value> {
             }
             if ep.get("bgm_cue_sheet").is_none() {
                 let mut cues = Vec::new();
-                let mut cursor_sec = 0u64;
-                for (i, b) in blocks.iter().enumerate() {
-                    let dur = b.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
-                    let end_sec = cursor_sec + dur;
-                    let beat = b.get("beat_summary").or_else(|| b.get("summary")).and_then(Value::as_str).unwrap_or("镜头推进");
-                    let anchor: String = beat.chars().take(34).collect();
-                    let (action, note) = if i == 0 {
-                        ("铺底渐入 (-12dB)", "开场3秒带入氛围，不盖过环境音")
-                    } else if i + 1 == blocks.len() {
-                        ("反转骤停 → 尾钩重音 (-8dB)", "章末钩子前硬切静音1.5秒，再推悬念尾音")
-                    } else {
-                        ("人声闪避 (-16dB)", "对白密集段开启剪映“智能闪避”压低配乐")
+                let n = blocks.len();
+                if n > 0 {
+                    let mut starts = Vec::with_capacity(n + 1);
+                    let mut acc = 0u64;
+                    starts.push(0);
+                    for b in &blocks {
+                        acc += b.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
+                        starts.push(acc);
+                    }
+                    let fmt_range = |a: u64, b: u64| format!("{:02}:{:02}-{:02}:{:02}", a / 60, a % 60, b / 60, b % 60);
+                    let beat_of = |idx: usize| -> String {
+                        blocks
+                            .get(idx)
+                            .and_then(|b| b.get("beat_summary").or_else(|| b.get("summary")))
+                            .and_then(Value::as_str)
+                            .unwrap_or("剧情推进")
+                            .chars()
+                            .take(30)
+                            .collect()
                     };
-                    cues.push(json!({
-                        "time_range": format!("{:02}:{:02}-{:02}:{:02}", cursor_sec / 60, cursor_sec % 60, end_sec / 60, end_sec % 60),
-                        "block_id": format!("S{:02}", i + 1),
-                        "anchor_quote": anchor,
-                        "action": action,
-                        "note": note
-                    }));
-                    cursor_sec = end_sec;
+                    if n <= 2 {
+                        cues.push(json!({
+                            "time_range": fmt_range(0, starts[n]),
+                            "block_id": if n == 1 { "S01".to_string() } else { format!("S01-S{n:02}") },
+                            "anchor_quote": beat_of(0),
+                            "action": "整段连续铺底（对白处闪避 -16dB）",
+                            "note": "整集一曲贯通，结尾反转处轻停半拍留白"
+                        }));
+                    } else {
+                        let mid = (n / 2).max(1);
+                        let end_start = (n - 1).max(mid);
+                        cues.push(json!({
+                            "time_range": fmt_range(0, starts[mid]),
+                            "block_id": if mid == 1 { "S01".to_string() } else { format!("S01-S{mid:02}") },
+                            "anchor_quote": beat_of(0),
+                            "action": "① 开篇铺垫 · 主氛围底曲连续铺入 (-14dB)",
+                            "note": "跨切片保持同一首底曲不切断，对白密集处开启智能闪避 -16dB"
+                        }));
+                        if end_start > mid {
+                            cues.push(json!({
+                                "time_range": fmt_range(starts[mid], starts[end_start]),
+                                "block_id": if end_start == mid + 1 { format!("S{:02}", mid + 1) } else { format!("S{:02}-S{:02}", mid + 1, end_start) },
+                                "anchor_quote": beat_of(mid),
+                                "action": "② 剧情转折 · 急停静音留白 1.5s 后切换情绪",
+                                "note": "在冲突转折或金句前硬切静音突出反差，随后平滑切入紧张/反差副曲"
+                            }));
+                        }
+                        cues.push(json!({
+                            "time_range": fmt_range(starts[end_start], starts[n]),
+                            "block_id": format!("S{:02}-S{n:02}", end_start + 1).replace(&format!("S{n:02}-S{n:02}"), &format!("S{n:02}")),
+                            "anchor_quote": beat_of(n - 1),
+                            "action": "③ 高潮推进与尾钩 · 抬升张力 (-10dB) 并干脆收尾",
+                            "note": "配合终镜定格推高节奏或留悬念余音，切勿用无关淡出拖沓"
+                        }));
+                    }
                 }
                 ep["bgm_cue_sheet"] = json!({
-                    "recommended_mood": "市井悬疑冷暖反差纯器乐（独立音轨，可自由替换任意本地音乐）",
+                    "recommended_mood": "按剧情起承转合连续铺底的纯器乐（独立音轨，后期可自由换曲）",
                     "ducking_db": -16,
                     "cues": cues
                 });

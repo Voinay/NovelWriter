@@ -118,6 +118,9 @@ export const ModelRolesSettingsTab: React.FC<ModelRolesSettingsTabProps> = ({
         };
         const masked = maskedRoles[card.id];
         const isOpen = expandedRole === card.id;
+        const effModel = masked?.effectiveModel || "";
+        const effSource = masked?.effectiveSource || "";
+        const effReady = Boolean(masked?.effectiveKeyConfigured && effModel);
 
         return (
           <div
@@ -125,25 +128,60 @@ export const ModelRolesSettingsTab: React.FC<ModelRolesSettingsTabProps> = ({
             className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-surface)] p-3 space-y-2.5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold text-xs">{card.title}</span>
                 <span className="ui-badge text-[10.5px]">{card.badge}</span>
+                {effReady ? (
+                  <span className="ui-badge ui-badge--success text-[10.5px] inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" /> 生效中 · {effSource}
+                  </span>
+                ) : !card.optional ? (
+                  <span className="ui-badge ui-badge--warn text-[10.5px]">待配置密钥</span>
+                ) : (
+                  <span className="ui-badge text-[10.5px]">可选 · 未启用</span>
+                )}
                 {masked?.keyConfigured && (
                   <span className="text-[11px] text-[var(--studio-success)] inline-flex items-center gap-0.5">
-                    <CheckCircle2 className="w-3 h-3" /> 独立密钥已配
+                    独立密钥已配
                   </span>
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setExpandedRole(isOpen ? null : card.id)}
-                className="ui-btn ui-btn--ghost text-[11px] py-0.5 px-2"
-              >
-                {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                <span>独立地址 / Key</span>
-              </button>
+              <div className="flex items-center gap-1">
+                {draft.model.trim() !== "" && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateRole(card.id, { model: "", baseUrl: "" })}
+                    className="ui-btn ui-btn--ghost text-[11px] py-0.5 px-2"
+                    title="清空界面覆盖，恢复实时继承 .env"
+                  >
+                    恢复继承 .env
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setExpandedRole(isOpen ? null : card.id)}
+                  className="ui-btn ui-btn--ghost text-[11px] py-0.5 px-2"
+                >
+                  {isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                  <span>独立地址 / Key</span>
+                </button>
+              </div>
             </div>
+
+            {effReady && (
+              <div className="rounded bg-[var(--studio-elevated)] border border-[var(--studio-border)] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="font-mono text-[var(--studio-text)] break-all">
+                  <span className="font-sans text-[var(--studio-text-muted)] mr-1.5">当前实际运行链:</span>
+                  {effModel}
+                </div>
+                {masked?.effectiveBaseUrl && (
+                  <span className="font-mono text-[10.5px] text-[var(--studio-text-muted)] truncate max-w-[240px]">
+                    {masked.effectiveBaseUrl}
+                  </span>
+                )}
+              </div>
+            )}
 
             <p className="m-0 text-[11px] text-[var(--studio-text-muted)] leading-relaxed">
               {card.recommendation}
@@ -166,12 +204,14 @@ export const ModelRolesSettingsTab: React.FC<ModelRolesSettingsTabProps> = ({
               </div>
 
               <div className="sm:col-span-5">
-                <label className="block text-[11px] font-medium mb-1">模型名（可手填任意自定义 ID）</label>
+                <label className="block text-[11px] font-medium mb-1">
+                  界面覆盖模型（留空自动沿用 {effSource || ".env"}）
+                </label>
                 <input
                   list="nw-role-fetched-models"
                   value={draft.model}
                   onChange={(e) => onUpdateRole(card.id, { model: e.target.value })}
-                  placeholder={card.defaultPlaceholder}
+                  placeholder={effModel ? `当前继承：${effModel}` : card.defaultPlaceholder}
                   className="ui-input font-mono text-xs py-1"
                 />
               </div>

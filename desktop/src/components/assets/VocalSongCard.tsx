@@ -4,7 +4,7 @@
 
 import React, { useMemo, useState } from "react";
 
-import { CheckCircle2, Info, Loader2, Mic, RefreshCw } from "lucide-react";
+import { CheckCircle2, Info, Loader2, Mic, RefreshCw, Sparkles } from "lucide-react";
 
 import { BgmTrackGenerateBar, type SelectedMusicTarget } from "./BgmTrackGenerateBar";
 
@@ -136,6 +136,40 @@ export const VocalSongCard: React.FC<VocalSongCardProps> = ({
 
   return (
     <div className="p-3 rounded-lg bg-[var(--studio-elevated)] border border-[var(--studio-border)] space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[var(--studio-border)]">
+        <span className="font-semibold text-xs text-[var(--studio-text)]">
+          主题曲 #{songIndex + 1} · {song.title ?? song.song_title ?? "未命名"}
+        </span>
+        <button
+          type="button"
+          onClick={() => setRegenOpen((v) => !v)}
+          className="ui-btn py-1 px-2.5 text-[11px]"
+        >
+          <Sparkles className="w-3 h-3 text-[var(--studio-accent)]" />
+          <span>{regenOpen ? "收起重写" : "✨ AI 重写歌词与曲风"}</span>
+        </button>
+      </div>
+
+      {regenOpen && (
+        <div className="flex items-center gap-1.5 p-2 rounded-md bg-[var(--studio-surface)] border border-[var(--studio-accent)]">
+          <input
+            value={regenNote}
+            onChange={(e) => setRegenNote(e.target.value)}
+            placeholder="输入想换的主题曲风格或改词要求（如：副歌更燃、改成港片烟嗓摇滚、加吐槽反讽感）"
+            className="ui-input py-1 px-2 text-xs flex-1 min-w-0"
+          />
+          <button
+            type="button"
+            disabled={regening}
+            onClick={() => void handleRegenerateLyrics()}
+            className="ui-btn ui-btn--primary py-1 px-2.5 text-xs shrink-0"
+          >
+            {regening ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+            <span>{regening ? "重写中..." : "立即重写"}</span>
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
         <input
           value={song.title ?? song.song_title ?? ""}
@@ -228,39 +262,9 @@ export const VocalSongCard: React.FC<VocalSongCardProps> = ({
 
       {/* 曲风与编曲设定 */}
       <div className="space-y-1">
-        <div className="flex items-center justify-between gap-2">
-          <label className="text-[11px] font-medium text-[var(--studio-text-muted)]">
-            曲风与编曲设定（乐器、节奏、情绪质感）：
-          </label>
-          <button
-            type="button"
-            onClick={() => setRegenOpen((v) => !v)}
-            className="ui-btn ui-btn--ghost py-0.5 px-2 text-[11px]"
-          >
-            <RefreshCw className="w-3 h-3" />
-            <span>{regenOpen ? "收起重写" : "✨ AI 重写曲风与歌词"}</span>
-          </button>
-        </div>
-
-        {regenOpen && (
-          <div className="flex items-center gap-1.5 p-2 rounded-md bg-[var(--studio-surface)] border border-[var(--studio-border)]">
-            <input
-              value={regenNote}
-              onChange={(e) => setRegenNote(e.target.value)}
-              placeholder="可选方向要求（如：副歌更燃、加入古筝与电吉他渐强、带点反讽吐槽感）"
-              className="ui-input py-1 text-xs flex-1"
-            />
-            <button
-              type="button"
-              disabled={regening}
-              onClick={() => void handleRegenerateLyrics()}
-              className="ui-btn ui-btn--primary py-1 px-2.5 text-xs shrink-0"
-            >
-              {regening ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-              <span>{regening ? "重写中..." : "立即重写"}</span>
-            </button>
-          </div>
-        )}
+        <label className="text-[11px] font-medium text-[var(--studio-text-muted)] block">
+          曲风与编曲提示词（乐器、节奏、情绪质感，可直接手改）：
+        </label>
 
         <textarea
           rows={2}

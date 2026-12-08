@@ -74,3 +74,16 @@ export function regenerateVocalSong(params: {
 export function synthesizeLongVocalReference(slug: string, characterId: string) {
   return callIpc<ProjectDetail>("synthesize_long_vocal_reference_cmd", { slug, characterId });
 }
+
+export function regenerateMusicPack(slug: string, userNote: string) {
+  return callIpc<ProjectDetail>("regenerate_music_pack_cmd", { slug, userNote });
+}
+
+export function regenerateBgmBed(params: {
+  slug: string;
+  directionId: string;
+  bedIndex: number;
+  userNote: string;
+}) {
+  return callIpc<ProjectDetail>("regenerate_bgm_bed_cmd", params);
+}

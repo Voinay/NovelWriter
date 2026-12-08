@@ -215,18 +215,18 @@ export interface ScriptCompileConfig {
   noSubNoBgmLock: boolean;
   silenceLock: boolean;
   dialogueMode?: "audio_video_sync" | "silent_post_dub" | string;
-  targetVideoModel?: "minimax_h3" | "seedance_2_0" | "seedance_2_5" | string;
+  targetVideoModel?: "minimax_h3" | "seedance_2_0" | "seedance_2_5" | "happywan" | string;
 }
 
-/** 单条后期独立 BGM 卡点建议（预计秒数 + 对应镜头台词双锚点）。 */
+/** 单条后期独立 BGM 卡点建议（预计秒数 + 对应镜头台词双锚点 + 可绑定 ④ 曲库曲目）。 */
 export interface BgmCuePoint {
   time_range: string;
   block_id: string;
+  track_title?: string;
   anchor_quote: string;
   action: string;
   note: string;
 }
-
 /** 分集独立后期 BGM 配乐建议单（与视频镜头松耦合，方便剪映/后期随时替换）。 */
 export interface BgmCueSheet {
   recommended_mood?: string;

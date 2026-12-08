@@ -2,6 +2,7 @@
 
 use tauri::{State, WebviewWindow};
 
+use crate::drama::music_director::{regenerate_bgm_bed, regenerate_music_pack_from_drama};
 use crate::drama::music_gen::{
     generate_project_music, list_project_generated_music, promote_project_music_to_bgm,
     read_project_music_data_url, GenerateMusicRequest, GeneratedMusicTrack,
@@ -168,5 +169,39 @@ pub async fn synthesize_long_vocal_reference_cmd(
     }
     Ok(IpcResponse::from_result(
         synthesize_long_vocal_reference(&state.root(), &slug, &character_id).await,
+    ))
+}
+
+/// 按最新剧本与用户风格要求整包重做 ④ 的 A/B 双方向配乐方案与纯音乐曲库。
+#[tauri::command]
+pub async fn regenerate_music_pack_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    user_note: String,
+) -> Result<IpcResponse<ProjectDetail>, String> {
+    if let Err(err) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(err));
+    }
+    Ok(IpcResponse::from_result(
+        regenerate_music_pack_from_drama(&state.root(), &slug, &user_note).await,
+    ))
+}
+
+/// 单首纯音乐底床（BGM）AI 重写曲名、用途、BPM 与生曲提示词。
+#[tauri::command]
+pub async fn regenerate_bgm_bed_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    direction_id: String,
+    bed_index: usize,
+    user_note: String,
+) -> Result<IpcResponse<ProjectDetail>, String> {
+    if let Err(err) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(err));
+    }
+    Ok(IpcResponse::from_result(
+        regenerate_bgm_bed(&state.root(), &slug, &direction_id, bed_index, &user_note).await,
     ))
 }

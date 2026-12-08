@@ -10,8 +10,8 @@ use std::path::Path;
 use crate::novel::detail::{get_project_detail, ProjectDetail};
 use crate::novel::llm::LLMClient;
 use crate::novel::presets::load_creation_profile;
-use crate::novel::storage::{atomic_write_json, utc_now_iso};
-use crate::response::AppResult;
+use crate::novel::storage::{atomic_write_json, read_json_opt, utc_now_iso};
+use crate::response::{AppError, AppResult};
 use crate::security::path_policy::resolve_project_dir;
 
 /// 清洗潜在商业版权指名词汇，确保 100% 原创音乐学描述。
@@ -27,7 +27,124 @@ pub fn sanitize_copyright_terms(raw: &str) -> String {
     out
 }
 
-/// 生成标准 `nw-music-pack/2.0` 双方向配乐与角色主题曲包。
+/// 从 ④ 配乐台当前选定的主推方向提取真实曲库摘要，供 ③ 分镜编译器指名贴曲。
+pub fn build_music_library_brief(music_pack: Option<&Value>) -> String {
+    let Some(pack) = music_pack else { return String::new() };
+    let Some(dirs) = pack.get("directions").and_then(Value::as_array) else { return String::new() };
+    let selected_id = pack.get("selected_direction_id").and_then(Value::as_str).unwrap_or("A");
+    let Some(dir) = dirs
+        .iter()
+        .find(|d| d.get("direction_id").and_then(Value::as_str) == Some(selected_id))
+        .or_else(|| dirs.first())
+    else {
+        return String::new();
+    };
+    let dir_name = dir.get("direction_name").and_then(Value::as_str).unwrap_or("主推配乐方向");
+    let instr = dir
+        .pointer("/musical_dna/lead_instruments")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("、"))
+        .unwrap_or_default();
+    let beds: Vec<String> = dir
+        .get("pure_instrumental_beds")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|b| {
+                    let title = b.get("title").and_then(Value::as_str)?.trim();
+                    if title.is_empty() { return None; }
+                    let usage = b.get("usage_scenario").and_then(Value::as_str).unwrap_or("").trim();
+                    if usage.is_empty() { Some(format!("《{title}》")) } else { Some(format!("《{title}》（{usage}）")) }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if beds.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n【④ 配乐台当前主推方向（方向 {selected_id} · {dir_name}；乐器：{instr}）现成纯音乐曲库】：\n{}\n（请在 `bgm_cue_sheet.cues[].track_title` 中优先指名选用上述曲目名，反转急停段填 `静音留白`，严禁另编一套与 ④ 曲库无关的乐器风格！）",
+        beds.join("；")
+    )
+}
+
+fn summarize_drama_episodes(drama_pack: Option<&Value>) -> String {
+    let Some(eps) = drama_pack.and_then(|d| d.get("episodes")).and_then(Value::as_array) else { return String::new() };
+    let lines: Vec<String> = eps
+        .iter()
+        .take(12)
+        .map(|ep| {
+            let n = ep.get("episode_num").and_then(Value::as_u64).unwrap_or(0);
+            let t = ep.get("title").and_then(Value::as_str).unwrap_or("");
+            let out: String = ep.get("episode_outline").and_then(Value::as_str).unwrap_or("").chars().take(180).collect();
+            format!("- EP{n:02}《{t}》：{out}")
+        })
+        .collect();
+    if lines.is_empty() { String::new() } else { format!("\n\n【最新已编译分集真实剧情（严禁脱离真实剧情瞎猜）】：\n{}", lines.join("\n")) }
+}
+
+/// 生成标准 `nw-music-pack/2.0` 双方向配乐与角色主题曲包（支持结合真实剧本与用户风格偏好）。
+pub async fn compile_music_pack_with_context(
+    client: &LLMClient,
+    proj_dir: &Path,
+    bible: &Value,
+    voice_cast: &Value,
+    drama_pack: Option<&Value>,
+    episode_count: usize,
+    user_note: &str,
+) -> AppResult<Value> {
+    let lead_char = voice_cast.pointer("/characters/0").cloned().unwrap_or_else(|| json!({"name": "主角"}));
+    let profile = load_creation_profile(proj_dir, bible);
+    let note_block = if user_note.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n【用户指定全新配乐方向/换曲要求（必须最高优先落实）】：{}", user_note.trim())
+    };
+    let ep_digest = summarize_drama_episodes(drama_pack);
+
+    let sys = format!(
+        "你是院线级配乐总监兼 Suno (`chirp-v6`) / MiniMax Music (`music-01`) 专家。当前作品目标语言代码为 `{}`（主题曲 `lyrics` 请使用该目标语言创作！）。\n\
+请设计 **Direction A（贴合剧情主调的器乐母题风）** 与 **Direction B（鲜明差异化的备选情绪/律动风）** 两套可选配乐方案，严禁出现任何商业 OST 或歌手名。{note_block}\n\
+每套方向包含：\n\
+1. `musical_dna`: `lead_instruments`（3件标志乐器）、`key_and_mode`、`default_bpm`、`style_anchor_en`、`mixing_notes`；\n\
+2. `pure_instrumental_beds`: **3~4 首可跨集复用的纯音乐循环底床**（清晰覆盖开篇日常/喜剧铺底、悬疑张力/调查推进、冲突高潮/尾钩等不同剧情情绪，避开人声中频，每首写清 `usage_scenario`）；\n\
+3. `episode_scene_cues`: 对齐最新真实分集剧情的前 {episode_count} 集情景卡点（含 `dialogue_ducking_db: -16` 与 `hard_mute_points`）；\n\
+4. `character_vocal_songs`: 绑定主角声线特征的原创角色主题曲；`lyrics` 严格只用英文方括号结构标签（`[Intro]`、`[Verse]`、`[Chorus]`、`[Bridge]`、`[Outro]`），严禁中文圆括号演奏提示。\n\
+严格输出单个 JSON Object：\n\
+{{\n\
+  \"selected_direction_id\": \"A\",\n\
+  \"directions\": [\n\
+    {{\n\
+      \"direction_id\": \"A\", \"direction_name\": str, \"recommended\": true,\n\
+      \"musical_dna\": {{\"lead_instruments\": [str], \"key_and_mode\": str, \"default_bpm\": 108, \"style_anchor_en\": str, \"mixing_notes\": str}},\n\
+      \"pure_instrumental_beds\": [{{\"track_id\": \"bgm-dira-bed-01\", \"title\": str, \"usage_scenario\": str, \"bpm\": 108, \"dialogue_ducking_db\": -16, \"suno_api\": {{\"payload\": {{\"model\": \"chirp-v6\", \"customMode\": true, \"instrumental\": true, \"title\": str, \"style\": str, \"prompt\": \"[Instrumental]\"}}}}, \"minimax_music_api\": {{\"payload\": {{\"model\": \"music-01\", \"is_instrumental\": true, \"prompt\": str, \"lyrics\": \"[Intro]\\n##\\n[Main Groove]\"}}}}}}],\n\
+      \"episode_scene_cues\": [{{\"episode_num\": 1, \"cue_title\": str, \"dialogue_ducking_db\": -16, \"hard_mute_points\": [str], \"suno_api\": {{\"payload\": {{\"model\": \"chirp-v6\", \"instrumental\": true, \"style\": str, \"prompt\": str}}}}, \"minimax_music_api\": {{\"payload\": {{\"model\": \"music-01\", \"is_instrumental\": true, \"prompt\": str}}}}}}],\n\
+      \"character_vocal_songs\": [{{\"title\": str, \"singer_character\": str, \"lyrics\": str, \"suno_api\": {{\"payload\": {{\"model\": \"chirp-v6\", \"instrumental\": false, \"title\": str, \"style\": str, \"personaName\": str, \"prompt\": str}}}}, \"minimax_music_api\": {{\"payload\": {{\"model\": \"music-01\", \"is_instrumental\": false, \"refer_voice\": str, \"prompt\": str, \"lyrics\": str}}}}}}]\n\
+    }},\n\
+    {{\"direction_id\": \"B\", \"direction_name\": str, \"recommended\": false, \"musical_dna\": {{\"lead_instruments\": [str], \"key_and_mode\": str, \"default_bpm\": 120, \"style_anchor_en\": str, \"mixing_notes\": str}}, \"pure_instrumental_beds\": [], \"episode_scene_cues\": [], \"character_vocal_songs\": []}}\n\
+  ]\n\
+}}",
+        profile.content_language
+    );
+
+    let user = format!(
+        "【故事圣经】：\n{}\n\n【主角声线锚点】：\n{}{ep_digest}",
+        serde_json::to_string_pretty(bible).unwrap_or_default(),
+        serde_json::to_string_pretty(&lead_char).unwrap_or_default()
+    );
+    let raw = client.call_json("reasoning", "drama_music_pack", &sys, &user, Some(10000)).await?;
+    let clean_str = sanitize_copyright_terms(&serde_json::to_string(&raw).unwrap_or_else(|_| "{}".into()));
+    let mut sanitized: Value = serde_json::from_str(&clean_str).unwrap_or(raw);
+    sanitized["schema_version"] = json!("nw-music-pack/2.0");
+    sanitized["generated_at"] = json!(utc_now_iso());
+    sanitized["series_title"] = bible.get("series_title").cloned().unwrap_or_else(|| json!(""));
+    sanitized["copyright_compliance"] = json!({"policy": "AIGC_COMMERCIAL_ORIGINAL_ONLY", "can_use_existing_commercial_ost": false});
+
+    atomic_write_json(&proj_dir.join("drama").join("music_pack.json"), &sanitized)?;
+    Ok(sanitized)
+}
+
+/// 兼容既有调用：基于最新剧本生成双方向配乐包。
 pub async fn compile_music_pack(
     client: &LLMClient,
     proj_dir: &Path,
@@ -35,84 +152,75 @@ pub async fn compile_music_pack(
     voice_cast: &Value,
     episode_count: usize,
 ) -> AppResult<Value> {
-    let lead_char = voice_cast.pointer("/characters/0").cloned().unwrap_or_else(|| json!({"name": "主角"}));
-    let profile = load_creation_profile(proj_dir, bible);
+    let drama_pack = read_json_opt(&proj_dir.join("drama").join("drama_pack.json"));
+    compile_music_pack_with_context(client, proj_dir, bible, voice_cast, drama_pack.as_ref(), episode_count, "").await
+}
 
-    let sys = format!(
-        "你是院线级配乐总监兼 Suno (`chirp-v6`) / MiniMax Music (`music-01`) 专家。当前作品目标语言代码为 `{}`（主题曲 `lyrics` 请使用该目标语言创作！）。\n\
-请设计 **Direction A（原生剧情器乐母题风）** 与 **Direction B（反差网感律动潮酷风）** 两套可选配乐方案，严禁出现任何商业 OST 或歌手名。\n\
-每套方向包含：",
-        profile.content_language
-    );
-    let sys = format!(
-        "{sys}\n\
-1. `musical_dna`: `lead_instruments`（3件标志乐器）、`key_and_mode`、`default_bpm`、`mixing_notes`；\n\
-2. `pure_instrumental_beds`: 纯音乐循环底床（避开人声中频）；\n\
-3. `episode_scene_cues`: 覆盖前 {episode_count} 集的情景卡点（含 `dialogue_ducking_db: -16` 与 `hard_mute_points` 反转静音点）；\n\
-4. `character_vocal_songs`: 绑定主角声线特征的原创角色主题曲；`lyrics` 严格只用英文方括号结构标签（`[Intro]`、`[Verse]`、`[Pre-Chorus]`、`[Chorus]`、`[Bridge]`、`[Instrumental]`、`[Outro]`），**严禁在歌词中写中文圆括号演奏提示如 `（口簧琴渐弱）`（Suno 与 ACE-Step 都会把圆括号内容当作伴唱直接唱出来！）**，乐器变化请全写在 `style`/`prompt` 里。\n\
-严格输出单个 JSON Object：\n\
-{{\n\
-  \"selected_direction_id\": \"A\",\n\
-  \"directions\": [\n\
-    {{\n\
-      \"direction_id\": \"A\",\n\
-      \"direction_name\": str,\n\
-      \"recommended\": true,\n\
-      \"musical_dna\": {{\"lead_instruments\": [str], \"key_and_mode\": str, \"default_bpm\": 108, \"style_anchor_en\": str, \"mixing_notes\": str}},\n\
-      \"pure_instrumental_beds\": [\n\
-        {{\n\
-          \"track_id\": \"bgm-dira-bed-01\",\n\
-          \"title\": str,\n\
-          \"usage_scenario\": str,\n\
-          \"bpm\": 108,\n\
-          \"dialogue_ducking_db\": -16,\n\
-          \"suno_api\": {{\"payload\": {{\"model\": \"chirp-v6\", \"customMode\": true, \"instrumental\": true, \"title\": str, \"style\": str, \"prompt\": \"[Instrumental]\"}}}},\n\
-          \"minimax_music_api\": {{\"payload\": {{\"model\": \"music-01\", \"is_instrumental\": true, \"prompt\": str, \"lyrics\": \"[Intro]\\n##\\n[Main Groove]\"}}}}\n\
-        }}\n\
-      ],\n\
-      \"episode_scene_cues\": [\n\
-        {{\n\
-          \"episode_num\": 1,\n\
-          \"cue_title\": str,\n\
-          \"dialogue_ducking_db\": -16,\n\
-          \"hard_mute_points\": [str],\n\
-          \"suno_api\": {{\"payload\": {{\"model\": \"chirp-v6\", \"instrumental\": true, \"style\": str, \"prompt\": str}}}},\n\
-          \"minimax_music_api\": {{\"payload\": {{\"model\": \"music-01\", \"is_instrumental\": true, \"prompt\": str}}}}\n\
-        }}\n\
-      ],\n\
-      \"character_vocal_songs\": [\n\
-        {{\n\
-          \"title\": str,\n\
-          \"singer_character\": str,\n\
-          \"lyrics\": str,\n\
-          \"suno_api\": {{\"payload\": {{\"model\": \"chirp-v6\", \"instrumental\": false, \"title\": str, \"style\": str, \"personaName\": str, \"prompt\": str}}}},\n\
-          \"minimax_music_api\": {{\"payload\": {{\"model\": \"music-01\", \"is_instrumental\": false, \"refer_voice\": str, \"prompt\": str, \"lyrics\": str}}}}\n\
-        }}\n\
-      ]\n\
-    }},\n\
-    {{\"direction_id\": \"B\", \"direction_name\": str, \"recommended\": false, \"musical_dna\": {{\"lead_instruments\": [str], \"key_and_mode\": str, \"default_bpm\": 120, \"style_anchor_en\": str, \"mixing_notes\": str}}, \"pure_instrumental_beds\": [], \"episode_scene_cues\": [], \"character_vocal_songs\": []}}\n\
-  ]\n\
-}}"
-    );
+/// 按最新剧本与用户风格要求整包重做 ④ 的 A/B 双方向配乐方案与曲库。
+pub async fn regenerate_music_pack_from_drama(
+    workspace_root: &Path,
+    slug: &str,
+    user_note: &str,
+) -> AppResult<ProjectDetail> {
+    let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
+    let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
+    let voice_cast = read_json_opt(&proj_dir.join("drama").join("voice_casting.json")).unwrap_or_else(|| json!({}));
+    let drama_pack = read_json_opt(&proj_dir.join("drama").join("drama_pack.json"));
+    let ep_count = drama_pack.as_ref().and_then(|d| d.get("episodes")).and_then(Value::as_array).map(|a| a.len()).unwrap_or(3).max(1);
+    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
+    compile_music_pack_with_context(&client, &proj_dir, &bible, &voice_cast, drama_pack.as_ref(), ep_count, user_note).await?;
+    get_project_detail(workspace_root, slug)
+}
 
+/// 单首纯音乐底床（BGM）AI 重写提示词、曲名、适用剧情场景与 BPM。
+pub async fn regenerate_bgm_bed(
+    workspace_root: &Path,
+    slug: &str,
+    direction_id: &str,
+    bed_index: usize,
+    user_note: &str,
+) -> AppResult<ProjectDetail> {
+    let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
+    let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
+    let pack_path = proj_dir.join("drama").join("music_pack.json");
+    let mut pack = read_json_opt(&pack_path).ok_or_else(|| AppError::not_found("尚未生成配乐方案 music_pack.json"))?;
+    let dir_obj = pack.get("directions").and_then(Value::as_array)
+        .and_then(|arr| arr.iter().find(|d| d.get("direction_id").and_then(Value::as_str) == Some(direction_id)))
+        .cloned().ok_or_else(|| AppError::not_found(format!("未找到配乐方向 {direction_id}")))?;
+    let cur_bed = dir_obj.get("pure_instrumental_beds").and_then(Value::as_array).and_then(|a| a.get(bed_index)).cloned().unwrap_or_else(|| json!({}));
+    let note_block = if user_note.trim().is_empty() { String::new() } else { format!("\n用户指定换曲/改风格要求：{}", user_note.trim()) };
+    let sys = format!(
+        "你是顶级影视配乐总监兼 Suno/MiniMax/ACE-Step 纯器乐提示词专家。请按要求重写这一首纯音乐循环底床（100% 纯器乐无人声，避开人声中频便于对白闪避，严禁提及任何商业 OST 或歌手名）。{note_block}\n\
+严格输出单个 JSON Object：{{\"title\": str, \"usage_scenario\": str, \"bpm\": 104, \"style\": str}}"
+    );
     let user = format!(
-        "【故事圣经】：\n{}\n\n【主角声线锚点】：\n{}",
-        serde_json::to_string_pretty(bible).unwrap_or_default(),
-        serde_json::to_string_pretty(&lead_char).unwrap_or_default()
+        "【作品梗概】：{}\n【当前方向 DNA】：{}\n【原底曲信息】：{}\n请输出重写后的纯器乐底床 JSON：",
+        bible.get("logline").and_then(Value::as_str).unwrap_or(""),
+        serde_json::to_string_pretty(&dir_obj.get("musical_dna").cloned().unwrap_or_else(|| json!({}))).unwrap_or_default(),
+        serde_json::to_string_pretty(&cur_bed).unwrap_or_default(),
     );
-    let raw = client.call_json("reasoning", "drama_music_pack", &sys, &user, Some(8000)).await?;
-    let clean_str = sanitize_copyright_terms(&serde_json::to_string(&raw).unwrap_or_else(|_| "{}".into()));
-    let mut sanitized: Value = serde_json::from_str(&clean_str).unwrap_or(raw);
-    sanitized["schema_version"] = json!("nw-music-pack/2.0");
-    sanitized["generated_at"] = json!(utc_now_iso());
-    sanitized["series_title"] = bible.get("series_title").cloned().unwrap_or_else(|| json!(""));
-    sanitized["copyright_compliance"] = json!({
-        "policy": "AIGC_COMMERCIAL_ORIGINAL_ONLY",
-        "can_use_existing_commercial_ost": false
-    });
-
-    atomic_write_json(&proj_dir.join("drama").join("music_pack.json"), &sanitized)?;
-    Ok(sanitized)
+    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
+    let raw = client.call_json("reasoning", "regen_bgm_bed", &sys, &user, Some(2000)).await?;
+    let title = sanitize_copyright_terms(raw.get("title").and_then(Value::as_str).unwrap_or("原创纯音乐底曲"));
+    let usage = sanitize_copyright_terms(raw.get("usage_scenario").and_then(Value::as_str).unwrap_or("通用剧情铺底"));
+    let bpm = raw.get("bpm").and_then(Value::as_u64).unwrap_or(104).clamp(55, 180);
+    let style = sanitize_copyright_terms(raw.get("style").and_then(Value::as_str).unwrap_or("original cinematic instrumental bed"));
+    if let Some(dirs) = pack.get_mut("directions").and_then(Value::as_array_mut) {
+        if let Some(d) = dirs.iter_mut().find(|d| d.get("direction_id").and_then(Value::as_str) == Some(direction_id)) {
+            if let Some(beds) = d.get_mut("pure_instrumental_beds").and_then(Value::as_array_mut) {
+                if let Some(slot) = beds.get_mut(bed_index) {
+                    slot["title"] = json!(title);
+                    slot["usage_scenario"] = json!(usage);
+                    slot["bpm"] = json!(bpm);
+                    slot["suno_api"] = json!({"payload": {"model": "chirp-v6", "customMode": true, "instrumental": true, "title": title, "style": style, "prompt": "[Instrumental]"}});
+                    slot["minimax_music_api"] = json!({"payload": {"model": "music-01", "is_instrumental": true, "prompt": style, "lyrics": "[Intro]\n##\n[Main Groove]"}});
+                }
+            }
+        }
+    }
+    pack["updated_at"] = json!(utc_now_iso());
+    atomic_write_json(&pack_path, &pack)?;
+    get_project_detail(workspace_root, slug)
 }
 
 /// 持久化用户在配乐工作台修改的 `music_pack.json`（含主推方向 A/B、歌词、BPM 与闪避参数）。

@@ -23,6 +23,10 @@ export interface MaskedRoleSlotView {
   keyConfigured: boolean;
   model: string;
   thinking: ThinkingMode;
+  effectiveModel?: string;
+  effectiveSource?: string;
+  effectiveBaseUrl?: string;
+  effectiveKeyConfigured?: boolean;
 }
 
 export interface RoleAndProxySettingsInput {

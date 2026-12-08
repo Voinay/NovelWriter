@@ -15,6 +15,18 @@ use crate::response::AppResult;
 use crate::security::path_policy::resolve_project_dir;
 
 const CHARACTER_4X5_HEADER: &str = "生成一张4:5竖版人物设定图，严格采用上二下三的两排布局，共五个独立视图。上排占画面高度45%（左右两格等宽）：左格为正面面部与头肩特写，右格为严格90度正侧面面部与头肩特写；整张图恰好只有上排这两个可见头部。下排占画面高度55%（左中右三列等宽）：依次为正面、严格90度正侧面、背面身体图，统一从颈根裁切至脚底（neck-down body crops），下排三格画框外零头部，中性灰无缝摄影棚背景，无文字水印。";
+const REALMAN_CHAR_TEXTURE: &str = "\n质感约束：保留真实皮肤毛孔、眼下微细纹、自然碎发、衣物织物褶皱与轻度磨损痕迹，柔和自然影棚光，严禁磨皮塑胶感与过度网红打光。";
+const REALMAN_OBJECT_TEXTURE: &str = "质感约束：保留真实材质包浆、细微划痕、接缝与环境落灰，拒绝崭新塑料CG渲染感。";
+const REALMAN_SCENE_TEXTURE: &str = "质感约束：保留真实建筑墙面旧痕、地面磨损、器物落灰与自然光衰减过渡，拒绝洁净样板间CG感。";
+const REALMAN_PROP_TEXTURE: &str = "质感约束：保留真实材质纹理、轻微使用磨损、边角划痕与自然包浆反光，拒绝崭新塑胶渲染感。";
+
+/// 判断视觉风格是否属于非实拍风格化题材（动漫/二次元/水墨/手绘/卡通等），避免强加真人毛孔约束。
+pub fn is_stylized_non_live_action(v_style: &str) -> bool {
+    let lower = v_style.to_ascii_lowercase();
+    let cn_terms = ["动漫", "二次元", "番剧", "日漫", "国漫", "卡通", "像素", "水墨", "手绘", "赛璐璐", "粘土", "绘本", "漫画", "皮克斯", "动画"];
+    let en_terms = ["2d", "anime", "cartoon", "cel-shad", "pixel", "watercolor", "ink wash"];
+    cn_terms.iter().any(|k| v_style.contains(k)) || en_terms.iter().any(|k| lower.contains(k))
+}
 
 /// 判断道具是否需要 `#808080` 纯中性中灰背景以保留透明/反光/浅色轮廓。
 pub fn needs_gray_808080(name: &str, desc: &str) -> bool {
@@ -42,10 +54,13 @@ pub fn build_character_card(asset_id: &str, raw: &Value, v_style: &str) -> Value
     } else {
         ""
     };
+    let live = !is_stylized_non_live_action(v_style);
     let prompt = if is_obj {
-        format!("生成一张4:5器物/草木异形角色多角度设定图（#808080中性灰摄影棚背景，正/侧/背与局部微距特写，严禁画成人类身体）：视觉风格：{v_style}。本体特征：{name}，{app}。")
+        let tex = if live { REALMAN_OBJECT_TEXTURE } else { "" };
+        format!("生成一张4:5器物/草木异形角色多角度设定图（#808080中性灰摄影棚背景，正/侧/背与局部微距特写，严禁画成人类身体）：视觉风格：{v_style}。本体特征：{name}，{app}。{tex}")
     } else {
-        format!("{CHARACTER_4X5_HEADER}\n视觉风格：{v_style}。\n人物身份与骨相特征：{name}，{app}。\n默认锁定常服（五格完全一致）：{ward}。")
+        let tex = if live { REALMAN_CHAR_TEXTURE } else { "" };
+        format!("{CHARACTER_4X5_HEADER}\n视觉风格：{v_style}。\n人物身份与骨相特征：{name}，{app}。\n默认锁定常服（五格完全一致）：{ward}。{tex}")
     };
     let mut card = json!({
         "asset_id": asset_id,
@@ -72,6 +87,7 @@ pub fn build_scene_card(asset_id: &str, raw: &Value, v_style: &str) -> Value {
     let pt = raw.get("place_type").and_then(Value::as_str).unwrap_or("内景");
     let tod = raw.get("time_of_day").and_then(Value::as_str).unwrap_or("夜晚");
     let notes = raw.get("spatial_notes").and_then(Value::as_str).unwrap_or("");
+    let tex = if !is_stylized_non_live_action(v_style) { REALMAN_SCENE_TEXTURE } else { "" };
     json!({
         "asset_id": asset_id,
         "name": name,
@@ -80,9 +96,9 @@ pub fn build_scene_card(asset_id: &str, raw: &Value, v_style: &str) -> Value {
         "spatial_notes": notes,
         "aspect_ratio": "16:9",
         "four_view_prompt": format!(
-            "生成一张16:9四宫格空场场景母版设定图（严禁出现任何人物、主角、路人、群演、随机车辆或动物），左上顶视平面图、右上45度轴测俯视、左下主机位正交立面、右下180度反打立面；四视图严格保持门窗家具、空间内外侧别与主光源方向一致。风格：{v_style}。场景：{name}（{pt}·{tod}）。空间陈设锚点：{notes}。"
+            "生成一张16:9四宫格空场场景母版设定图（严禁出现任何人物、主角、路人、群演、随机车辆或动物），左上顶视平面图、右上45度轴测俯视、左下主机位正交立面、右下180度反打立面；四视图严格保持门窗家具、空间内外侧别与主光源方向一致。风格：{v_style}。场景：{name}（{pt}·{tod}）。空间陈设锚点：{notes}。{tex}"
         ),
-        "reverse_angle_prompt": format!("16:9纯空场电影反打参考图（180度反打机位，无人物无路人，门窗家具与主光源方向与母版一致），{name}：{notes}。风格：{v_style}。"),
+        "reverse_angle_prompt": format!("16:9纯空场电影反打参考图（180度反打机位，无人物无路人，门窗家具与主光源方向与母版一致），{name}：{notes}。风格：{v_style}。{tex}"),
         "state_variants": raw.get("state_variants").cloned().unwrap_or_else(|| json!([]))
     })
 }
@@ -119,6 +135,7 @@ pub fn build_prop_card(asset_id: &str, raw: &Value, v_style: &str) -> Value {
     } else {
         ""
     };
+    let prop_tex = if !is_stylized_non_live_action(v_style) { REALMAN_PROP_TEXTURE } else { "" };
     let mut card = json!({
         "asset_id": asset_id,
         "name": name,
@@ -130,7 +147,7 @@ pub fn build_prop_card(asset_id: &str, raw: &Value, v_style: &str) -> Value {
         "description": desc,
         "aspect_ratio": "1:1",
         "image_generation_prompt": format!(
-            "生成一张1:1单件独立道具设定图（严禁出现人物或合并多件杂物），主视图45度斜侧特写+右侧微距细节。背景：{bg}。风格：{v_style}。单件道具：{name}，{desc}。物理尺寸参照：{scale}。"
+            "生成一张1:1单件独立道具设定图（严禁出现人物或合并多件杂物），主视图45度斜侧特写+右侧微距细节。背景：{bg}。风格：{v_style}。单件道具：{name}，{desc}。物理尺寸参照：{scale}。{prop_tex}"
         ),
         "state_variants": raw.get("state_variants").cloned().unwrap_or_else(|| json!([]))
     });
@@ -226,7 +243,7 @@ pub fn default_visual_style(profile: &CreationProfile) -> &'static str {
     if profile.orientation == "ai_visual" {
         "高张力奇观视效电影质感，空间纵深宏大，生物/法器/材质光影细节锐利鲜明"
     } else {
-        "写实35mm电影镜头质感，自然冷暖光影，真实皮肤肌理与生活烟火器物细节"
+        "实拍35mm胶片质感，自然冷暖主光与柔和不过曝高光，保留真实皮肤毛孔、衣物织物褶皱与器物磨损包浆"
     }
 }
 
@@ -241,6 +258,7 @@ pub async fn compile_styled_assets(
     let style_hint = default_visual_style(profile);
     let sys = format!(
         "你是资深影视美术总监。请根据故事圣经与章节线索提炼【人物造型(`character_sheets`)】、【常驻场景(`scene_sheets`)】与【单件独立道具(`prop_sheets`，严禁把多件物品合并成一条)】。\n\
+质感描写铁律：所有外貌、服装、场景与道具均须落到可见可拍的骨相特征、织物纹理、使用磨损与主光源方向，严禁堆砌“电影级/4K/高级感”等空洞品质词。\n\
 空间锚定规则（跨题材通用）：\n\
 - 活人/动物角色：`is_object_speaker` 为 false，`anchored_scene_name` 必须留空 `\"\"`；\n\
 - 固定在某房间/场景内的器物角色（如会说话的家具/器灵石碑/中控终端）：`is_object_speaker: true` 且 `anchored_scene_name` 填所属场景名；\n\
@@ -304,4 +322,24 @@ pub fn save_styled_assets_doc(
     styled_assets["updated_at"] = json!(utc_now_iso());
     atomic_write_json(&proj_dir.join("drama").join("styled_assets.json"), &styled_assets)?;
     get_project_detail(workspace_root, slug)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_realman_texture_applies_to_live_action_only() {
+        let raw_c = json!({"name": "陆拾", "appearance": "略带黑眼圈的青年"});
+        let live_card = build_character_card("char-001", &raw_c, "实拍35mm胶片质感");
+        assert!(live_card["primary_sheet_prompt"].as_str().unwrap().contains("真实皮肤毛孔"));
+
+        let anime_card = build_character_card("char-001", &raw_c, "现代日漫2D赛璐璐风格");
+        assert!(!anime_card["primary_sheet_prompt"].as_str().unwrap().contains("真实皮肤毛孔"));
+
+        let live_prop = build_prop_card("prop-001", &json!({"name": "旧保温杯", "description": "掉漆不锈钢"}), "实拍写实");
+        assert!(live_prop["image_generation_prompt"].as_str().unwrap().contains("边角划痕"));
+        let ink_scene = build_scene_card("scene-001", &json!({"name": "竹林茶寮", "spatial_notes": "木桌石阶"}), "东方水墨国漫风");
+        assert!(!ink_scene["four_view_prompt"].as_str().unwrap().contains("洁净样板间CG感"));
+    }
 }

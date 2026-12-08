@@ -6,12 +6,13 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
-import { CheckCircle2, Copy, Disc3, Mic2, Music, Save, Settings } from "lucide-react";
+import { CheckCircle2, Disc3, Loader2, Mic2, Music, Plus, RefreshCw, Save, Settings, Sparkles } from "lucide-react";
 
-import { BgmTrackGenerateBar, type SelectedMusicTarget } from "./BgmTrackGenerateBar";
+import { BgmBedCard } from "./BgmBedCard";
+import { type SelectedMusicTarget } from "./BgmTrackGenerateBar";
 import { VocalSongCard } from "./VocalSongCard";
 
-import { fetchMusicSettings, listProjectMusic } from "../../services/musicService";
+import { fetchMusicSettings, listProjectMusic, regenerateMusicPack } from "../../services/musicService";
 import { saveMusicPack } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
 
@@ -27,6 +28,9 @@ export const BgmStudioEditor: React.FC = () => {
   const [pack, setPack] = useState<MusicPack | null>(null);
   const lastPackSyncSigRef = useRef<string>("");
   const [saving, setSaving] = useState(false);
+  const [regenPackOpen, setRegenPackOpen] = useState(false);
+  const [regenPackNote, setRegenPackNote] = useState("");
+  const [regeningPack, setRegeningPack] = useState(false);
   const [musicCfg, setMusicCfg] = useState<MaskedMusicSettings | null>(null);
   const [selectedTargetKey, setSelectedTargetKey] = useState("");
   const [savedTracks, setSavedTracks] = useState<Record<string, GeneratedMusicTrack>>({});
@@ -144,34 +148,81 @@ export const BgmStudioEditor: React.FC = () => {
     }
   };
 
+  const handleRegeneratePack = async () => {
+    setRegeningPack(true);
+    try {
+      const { data, timestamp } = await regenerateMusicPack(activeDetail.overview.slug, regenPackNote.trim());
+      applyUpdatedDetail(data, timestamp);
+      setRegenPackOpen(false);
+      setRegenPackNote("");
+      pushToast("success", "已按最新剧本与风格要求重做整套 A/B 配乐方案与曲库！");
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      setRegeningPack(false);
+    }
+  };
+
   return (
     <div className="space-y-4 text-xs">
-      <div className="ui-card p-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold inline-flex items-center gap-1">
-            <Music className="w-3.5 h-3.5 text-[var(--studio-accent)]" /> 生成目标引擎：
-          </span>
-          {targetOptions.length > 0 ? (
-            <select
-              value={effectiveKey}
-              onChange={(e) => setSelectedTargetKey(e.target.value)}
-              className="ui-select py-1 text-xs w-80"
+      <div className="ui-card p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold inline-flex items-center gap-1">
+              <Music className="w-3.5 h-3.5 text-[var(--studio-accent)]" /> 生成目标引擎：
+            </span>
+            {targetOptions.length > 0 ? (
+              <select
+                value={effectiveKey}
+                onChange={(e) => setSelectedTargetKey(e.target.value)}
+                className="ui-select py-1 text-xs w-80"
+              >
+                {targetOptions.map((o) => (
+                  <option key={o.key} value={o.key}>{o.target.label}</option>
+                ))}
+              </select>
+            ) : (
+              <span className="text-[var(--studio-text-muted)]">尚未配置云端或本地音乐引擎</span>
+            )}
+            <button type="button" onClick={() => setSettingsModalOpen(true)} className="ui-btn ui-btn--sm">
+              <Settings className="w-3 h-3" /> 配置引擎
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setRegenPackOpen((v) => !v)}
+              className="ui-btn text-xs"
             >
-              {targetOptions.map((o) => (
-                <option key={o.key} value={o.key}>{o.target.label}</option>
-              ))}
-            </select>
-          ) : (
-            <span className="text-[var(--studio-text-muted)]">尚未配置云端或本地音乐引擎</span>
-          )}
-          <button type="button" onClick={() => setSettingsModalOpen(true)} className="ui-btn ui-btn--sm">
-            <Settings className="w-3 h-3" /> 配置云端/本地音乐引擎
-          </button>
+              <Sparkles className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
+              <span>{regenPackOpen ? "收起重做面板" : "按最新剧本重做整套配乐"}</span>
+            </button>
+            <button type="button" disabled={saving} onClick={() => void handleSave()} className="ui-btn ui-btn--primary text-xs">
+              <Save className="w-3.5 h-3.5" />
+              <span>{saving ? "保存中..." : "保存配乐与歌词修改"}</span>
+            </button>
+          </div>
         </div>
-        <button type="button" disabled={saving} onClick={() => void handleSave()} className="ui-btn ui-btn--primary text-xs">
-          <Save className="w-3.5 h-3.5" />
-          <span>{saving ? "保存中..." : "保存配乐与歌词修改"}</span>
-        </button>
+
+        {regenPackOpen && (
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--studio-border)]">
+            <input
+              value={regenPackNote}
+              onChange={(e) => setRegenPackNote(e.target.value)}
+              placeholder="可选整包风格要求（如：不要民俗唢呐，A 方向做冷幽默老爵士+悬疑弦乐，B 方向做暗黑电子）"
+              className="ui-input py-1.5 px-2.5 text-xs flex-1 min-w-[260px]"
+            />
+            <button
+              type="button"
+              disabled={regeningPack}
+              onClick={() => void handleRegeneratePack()}
+              className="ui-btn ui-btn--primary text-xs shrink-0"
+            >
+              {regeningPack ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              <span>{regeningPack ? "正在结合最新剧本重做..." : "立即重做整套 A/B 配乐"}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -217,66 +268,53 @@ export const BgmStudioEditor: React.FC = () => {
                 </button>
               </div>
 
-              {beds.length > 0 && (
-                <div className="space-y-2.5">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
                   <div className="font-semibold flex items-center gap-1.5 text-[var(--studio-text)]">
                     <Disc3 className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
-                    <span>纯音乐循环底床 ({beds.length})</span>
+                    <span>纯音乐循环底床 ({beds.length} 首 · 同步供 ③ 分镜选曲)</span>
                   </div>
-                  {beds.map((bed, bIdx) => {
-                    const styleStr =
-                      bed.suno_api?.payload?.style ?? bed.minimax_music_api?.payload?.prompt ?? "";
-                    return (
-                      <div key={bIdx} className="p-3 rounded-lg bg-[var(--studio-elevated)] border border-[var(--studio-border)] space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold">{bed.title}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void navigator.clipboard.writeText(JSON.stringify(bed, null, 2));
-                              pushToast("success", `已复制 ${bed.title} API 参数`);
-                            }}
-                            className="ui-btn py-0.5 px-2 text-[11px]"
-                          >
-                            <Copy className="w-3 h-3" /> 复制参数
-                          </button>
-                        </div>
-                        <textarea
-                          rows={2}
-                          value={styleStr}
-                          onChange={(e) => {
-                            const nextBeds = [...beds];
-                            nextBeds[bIdx] = {
-                              ...bed,
-                              suno_api: { payload: { ...bed.suno_api?.payload, style: e.target.value } },
-                              minimax_music_api: {
-                                payload: { ...bed.minimax_music_api?.payload, prompt: e.target.value },
-                              },
-                            };
-                            updateDir(dIdx, { pure_instrumental_beds: nextBeds });
-                          }}
-                          className="ui-textarea text-xs"
-                        />
-                        <BgmTrackGenerateBar
-                          slug={activeDetail.overview.slug}
-                          trackId={bed.track_id || `dir_${dir.direction_id}_bed_${bIdx + 1}`}
-                          target={activeTarget}
-                          existingTrack={savedTracks[bed.track_id || `dir_${dir.direction_id}_bed_${bIdx + 1}`]}
-                          onGenerated={(t) => setSavedTracks((prev) => ({ ...prev, [t.trackId]: t }))}
-                          intent={{
-                            title: bed.title, styleDescription: styleStr,
-                            instruments: dir.musical_dna?.lead_instruments ?? [],
-                            mood: bed.usage_scenario ?? dir.direction_name,
-                            bpm: bed.bpm ?? dir.musical_dna?.default_bpm ?? 108,
-                            keyAndMode: dir.musical_dna?.key_and_mode ?? "",
-                            isInstrumental: true, lyrics: "", vocalPersona: "", durationSec: 45,
-                          }}
-                        />
-                      </div>
-                    );
-                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextIdx = beds.length + 1;
+                      const newBed = {
+                        track_id: `bgm-dir${dir.direction_id.toLowerCase()}-bed-${String(nextIdx).padStart(2, "0")}`,
+                        title: `新增纯音乐底曲 ${nextIdx}`,
+                        usage_scenario: "悬疑/反转/日常铺底",
+                        bpm: dir.musical_dna?.default_bpm ?? 104,
+                        dialogue_ducking_db: -16,
+                        suno_api: { payload: { model: "chirp-v6", customMode: true, instrumental: true, title: `新增纯音乐底曲 ${nextIdx}`, style: dir.musical_dna?.style_anchor_en ?? dir.direction_name, prompt: "[Instrumental]" } },
+                        minimax_music_api: { payload: { model: "music-01", is_instrumental: true, prompt: dir.musical_dna?.style_anchor_en ?? dir.direction_name, lyrics: "[Intro]\n##\n[Main Groove]" } },
+                      };
+                      updateDir(dIdx, { pure_instrumental_beds: [...beds, newBed] });
+                    }}
+                    className="ui-btn py-0.5 px-2 text-[11px]"
+                  >
+                    <Plus className="w-3 h-3" /> 新增底曲
+                  </button>
                 </div>
-              )}
+                {beds.map((bed, bIdx) => (
+                  <BgmBedCard
+                    key={bed.track_id || bIdx}
+                    slug={activeDetail.overview.slug}
+                    direction={dir}
+                    bedIndex={bIdx}
+                    bed={bed}
+                    target={activeTarget}
+                    existingTrack={savedTracks[bed.track_id || `dir_${dir.direction_id}_bed_${bIdx + 1}`]}
+                    onGenerated={(t) => setSavedTracks((prev) => ({ ...prev, [t.trackId]: t }))}
+                    onChangeBed={(nextBed) => {
+                      const nextBeds = [...beds];
+                      nextBeds[bIdx] = nextBed;
+                      updateDir(dIdx, { pure_instrumental_beds: nextBeds });
+                    }}
+                    onDeleteBed={() =>
+                      updateDir(dIdx, { pure_instrumental_beds: beds.filter((_, i) => i !== bIdx) })
+                    }
+                  />
+                ))}
+              </div>
 
               {songs.length > 0 && (
                 <div className="space-y-2.5">

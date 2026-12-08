@@ -36,7 +36,7 @@ export const ScriptStudioPanel: React.FC = () => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [cfg, setCfg] = useState<ScriptCompileConfig>({
     chapterNums: [],
-    targetEpisodeSec: 120,
+    targetEpisodeSec: 0,
     blockDurationSec: 15,
     aspectRatio: "9:16",
     maxLineChars: 18,

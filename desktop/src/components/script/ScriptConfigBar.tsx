@@ -42,11 +42,13 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
       : t("原生音画同步", "Audio-Video Sync");
   const modelId = cfg.targetVideoModel ?? "minimax_h3";
   const modelLabel =
-    modelId === "seedance_2_5"
-      ? "Seedance 2.5"
-      : modelId === "seedance_2_0"
-        ? "Seedance 2.0"
-        : "MiniMax H3";
+    modelId === "happywan"
+      ? "Alibaba HappyWan"
+      : modelId === "seedance_2_5"
+        ? "Seedance 2.5"
+        : modelId === "seedance_2_0"
+          ? "Seedance 2.0"
+          : "MiniMax H3";
 
   return (
     <div className="border-b border-[var(--studio-border)] bg-[var(--studio-surface)] px-5 py-2 shrink-0 text-xs">
@@ -68,7 +70,7 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
               <span className="ui-badge">{modeSummary}</span>
               <span className="ui-badge">{cfg.aspectRatio}</span>
               <span className="ui-badge">
-                {cfg.targetEpisodeSec}s / {cfg.blockDurationSec}s
+                {cfg.targetEpisodeSec === 0 ? t("按戏量弹性时长", "Adaptive Length") : `${cfg.targetEpisodeSec}s`} / {cfg.blockDurationSec}s
               </span>
               {cfg.noSubNoBgmLock && (
                 <span className="ui-badge">{t("视频无BGM锁", "No-BGM Lock")}</span>
@@ -108,10 +110,11 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
             value={modelId}
             onChange={(e) => {
               const nextModel = e.target.value;
-              const nextBlk = nextModel !== "seedance_2_5" && cfg.blockDurationSec > 15 ? 15 : cfg.blockDurationSec;
+              const maxBlk = nextModel === "happywan" ? 45 : nextModel === "seedance_2_5" ? 30 : 15;
+              const nextBlk = cfg.blockDurationSec > maxBlk ? maxBlk : cfg.blockDurationSec;
               onChange({ ...cfg, targetVideoModel: nextModel, blockDurationSec: nextBlk });
             }}
-            className="ui-select w-56 py-1 text-xs"
+            className="ui-select w-64 py-1 text-xs"
           >
             <option value="minimax_h3">
               {t("MiniMax H3 (4–15s · ≤9图/≤3音)", "MiniMax H3 (4–15s · ≤9 img/≤3 aud)")}
@@ -121,6 +124,9 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
             </option>
             <option value="seedance_2_5">
               {t("Seedance 2.5 (4–30s · ≤30图/≤10音)", "Seedance 2.5 (4–30s · ≤30 img/≤10 aud)")}
+            </option>
+            <option value="happywan">
+              {t("Alibaba HappyWan (2–45s · ≤50图/≤10音)", "Alibaba HappyWan (2–45s · ≤50 img/≤10 aud)")}
             </option>
           </select>
 
@@ -140,13 +146,14 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
           <select
             value={cfg.targetEpisodeSec}
             onChange={(e) => onChange({ ...cfg, targetEpisodeSec: Number(e.target.value) })}
-            className="ui-select w-28 py-1 text-xs"
+            className="ui-select w-44 py-1 text-xs"
           >
-            <option value={60}>{t("单集 60 秒", "60s / Ep")}</option>
-            <option value={90}>{t("单集 90 秒", "90s / Ep")}</option>
-            <option value={120}>{t("单集 120 秒", "120s / Ep")}</option>
-            <option value={180}>{t("单集 180 秒", "180s / Ep")}</option>
-            <option value={300}>{t("单集 300 秒 (5分钟)", "300s / Ep")}</option>
+            <option value={0}>{t("✨ 按戏量弹性分段（推荐）", "✨ Adaptive by Plot (Rec)")}</option>
+            <option value={60}>{t("固定 60 秒", "Fixed 60s")}</option>
+            <option value={90}>{t("固定 90 秒", "Fixed 90s")}</option>
+            <option value={120}>{t("固定 120 秒", "Fixed 120s")}</option>
+            <option value={180}>{t("固定 180 秒", "Fixed 180s")}</option>
+            <option value={300}>{t("固定 300 秒 (5分钟)", "Fixed 300s")}</option>
           </select>
 
           <select
@@ -158,11 +165,14 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
             <option value={8}>{t("8秒/高燃块", "8s / Block")}</option>
             <option value={10}>{t("10秒/切镜块", "10s / Block")}</option>
             <option value={15}>{t("15秒/多切块", "15s Multi-Cut")}</option>
-            {modelId === "seedance_2_5" && (
+            {(modelId === "seedance_2_5" || modelId === "happywan") && (
               <>
                 <option value={20}>{t("20秒/长段块", "20s Long")}</option>
                 <option value={30}>{t("30秒/长段块", "30s Long")}</option>
               </>
+            )}
+            {modelId === "happywan" && (
+              <option value={45}>{t("45秒/超长多镜 (HappyWan)", "45s Continuous (HappyWan)")}</option>
             )}
           </select>
 

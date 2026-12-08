@@ -118,6 +118,8 @@ pub fn run() {
             commands::music_cmds::read_project_music_audio_cmd,
             commands::music_cmds::promote_project_music_to_bgm_cmd,
             commands::music_cmds::regenerate_vocal_song_cmd,
+            commands::music_cmds::regenerate_music_pack_cmd,
+            commands::music_cmds::regenerate_bgm_bed_cmd,
             commands::music_cmds::synthesize_long_vocal_reference_cmd,
             commands::skills_cmds::list_skills_cmd,
             commands::skills_cmds::read_skill_detail_cmd,

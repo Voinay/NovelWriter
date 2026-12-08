@@ -1,7 +1,8 @@
 /* ui-kit.css —— 通用控件原子类（按钮、卡片、输入框、胶囊徽标、页签与滚动容器）。
- * 对齐 AI-Canvas `ui-*` 体系与减少动态效果无障碍保护。
+ * 对齐 AI-Canvas `ui-*` 体系与减少动态效果无障碍保护；置于 `@layer components` 确保 Tailwind 工具类可正常覆写尺寸与间距。
  */
 
+@layer components {
 .ui-scroll {
   overflow-y: auto;
   scrollbar-width: thin;
@@ -276,6 +277,7 @@
 .ui-tip--end:hover::after,
 .ui-tip--end:focus-visible::after {
   transform: translateY(0);
+}
 }
 
 @media (prefers-reduced-motion: reduce) {

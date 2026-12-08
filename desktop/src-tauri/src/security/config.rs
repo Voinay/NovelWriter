@@ -141,7 +141,9 @@ fn load_env_map(workspace_root: &Path) -> HashMap<String, String> {
             ];
             for (k, v) in pairs {
                 let t = v.trim();
-                if !t.is_empty() && !t.starts_with("••••") {
+                let is_legacy_slot = matches!(k, "SLOT_REASONING" | "SLOT_PROSE" | "SLOT_FAST" | "SLOT_DECISION");
+                let env_has_slot = is_legacy_slot && map.get(k).is_some_and(|e| !e.trim().is_empty());
+                if !t.is_empty() && !t.starts_with("••••") && !env_has_slot {
                     map.insert(k.to_string(), t.to_string());
                 }
             }
@@ -232,12 +234,16 @@ pub fn save_studio_settings(workspace_root: &Path, incoming: StudioSettingsInput
         }
     };
 
+    let set_slot = |m: &mut Map<String, Value>, k: &str, v: &str| {
+        let t = v.trim();
+        if t.is_empty() { m.remove(k); } else { m.insert(k.to_string(), Value::String(t.to_string())); }
+    };
     set_plain(&mut obj, "llmBaseUrl", &incoming.llm_base_url);
     set_secret(&mut obj, "llmApiKey", &incoming.llm_api_key);
-    set_plain(&mut obj, "slotReasoning", &incoming.slot_reasoning);
-    set_plain(&mut obj, "slotProse", &incoming.slot_prose);
-    set_plain(&mut obj, "slotFast", &incoming.slot_fast);
-    obj.insert("slotDecision".into(), Value::String(incoming.slot_decision.trim().to_string()));
+    set_slot(&mut obj, "slotReasoning", &incoming.slot_reasoning);
+    set_slot(&mut obj, "slotProse", &incoming.slot_prose);
+    set_slot(&mut obj, "slotFast", &incoming.slot_fast);
+    set_slot(&mut obj, "slotDecision", &incoming.slot_decision);
     set_plain(&mut obj, "qwenBaseUrl", &incoming.qwen_base_url);
     set_secret(&mut obj, "qwenApiKey", &incoming.qwen_api_key);
     set_plain(&mut obj, "googleBaseUrl", &incoming.google_base_url);
@@ -321,4 +327,29 @@ pub fn resolve_slot_chain(workspace_root: &Path, slot: &str) -> AppResult<Vec<En
         return Err(AppError::creds(format!("槽位 [{slot_u}] 未检测到可用 API 密钥（spec={raw_spec}），请在右上角「模型密钥」或 .env 中配置。")));
     }
     Ok(chain)
+}
+
+/// 解析某职能当前实际生效的模型链摘要、来源、首跳网关与密钥状态（供设置面板直连展示 `.env` 实况）。
+pub fn describe_effective_role(workspace_root: &Path, role: &str) -> (String, String, String, bool) {
+    let key = role.trim().to_ascii_lowercase();
+    let has_ui_override = resolve_role_override(workspace_root, &key).is_some_and(|o| !o.model.is_empty());
+    match resolve_slot_chain(workspace_root, &key) {
+        Ok(chain) if !chain.is_empty() => {
+            let label = chain.iter().map(|s| format!("{}:{}", s.provider, s.model)).collect::<Vec<_>>().join(" → ");
+            let base = chain[0].base_url.clone();
+            let source = if has_ui_override {
+                "界面覆盖"
+            } else if key == "asset_review" {
+                "复用③高速槽"
+            } else if workspace_root.join(".env").is_file() {
+                ".env"
+            } else if workspace_root.join("prototype").join(".env").is_file() {
+                "prototype/.env"
+            } else {
+                "默认网关"
+            };
+            (label, source.to_string(), base, true)
+        }
+        _ => (String::new(), "未配置密钥".to_string(), String::new(), false),
+    }
 }

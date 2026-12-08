@@ -286,7 +286,13 @@ pub fn enrich_video_block_prompt(
     if !added_voices.is_empty() {
         parts.push(format!("角色音色参考：{}", added_voices.join("、")));
     }
-    format!("{}。\n{raw_prompt}", parts.join("；"))
+    let ref_line = format!("{}。", parts.join("；"));
+    let clean_raw = raw_prompt.trim();
+    if let Some(idx) = clean_raw.find("【镜头与时间轴】") {
+        let head = clean_raw[..idx].trim_end();
+        return format!("{head}\n{ref_line}\n{}", &clean_raw[idx..]);
+    }
+    format!("{ref_line}\n{clean_raw}")
 }
 
 #[cfg(test)]
@@ -298,50 +304,37 @@ mod tests {
     #[test]
     fn test_enrich_video_block_adds_speaker_voice_and_unique_prop_mentions() {
         let drama_lib = json!({
-        "characters": [
-            { "id": "char-001", "name": "陆拾", "voiceClips": [{ "id": "clip-char-001-ref", "relativePath": "media/voice-char-001.mp3" }] },
-            { "id": "char-003", "name": "座钟", "voiceClips": [{ "id": "clip-char-003-ref", "relativePath": "media/voice-char-003.mp3" }] },
-            { "id": "char-narrator", "name": "旁白", "voiceClips": [{ "id": "clip-char-narrator-ref", "relativePath": "media/voice-narrator.mp3" }] }
-        ],
-        "scenes": [{ "id": "scene-001", "name": "凶宅客厅" }],
-        "props": [
-            { "id": "prop-001", "name": "超大号保温杯" },
-            { "id": "prop-006", "name": "门口剪刀" },
-            { "id": "prop-009", "name": "陆拾的手机" },
-            { "id": "prop-010", "name": "螺丝刀" }
-        ]
-    });
-        let styled = json!({ "character_sheets": [] });
-        let block = json!({
-            "dialogue_lines": [{ "speaker": "陆拾", "line": "干了，明天房租有着落。" }]
+            "characters": [
+                { "id": "char-001", "name": "陆拾", "voiceClips": [{ "id": "clip-char-001-ref", "relativePath": "media/voice-char-001.mp3" }] },
+                { "id": "char-003", "name": "座钟", "voiceClips": [{ "id": "clip-char-003-ref", "relativePath": "media/voice-char-003.mp3" }] },
+                { "id": "char-narrator", "name": "旁白", "voiceClips": [{ "id": "clip-char-narrator-ref", "relativePath": "media/voice-narrator.mp3" }] }
+            ],
+            "scenes": [{ "id": "scene-001", "name": "凶宅客厅" }],
+            "props": [
+                { "id": "prop-001", "name": "超大号保温杯" }, { "id": "prop-006", "name": "门口剪刀" },
+                { "id": "prop-009", "name": "陆拾的手机" }, { "id": "prop-010", "name": "螺丝刀" }
+            ]
         });
-        let raw = "无字幕，无BGM。@drama{char-001:陆拾}，场景参考 @drama{scene-001:凶宅客厅}，手机屏幕余额47.80元，超大号不锈钢保温杯晃了晃，陆拾说：“干了”，抽出一把锈剪刀，推向老式座钟。";
-        let spec = resolve_video_model_spec("seedance_2_0");
-        let enriched = enrich_video_block_prompt(raw, &block, &drama_lib, &styled, spec);
+        let block = json!({ "dialogue_lines": [{ "speaker": "陆拾", "line": "干了，明天房租有着落。" }] });
+        let raw = "故事围绕接单展开。\n人物与空间：@drama{char-001:陆拾}站在@drama{scene-001:凶宅客厅}左侧。\n【镜头与时间轴】\n[00.0-03.0s] 手机屏幕余额47.80元，超大号不锈钢保温杯晃了晃，陆拾嘴部清楚说：“干了”，抽出一把锈剪刀推向老式座钟。\n【声音】\n无配乐、无旁白、无字幕、无水印。";
+        let enriched = enrich_video_block_prompt(raw, &block, &drama_lib, &json!({ "character_sheets": [] }), resolve_video_model_spec("seedance_2_0"));
 
+        assert!(enriched.starts_with("故事围绕接单展开。"));
+        assert!(enriched.find("角色音色参考：").unwrap() < enriched.find("【镜头与时间轴】").unwrap());
+        assert!(!enriched.contains("。。"));
         assert!(enriched.contains("@drama{char-001#voice/clip-char-001-ref:陆拾}"));
-        assert!(!enriched.contains("#voice/clip-char-003-ref")); // 座钟本段未说话
-        assert!(!enriched.contains("char-narrator")); // 旁白未说话且不入视觉
-        assert!(enriched.contains("@drama{char-003:座钟}"));
-        assert!(enriched.contains("@drama{prop-001:超大号保温杯}"));
-        assert!(enriched.contains("@drama{prop-006:门口剪刀}"));
-        assert!(enriched.contains("@drama{prop-009:陆拾的手机}"));
-        assert!(!enriched.contains("prop-010")); // 螺丝刀本段未出现
+        assert!(!enriched.contains("#voice/clip-char-003-ref"));
+        assert!(!enriched.contains("char-narrator"));
+        assert!(enriched.contains("@drama{char-003:座钟}") && enriched.contains("@drama{prop-001:超大号保温杯}"));
+        assert!(enriched.contains("@drama{prop-006:门口剪刀}") && enriched.contains("@drama{prop-009:陆拾的手机}"));
+        assert!(!enriched.contains("prop-010"));
     }
 
     #[test]
     fn test_ambiguous_core_noun_is_not_mislinked() {
-        let drama_lib = json!({
-            "characters": [],
-            "scenes": [],
-            "props": [
-                { "id": "prop-001", "name": "黑色长剑" },
-                { "id": "prop-002", "name": "银色长剑" }
-            ]
-        });
+        let drama_lib = json!({ "characters": [], "scenes": [], "props": [{ "id": "prop-001", "name": "黑色长剑" }, { "id": "prop-002", "name": "银色长剑" }] });
         let raw = "侠客拔出长剑指向前方。";
         let enriched = enrich_video_block_prompt(raw, &json!({}), &drama_lib, &json!({}), resolve_video_model_spec("minimax_h3"));
-        // 两把剑共享核心词“长剑”，不唯一故绝不误连
         assert_eq!(enriched, raw);
     }
 }

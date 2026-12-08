@@ -38,7 +38,7 @@ pub struct RoleSlotInput {
     pub thinking: String,
 }
 
-/// 单个职能槽位返回前端的脱敏视图。
+/// 单个职能槽位返回前端的脱敏视图（含 `.env` / 界面合并后的实际生效链）。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MaskedRoleSlotView {
@@ -47,6 +47,10 @@ pub struct MaskedRoleSlotView {
     pub key_configured: bool,
     pub model: String,
     pub thinking: String,
+    pub effective_model: String,
+    pub effective_source: String,
+    pub effective_base_url: String,
+    pub effective_key_configured: bool,
 }
 
 /// 全局网络代理与分角色配置保存载荷。
@@ -278,18 +282,19 @@ pub fn read_masked_role_and_proxy(workspace_root: &Path) -> MaskedRoleAndProxyVi
             .and_then(|m| m.get(role))
             .and_then(|v| serde_json::from_value::<RoleSlotInput>(v.clone()).ok())
             .unwrap_or_default();
+        let (eff_model, eff_src, eff_base, eff_key) = crate::security::config::describe_effective_role(workspace_root, role);
         roles.insert(
             role.to_string(),
             MaskedRoleSlotView {
-                protocol: if parsed.protocol.trim().is_empty() {
-                    "openai_chat".to_string()
-                } else {
-                    normalize_protocol(&parsed.protocol)
-                },
+                protocol: if parsed.protocol.trim().is_empty() { "openai_chat".to_string() } else { normalize_protocol(&parsed.protocol) },
                 base_url: parsed.base_url.trim().to_string(),
                 key_configured: !parsed.api_key.trim().is_empty(),
                 model: parsed.model.trim().to_string(),
                 thinking: normalize_thinking(&parsed.thinking, role),
+                effective_model: eff_model,
+                effective_source: eff_src,
+                effective_base_url: eff_base,
+                effective_key_configured: eff_key,
             },
         );
     }

@@ -24,6 +24,7 @@ export const EpisodeShotlistColumn: React.FC<EpisodeShotlistColumnProps> = ({
   onCopySuccess,
 }) => {
   const blocks = episode.video_15s_blocks;
+  const totalSec = blocks.reduce((acc, b) => acc + (b.duration_sec ?? cfg.blockDurationSec ?? 15), 0);
 
   const updateOneBlock = (blkIdx: number, patch: Partial<VideoShotBlock>) => {
     onUpdateBlocks(blocks.map((b, i) => (i === blkIdx ? { ...b, ...patch } : b)));
@@ -35,7 +36,7 @@ export const EpisodeShotlistColumn: React.FC<EpisodeShotlistColumnProps> = ({
         <div className="inline-flex items-center gap-2 font-semibold text-sm">
           <Clapperboard className="w-4 h-4 text-[var(--studio-accent)]" />
           <span>
-            多切视频分镜块 ({blocks.length} 段 · {episode.aspect_ratio ?? cfg.aspectRatio})
+            多切视频分镜块 ({blocks.length} 段 · 共 {totalSec}s · {episode.aspect_ratio ?? cfg.aspectRatio})
           </span>
         </div>
 
