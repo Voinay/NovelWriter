@@ -1,10 +1,12 @@
 //! 小说总编与连载引擎子系统入口 —— 聚合预设配置、设定中枢、机检、落盘、立项、续写与详情视图。
 
 pub mod auditor;
+pub mod auditor_ai;
 pub mod bible_editor;
 pub mod bible_v31;
 pub mod blueprint_audit;
 pub mod chapter_index;
+pub mod chapter_polish;
 pub mod continuity_flash;
 pub mod detail;
 pub mod greenlight;

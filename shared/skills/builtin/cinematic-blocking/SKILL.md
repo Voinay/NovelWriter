@@ -1,6 +1,7 @@
 ---
 id: cinematic-blocking
 name: 影视机位调度与空间连续性
+category: cinema
 description: 融合四档节奏控制、呼吸镜头合法条件、空场场景母版、动态人群调度、空间侧别锁与道具单实例防穿帮规范。
 scopes: [storyboard, assets]
 source: builtin

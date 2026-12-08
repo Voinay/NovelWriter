@@ -132,6 +132,7 @@ pub async fn audit_continuity_flash(
 #[allow(clippy::too_many_arguments)]
 pub async fn surgical_polish_v31(
     client: &LLMClient,
+    proj_dir: &Path,
     step_tag: &str,
     ch_num: u32,
     text: &str,
@@ -184,6 +185,9 @@ pub async fn surgical_polish_v31(
             if !cur_scan.opening_premature_terms.is_empty() { issues.insert("ch1_opening_forbidden".into(), json!(cur_scan.opening_premature_terms)); }
             if cur_scan.dense_simile_para_count > 0 { issues.insert("dense_simile_para_count".into(), json!(cur_scan.dense_simile_para_count)); }
             if !cur_scan.stray_english_words.is_empty() { issues.insert("stray_english_words".into(), json!(cur_scan.stray_english_words)); }
+            if cur_scan.ai_flavor_score >= 4.0 && !cur_scan.ai_risk_hints.is_empty() {
+                issues.insert("ai_flavor_risk_hints".into(), json!(cur_scan.ai_risk_hints));
+            }
             if bloated {
                 issues.insert("trim_bloated_water".into(), json!(format!("当前 {} 字偏长，请删减重复解释与注水段，精炼回 {}~{} 字", cur_scan.char_count, target_words, (target_words as f64 * 1.2) as u32)));
             }
@@ -191,11 +195,12 @@ pub async fn surgical_polish_v31(
         if issues.is_empty() {
             break;
         }
+        let skills_block = build_active_skills_prompt_block(&client.workspace_root, proj_dir, &["rewrite"], &[]);
         let fix_sys = format!(
-            "你是顶流商业连载主编兼连续性校对总监（目标语种：{lang}）。请对本章正文做精准局部手术刀精修：\n\
+            "你是顶流商业连载主编兼连续性校对总监（目标语种：{lang}）。{skills_block}请对本章正文做精准局部手术刀精修：\n\
 1. 彻底修干净 `continuity_and_logic_bugs_MUST_FIX` 里的规则断言、合同算术、物理空间、时间线与重复台词穿帮；\n\
 2. **【核心情节保护锁】绝不允许删毁或平庸化 `PROTECTED_STORY_BEATS` 里规定的核心社死爆点、趣味机制、核心情感台词与章末钩子！** 只能修正逻辑与时空衔接漏洞；\n\
-3. 顺手清零清单里的 AI 八股、百科旁白与注水段，保留活人喜剧节奏与生动短句，中文统一弯引号“”，只输出纯正文不加标题。"
+3. 顺手清零清单里的 AI 八股、百科旁白、章末预告腔与注水段，切忌把句子全砍成无连接词的碎句“电报体”，中文统一弯引号“”，只输出纯正文不加标题。"
         );
         let fix_user = format!(
             "【PROTECTED_STORY_BEATS（不可删毁的核心情节点）】：\n{}\n\n【待精修问题与穿帮清单】：\n{}\n\n【待精修原文】：\n{cur_txt}",

@@ -1,6 +1,7 @@
 ---
 id: fight-scene-director
 name: 漫剧打戏导演与动作因果
+category: cinema
 description: 禁写“激烈打斗”空话，强制按起手→接触点→受力位移→场景破坏→段末状态编排动作戏，并按时长控闭环密度。
 scopes: [storyboard, assets]
 source: builtin

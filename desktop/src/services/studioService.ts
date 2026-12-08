@@ -11,6 +11,8 @@ import type {
   ContentLanguageOption,
   CreationProfile,
   CustomVoiceEntry,
+  DeAiPolishMode,
+  DeAiPolishResult,
   DramaPack,
   ExportBundleReceipt,
   FlavorMenuItem,
@@ -21,6 +23,8 @@ import type {
   MusicPack,
   ProjectDetail,
   ProjectOverview,
+  ProofreadPlatform,
+  ProofreadReport,
   ReferenceCheckResult,
   RollingLedger,
   SaveCustomVoiceInput,
@@ -130,6 +134,14 @@ export function saveOrPolishChapter(params: {
   instruction?: string;
 }) {
   return callIpc<ProjectDetail>("save_or_polish_chapter_cmd", params);
+}
+
+export function deAiPolishChapter(slug: string, chapterNum: number, mode: DeAiPolishMode) {
+  return callIpc<DeAiPolishResult>("de_ai_polish_chapter_cmd", { slug, chapterNum, mode });
+}
+
+export function proofreadChapter(slug: string, chapterNum: number, platform: ProofreadPlatform) {
+  return callIpc<ProofreadReport>("proofread_chapter_cmd", { slug, chapterNum, platform });
 }
 
 export function compileDramaPack(slug: string, config?: ScriptCompileConfig) {

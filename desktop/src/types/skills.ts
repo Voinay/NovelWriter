@@ -4,11 +4,13 @@
 
 export type SkillScope = "premise" | "writing" | "rewrite" | "storyboard" | "assets" | "all";
 export type SkillSource = "builtin" | "imported" | "distilled";
+export type SkillCategory = "structure" | "plot" | "craft" | "polish" | "cinema";
 export type SkillFocusMode = "comprehensive" | "style_dialogue" | "pacing_hooks" | "cinematic";
 
 export interface SkillSummary {
   id: string;
   name: string;
+  category: SkillCategory | string;
   description: string;
   scopes: string[];
   source: SkillSource;
@@ -30,6 +32,7 @@ export interface SkillDetail {
 export interface SaveSkillInput {
   id?: string | null;
   name: string;
+  category?: SkillCategory | string | null;
   description: string;
   scopes: string[];
   body: string;
@@ -54,4 +57,12 @@ export const SKILL_SCOPE_OPTIONS: Array<{ id: SkillScope; zh: string; en: string
   { id: "rewrite", zh: "改写精修", en: "Rewrite" },
   { id: "storyboard", zh: "③ 剧本分镜", en: "③ Storyboard" },
   { id: "assets", zh: "④ 资产场记", en: "④ Assets" },
+];
+
+export const SKILL_CATEGORY_OPTIONS: Array<{ id: SkillCategory; zh: string; en: string }> = [
+  { id: "structure", zh: "立项架构", en: "Structure" },
+  { id: "plot", zh: "情节钩子", en: "Plot & Hooks" },
+  { id: "craft", zh: "文笔情绪", en: "Prose & Craft" },
+  { id: "polish", zh: "去AI味与过审", en: "De-AI & Review" },
+  { id: "cinema", zh: "漫剧分镜", en: "Storyboard" },
 ];

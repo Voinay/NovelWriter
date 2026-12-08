@@ -137,7 +137,7 @@ pub async fn compile_bible_v31(
 2. 每章 `scene_locations` 严控 1~2 个地点；严禁物理空间悖论（如提前在未知座位划框套住未来落点）与合同收款算术矛盾；\n\
 3. 每章规则演练至多 1~2 处，章末悬念至多 1~2 个且有因果关联，不同章节采用不同结尾形态且绝不跨章复读同一句台词/笑料；\n\
 4. `narrative_voice_guide` 严禁写具体微动作举例；`forbidden_premature_spoilers` 与 `ch1_opening_forbidden_terms` 仅写 2~8 字纯字面词且不含前 {count} 章角色名；\n\
-5. 群像渐次登场（标注 `first_appear_ch` 与 `name_introduced_how`），每章严格包含全部 11 个必需键。\n\n\
+5. 群像渐次登场（标注 `first_appear_ch` 与 `name_introduced_how`），每章补充 `chapter_entry_mode`（相邻两章切入法必须不同，如动作打断/对白开火/反常物件/结果倒置）、`signature_visual_moment`（本章最该被记住的 1 个具体可见瞬间）与 `pacing_mood`（绷紧推进/张弛有留白/高密度爆发）。\n\n\
 严格输出单个顶层 JSON Object（必须以 `{{` 开头）：\n\
 {{\n\
   \"series_title\": str,\n\
@@ -153,7 +153,7 @@ pub async fn compile_bible_v31(
   \"open_loops_plan\": [{{\"loop_id\": \"L1\", \"question_in_reader_mind\": str, \"plant_in_ch\": int, \"clue_via_object_not_speech\": str, \"do_not_reveal_yet\": str}}],\n\
   \"show_dont_tell_playbook\": [{{\"rule_name\": str, \"forbid_wiki_tell\": str, \"must_act_out_as\": str}}],\n\
   \"characters\": [{{\"name\": str, \"first_appear_ch\": int, \"name_introduced_how\": str, \"role\": str, \"vivid_traits\": str, \"surface_persona\": str, \"hidden_agenda_or_flaw\": str, \"speech_style\": str}}],\n\
-  \"chapters_plan\": [{{\"chapter_num\": 1, \"title\": str, \"scene_locations\": [\"主冲突地点\"], \"opening_300_hook\": str, \"obvious_cliche_blacklisted\": str, \"chekhov_setups\": [str], \"scene_1_setup\": str, \"unexpected_complication\": str, \"asymmetric_payoff_and_cost\": str, \"information_withheld\": str, \"chapter_end_strong_hook\": str}}]\n\
+  \"chapters_plan\": [{{\"chapter_num\": 1, \"title\": str, \"chapter_entry_mode\": str, \"pacing_mood\": str, \"signature_visual_moment\": str, \"scene_locations\": [\"主冲突地点\"], \"opening_300_hook\": str, \"obvious_cliche_blacklisted\": str, \"chekhov_setups\": [str], \"scene_1_setup\": str, \"unexpected_complication\": str, \"asymmetric_payoff_and_cost\": str, \"information_withheld\": str, \"chapter_end_strong_hook\": str}}]\n\
 }}",
         curve.id, curve.label, curve.bible_pacing_rule, curve.id
     );
@@ -208,10 +208,10 @@ pub async fn plan_batch_v31(
     let skills_block = build_active_skills_prompt_block(&client.workspace_root, proj_dir, &["premise"], &[]);
     let directives = format!("{}{skills_block}", build_profile_prompt_directives(profile));
     let sys = format!(
-        "你是连载总编（v3.2 架构师 · {dna}/{label}）。请规划第 {start_ch} 至第 {end_ch} 章细纲（每章 `scene_locations` 严格 ≤ 2 个地点，章末悬念 ≤ 2 个，严禁走马灯与重复前文已用台词/事件）。\n\
+        "你是连载总编（v3.2 架构师 · {dna}/{label}）。请规划第 {start_ch} 至第 {end_ch} 章细纲（每章 `scene_locations` 严格 ≤ 2 个地点，章末悬念 ≤ 2 个，相邻两章 `chapter_entry_mode` 切入方式不得雷同，每章定死 1 个 `signature_visual_moment` 可见高光瞬间，严禁走马灯与重复前文已用台词/事件）。\n\
 {directives}\n{anti_rules}\n\
 严格输出单个 JSON Object：\n\
-{{\"new_characters\": [{{\"name\": str, \"first_appear_ch\": {start_ch}, \"name_introduced_how\": str, \"role\": str, \"vivid_traits\": str, \"speech_style\": str}}], \"chapters_plan\": [{{\"chapter_num\": {start_ch}, \"title\": str, \"scene_locations\": [\"主冲突地点\"], \"opening_300_hook\": str, \"obvious_cliche_blacklisted\": str, \"chekhov_setups\": [str], \"scene_1_setup\": str, \"unexpected_complication\": str, \"asymmetric_payoff_and_cost\": str, \"information_withheld\": str, \"chapter_end_strong_hook\": str}}]}}"
+{{\"new_characters\": [{{\"name\": str, \"first_appear_ch\": {start_ch}, \"name_introduced_how\": str, \"role\": str, \"vivid_traits\": str, \"speech_style\": str}}], \"chapters_plan\": [{{\"chapter_num\": {start_ch}, \"title\": str, \"chapter_entry_mode\": str, \"pacing_mood\": str, \"signature_visual_moment\": str, \"scene_locations\": [\"主冲突地点\"], \"opening_300_hook\": str, \"obvious_cliche_blacklisted\": str, \"chekhov_setups\": [str], \"scene_1_setup\": str, \"unexpected_complication\": str, \"asymmetric_payoff_and_cost\": str, \"information_withheld\": str, \"chapter_end_strong_hook\": str}}]}}"
     );
     let compact_bible = json!({
         "series_title": bible.get("series_title"),
@@ -224,8 +224,10 @@ pub async fn plan_batch_v31(
         "open_loops_plan": bible.get("open_loops_plan"),
         "characters": bible.get("characters"),
     });
+    let momentum = crate::novel::ledger_sync::build_serial_momentum_brief(bible, ledger, start_ch);
+    let momentum_block = if momentum.is_empty() { String::new() } else { format!("\n\n{momentum}") };
     let user = format!(
-        "【核心设定摘要】：\n{}\n\n【防吃书硬账本】：\n{}\n\n【本轮导演要求（mode={mode}）】：\n{}",
+        "【核心设定摘要】：\n{}\n\n【防吃书硬账本】：\n{}{momentum_block}\n\n【本轮导演要求（mode={mode}）】：\n{}",
         serde_json::to_string_pretty(&compact_bible).unwrap_or_default(),
         serde_json::to_string_pretty(ledger).unwrap_or_default(),
         if effective_brief.is_empty() { "顺接上一章悬念自然推进，升级机制博弈与反差钩子。" } else { effective_brief }

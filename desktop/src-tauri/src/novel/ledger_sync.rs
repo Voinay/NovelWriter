@@ -186,8 +186,8 @@ pub async fn refresh_rolling_ledger(
         let tail: String = chars[chars.len().saturating_sub(950)..].iter().collect();
         recent_digest.push_str(&format!("【第{n}章《{}》末尾节选】：\n{tail}\n\n", titles.get(n).cloned().unwrap_or_default()));
     }
-    let ledger_sys = "你是连载连续性与升级账本督导。请从前文提取不可违背的硬设定账本（包括主角核心能力边界、合同/待验收金额、已知人物姓名、伏笔线索）与已用喜剧包袱/配角动作口癖黑名单（严禁后文重复）。严格输出 JSON Object：\
-{\"exact_last_ending_moment\": str, \"hard_continuity_facts\": [str], \"character_voice_anchors\": [{\"name\": str, \"voice_and_habit\": str}], \"used_gags_and_plots_blacklist\": [str]}";
+    let ledger_sys = "你是连载连续性与升级账本督导。请从前文提取不可违背的硬设定账本（包括主角核心能力边界、合同/待验收金额、已知人物姓名、伏笔线索）、上一轮爽点量级、最近已回收的伏笔关键字与已用喜剧包袱/配角动作口癖黑名单（严禁后文重复）。严格输出 JSON Object：\
+{\"exact_last_ending_moment\": str, \"hard_continuity_facts\": [str], \"character_voice_anchors\": [{\"name\": str, \"voice_and_habit\": str}], \"used_gags_and_plots_blacklist\": [str], \"last_payoff_scale\": \"上一轮爽点对手量级/赌注规模简述\", \"resolved_loop_hints\": [\"最近已回收或揭底的伏笔关键词或loop_id\"]}";
     let ledger = client
         .call_json("fast", &format!("ledger_upto_{last_ch:02}"), ledger_sys, &recent_digest, Some(2600))
         .await?;
@@ -227,4 +227,73 @@ pub fn pick_chapter_plan<'a>(plans: &'a [Value], ch_num: u32, fallback_idx: usiz
         .and_then(|p| p.get("title"))
         .and_then(Value::as_str);
     (cp, next_t)
+}
+
+/// 生成长篇连载动能简报：自动汇总超期未收伏笔（已埋 ≥ 4 章）与上一轮爽点量级，供批次规划防忘坑、防爽点原地踏步。
+pub fn build_serial_momentum_brief(bible: &Value, ledger: &Value, target_ch: u32) -> String {
+    let resolved_hints: Vec<String> = ledger
+        .get("resolved_loop_hints")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default();
+    let mut overdue = Vec::new();
+    if let Some(loops) = bible.get("open_loops_plan").and_then(Value::as_array) {
+        for lp in loops {
+            let status = lp.get("status").and_then(Value::as_str).unwrap_or("");
+            if status.eq_ignore_ascii_case("resolved") || status.eq_ignore_ascii_case("closed") {
+                continue;
+            }
+            let plant = lp.get("plant_in_ch").and_then(Value::as_u64).unwrap_or(0) as u32;
+            if plant == 0 || plant >= target_ch {
+                continue;
+            }
+            let lid = lp.get("loop_id").and_then(Value::as_str).unwrap_or("L?");
+            let q = lp.get("question_in_reader_mind").and_then(Value::as_str).unwrap_or("");
+            let already_resolved = resolved_hints.iter().any(|h| {
+                h == &lid.to_ascii_lowercase() || (!q.is_empty() && q.to_ascii_lowercase().contains(h.as_str()))
+            });
+            if already_resolved {
+                continue;
+            }
+            let age = target_ch.saturating_sub(plant);
+            let due = lp.get("payoff_target_ch").and_then(Value::as_u64).map(|d| d as u32 <= target_ch).unwrap_or(false);
+            if age >= 4 || due {
+                overdue.push(format!("- {lid}（第{plant}章埋下，已悬置 {age} 章）：{q}"));
+            }
+        }
+    }
+    let last_scale = ledger.get("last_payoff_scale").and_then(Value::as_str).unwrap_or("").trim();
+    let mut blocks = Vec::new();
+    if !overdue.is_empty() {
+        blocks.push(format!("【超期/待推进伏笔提醒（本批请优先推进或部分兑现，防忘坑）】：\n{}", overdue.join("\n")));
+    }
+    if !last_scale.is_empty() {
+        blocks.push(format!("【上一轮爽点量级】：{last_scale}（本批高潮须升级对手/筹码或反转维度，禁止同量级重复）"));
+    }
+    blocks.join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_serial_momentum_brief_detects_overdue_loops_and_payoff_scale() {
+        let bible = json!({
+            "open_loops_plan": [
+                {"loop_id": "L1", "question_in_reader_mind": "座钟三点十七分为何停摆", "plant_in_ch": 1},
+                {"loop_id": "L2", "question_in_reader_mind": "旧租客失踪案", "plant_in_ch": 2},
+                {"loop_id": "L3", "question_in_reader_mind": "刚埋的新线索", "plant_in_ch": 6}
+            ]
+        });
+        let ledger = json!({
+            "resolved_loop_hints": ["L2"],
+            "last_payoff_scale": "逼退中介小头目并赚回 1500 元房租"
+        });
+        let brief = build_serial_momentum_brief(&bible, &ledger, 7);
+        assert!(brief.contains("L1"));
+        assert!(!brief.contains("L2"));
+        assert!(!brief.contains("L3"));
+        assert!(brief.contains("1500 元房租"));
+    }
 }

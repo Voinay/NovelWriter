@@ -1,6 +1,7 @@
 ---
 id: dialogue-subtext
 name: 潜台词与活人对白精修
+category: craft
 description: 消除塑料解说腔，强化角色语言指纹辨识度、多层潜台词、冲突推进力与影视自然语速边界。
 scopes: [writing, rewrite]
 source: builtin

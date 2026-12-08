@@ -165,7 +165,7 @@ export const SkillDistillBar: React.FC<Props> = ({
       </div>
 
       {!slug || chapterNums.length === 0 ? (
-        <div className="text-xs text-[var(--studio-ink-muted)]">
+        <div className="text-xs text-[var(--studio-text-muted)]">
           {t("当前作品尚无章节正文，请先在左侧书架选择一部已有正文的小说。", "Select a project with chapters first.")}
         </div>
       ) : (

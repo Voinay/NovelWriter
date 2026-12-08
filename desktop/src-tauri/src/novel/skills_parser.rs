@@ -5,12 +5,26 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const EMBED_DIALOGUE: &str = include_str!("../../../../shared/skills/builtin/dialogue-subtext/SKILL.md");
-const EMBED_HOOK: &str = include_str!("../../../../shared/skills/builtin/hook-and-cliffhanger/SKILL.md");
-const EMBED_BLOCKING: &str = include_str!("../../../../shared/skills/builtin/cinematic-blocking/SKILL.md");
-const EMBED_FIGHT: &str = include_str!("../../../../shared/skills/builtin/fight-scene-director/SKILL.md");
+const BUILTIN_EMBEDS: &[(&str, &str)] = &[
+    ("world-rules-and-consequences", include_str!("../../../../shared/skills/builtin/world-rules-and-consequences/SKILL.md")),
+    ("character-depth-and-flaw", include_str!("../../../../shared/skills/builtin/character-depth-and-flaw/SKILL.md")),
+    ("goldfinger-and-upgrade-cap", include_str!("../../../../shared/skills/builtin/goldfinger-and-upgrade-cap/SKILL.md")),
+    ("hook-and-cliffhanger", include_str!("../../../../shared/skills/builtin/hook-and-cliffhanger/SKILL.md")),
+    ("payoff-and-pacing", include_str!("../../../../shared/skills/builtin/payoff-and-pacing/SKILL.md")),
+    ("twist-and-suspense-chain", include_str!("../../../../shared/skills/builtin/twist-and-suspense-chain/SKILL.md")),
+    ("dialogue-subtext", include_str!("../../../../shared/skills/builtin/dialogue-subtext/SKILL.md")),
+    ("show-emotion-and-scene", include_str!("../../../../shared/skills/builtin/show-emotion-and-scene/SKILL.md")),
+    ("comedy-and-banter-timing", include_str!("../../../../shared/skills/builtin/comedy-and-banter-timing/SKILL.md")),
+    ("de-ai-humanizer", include_str!("../../../../shared/skills/builtin/de-ai-humanizer/SKILL.md")),
+    ("platform-publish-proofread", include_str!("../../../../shared/skills/builtin/platform-publish-proofread/SKILL.md")),
+    ("short-story-paywall-hook", include_str!("../../../../shared/skills/builtin/short-story-paywall-hook/SKILL.md")),
+    ("cinematic-blocking", include_str!("../../../../shared/skills/builtin/cinematic-blocking/SKILL.md")),
+    ("fight-scene-director", include_str!("../../../../shared/skills/builtin/fight-scene-director/SKILL.md")),
+    ("visual-storytelling-beats", include_str!("../../../../shared/skills/builtin/visual-storytelling-beats/SKILL.md")),
+];
 
 const VALID_SCOPES: &[&str] = &["premise", "writing", "rewrite", "storyboard", "assets", "all"];
+const VALID_CATEGORIES: &[&str] = &["structure", "plot", "craft", "polish", "cinema"];
 
 /// 前端展示的单个 Skill 摘要信息。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -18,6 +32,7 @@ const VALID_SCOPES: &[&str] = &["premise", "writing", "rewrite", "storyboard", "
 pub struct SkillSummary {
     pub id: String,
     pub name: String,
+    pub category: String,
     pub description: String,
     pub scopes: Vec<String>,
     pub source: String, // "builtin" | "imported" | "distilled"
@@ -45,6 +60,8 @@ pub struct SkillDetail {
 pub struct SaveSkillInput {
     pub id: Option<String>,
     pub name: String,
+    #[serde(default)]
+    pub category: Option<String>,
     pub description: String,
     pub scopes: Vec<String>,
     pub body: String,
@@ -59,6 +76,7 @@ pub struct SaveSkillInput {
 pub(crate) struct LoadedSkill {
     pub id: String,
     pub name: String,
+    pub category: String,
     pub description: String,
     pub scopes: Vec<String>,
     pub source: String,
@@ -112,6 +130,37 @@ pub fn normalize_scopes(raw: &[String], text_hint: &str) -> Vec<String> {
     vec!["all".into()]
 }
 
+/// 规范化 5 大创作分类标签；缺失时依据 scopes 与关键词自动推断。
+pub fn normalize_category(raw: Option<&str>, scopes: &[String], text_hint: &str) -> String {
+    if let Some(c) = raw.map(|s| s.trim().to_ascii_lowercase()) {
+        if VALID_CATEGORIES.contains(&c.as_str()) {
+            return c;
+        }
+    }
+    let low = text_hint.to_ascii_lowercase();
+    if scopes.iter().any(|s| s == "storyboard" || s == "assets")
+        || low.contains("分镜")
+        || low.contains("漫剧")
+        || low.contains("打戏")
+    {
+        return "cinema".into();
+    }
+    if low.contains("ai") || low.contains("去味") || low.contains("校对") || low.contains("过审") || low.contains("盐选") {
+        return "polish".into();
+    }
+    if low.contains("钩子") || low.contains("爽点") || low.contains("反转") || low.contains("节奏") || low.contains("悬疑") {
+        return "plot".into();
+    }
+    if scopes.iter().any(|s| s == "premise") && !scopes.iter().any(|s| s == "rewrite") {
+        return "structure".into();
+    }
+    "craft".into()
+}
+
+fn category_rank(cat: &str) -> usize {
+    VALID_CATEGORIES.iter().position(|&c| c == cat).unwrap_or(VALID_CATEGORIES.len())
+}
+
 /// 解析 `SKILL.md` 的 YAML Frontmatter 与正文。
 pub fn parse_frontmatter(raw: &str) -> (HashMap<String, String>, String) {
     let normalized = raw.replace("\r\n", "\n");
@@ -160,6 +209,7 @@ pub fn parse_frontmatter(raw: &str) -> (HashMap<String, String>, String) {
 pub fn compose_skill_markdown(
     id: &str,
     name: &str,
+    category: &str,
     description: &str,
     scopes: &[String],
     source: &str,
@@ -168,14 +218,16 @@ pub fn compose_skill_markdown(
 ) -> String {
     let clean_name = name.trim().replace('\n', " ");
     let clean_desc = description.trim().replace('\n', " ");
-    let sc = normalize_scopes(scopes, &format!("{clean_name} {clean_desc}")).join(", ");
+    let norm_scopes = normalize_scopes(scopes, &format!("{clean_name} {clean_desc}"));
+    let clean_cat = normalize_category(Some(category), &norm_scopes, &format!("{clean_name} {clean_desc}"));
+    let sc = norm_scopes.join(", ");
     let sp_line = if source_project.trim().is_empty() {
         String::new()
     } else {
         format!("source_project: {}\n", source_project.trim().replace('\n', " "))
     };
     format!(
-        "---\nid: {id}\nname: {clean_name}\ndescription: {clean_desc}\nscopes: [{sc}]\nsource: {source}\n{sp_line}---\n\n{}\n",
+        "---\nid: {id}\nname: {clean_name}\ncategory: {clean_cat}\ndescription: {clean_desc}\nscopes: [{sc}]\nsource: {source}\n{sp_line}---\n\n{}\n",
         body.trim()
     )
 }
@@ -192,6 +244,7 @@ pub(crate) fn parse_loaded_skill(fallback_id: &str, raw: &str, builtin: bool, di
         .map(|s| s.trim_matches(|c| c == '[' || c == ']').split(',').map(|x| x.trim().to_string()).collect())
         .unwrap_or_default();
     let scopes = normalize_scopes(&raw_scopes, &format!("{name} {description}"));
+    let category = normalize_category(fm.get("category").map(String::as_str), &scopes, &format!("{name} {description}"));
     let source = if builtin {
         "builtin".into()
     } else {
@@ -214,7 +267,7 @@ pub(crate) fn parse_loaded_skill(fallback_id: &str, raw: &str, builtin: bool, di
         }
     }
     LoadedSkill {
-        id, name, description, scopes, source, source_project, builtin,
+        id, name, category, description, scopes, source, source_project, builtin,
         body, raw_markdown: raw.to_string(), dir_path, references,
     }
 }
@@ -226,12 +279,7 @@ pub(crate) fn user_skills_dir(workspace_root: &Path) -> PathBuf {
 /// 收集全部内嵌、磁盘内置与用户 Skills（内置优先，按名称排序）。
 pub(crate) fn collect_all_skills(workspace_root: &Path) -> Vec<LoadedSkill> {
     let mut by_id: HashMap<String, LoadedSkill> = HashMap::new();
-    for (fid, raw) in [
-        ("dialogue-subtext", EMBED_DIALOGUE),
-        ("hook-and-cliffhanger", EMBED_HOOK),
-        ("cinematic-blocking", EMBED_BLOCKING),
-        ("fight-scene-director", EMBED_FIGHT),
-    ] {
+    for &(fid, raw) in BUILTIN_EMBEDS {
         let sk = parse_loaded_skill(fid, raw, true, None);
         by_id.insert(sk.id.clone(), sk);
     }
@@ -251,6 +299,12 @@ pub(crate) fn collect_all_skills(workspace_root: &Path) -> Vec<LoadedSkill> {
         }
     }
     let mut list: Vec<LoadedSkill> = by_id.into_values().collect();
-    list.sort_by(|a, b| a.builtin.cmp(&b.builtin).reverse().then_with(|| a.name.cmp(&b.name)));
+    list.sort_by(|a, b| {
+        a.builtin
+            .cmp(&b.builtin)
+            .reverse()
+            .then_with(|| category_rank(&a.category).cmp(&category_rank(&b.category)))
+            .then_with(|| a.name.cmp(&b.name))
+    });
     list
 }

@@ -11,15 +11,16 @@ import { useStudioStore } from "../../store/useStudioStore";
 
 import { SkillDistillBar } from "./SkillDistillBar";
 import { SkillEditorPane } from "./SkillEditorPane";
+import { SkillListPane } from "./SkillListPane";
 
-import type { SkillDetail, SkillScope, SkillSource, SkillSummary } from "../../types";
+import type { CategoryFilter, SourceFilter } from "./SkillListPane";
+import type { SkillCategory, SkillDetail, SkillScope, SkillSummary } from "../../types";
 
-type SourceFilter = "all" | SkillSource;
-
-const SOURCE_LABELS: Record<SkillSource, { zh: string; en: string }> = {
-  builtin: { zh: "内置通用", en: "Built-in" },
-  imported: { zh: "个人导入", en: "Imported" },
-  distilled: { zh: "小说提炼", en: "Distilled" },
+const toCategory = (raw?: string): SkillCategory => {
+  if (raw === "structure" || raw === "plot" || raw === "craft" || raw === "polish" || raw === "cinema") {
+    return raw;
+  }
+  return "craft";
 };
 
 export const SkillsModal: React.FC = () => {
@@ -37,7 +38,8 @@ export const SkillsModal: React.FC = () => {
   );
 
   const [skills, setSkills] = useState<SkillSummary[]>([]);
-  const [filter, setFilter] = useState<SourceFilter>("all");
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<SkillDetail | null>(null);
   const [creatingNew, setCreatingNew] = useState(false);
@@ -45,6 +47,7 @@ export const SkillsModal: React.FC = () => {
   const [saving, setSaving] = useState(false);
 
   const [draftName, setDraftName] = useState("");
+  const [draftCategory, setDraftCategory] = useState<SkillCategory>("craft");
   const [draftDesc, setDraftDesc] = useState("");
   const [draftScopes, setDraftScopes] = useState<string[]>(["writing", "rewrite"]);
   const [draftBody, setDraftBody] = useState("");
@@ -78,6 +81,7 @@ export const SkillsModal: React.FC = () => {
       if (cancelled) return;
       setDetail(d);
       setDraftName(d.summary.name);
+      setDraftCategory(toCategory(d.summary.category));
       setDraftDesc(d.summary.description);
       setDraftScopes(d.summary.scopes);
       setDraftBody(d.body);
@@ -87,10 +91,6 @@ export const SkillsModal: React.FC = () => {
     return () => { cancelled = true; };
   }, [open, selectedId, slug, creatingNew, pushToast]);
 
-  const filtered = useMemo(
-    () => (filter === "all" ? skills : skills.filter((s) => s.source === filter)),
-    [skills, filter],
-  );
   const activeCount = useMemo(() => skills.filter((s) => s.enabledForProject).length, [skills]);
 
   if (!open) return null;
@@ -133,6 +133,7 @@ export const SkillsModal: React.FC = () => {
     setCreatingNew(true);
     setDetail(null);
     setDraftName(copyFrom ? `${copyFrom.summary.name}（自定义版）` : "");
+    setDraftCategory(copyFrom ? toCategory(copyFrom.summary.category) : "craft");
     setDraftDesc(copyFrom ? copyFrom.summary.description : "");
     setDraftScopes(copyFrom ? copyFrom.summary.scopes : ["writing", "rewrite"]);
     setDraftBody(copyFrom ? copyFrom.body : "# 创作规则\n\n1. ");
@@ -145,6 +146,7 @@ export const SkillsModal: React.FC = () => {
         {
           id: creatingNew ? null : detail?.summary.id ?? null,
           name: draftName.trim(),
+          category: draftCategory,
           description: draftDesc.trim(),
           scopes: draftScopes,
           body: draftBody,
@@ -179,41 +181,47 @@ export const SkillsModal: React.FC = () => {
   };
 
   return (
-    <div className="ui-modal-backdrop" onClick={() => setOpen(false)}>
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("创作 Skills 技能库", "Creator Skills Library")}
+      onClick={() => setOpen(false)}
+    >
       <div
-        className="ui-modal w-[980px] max-w-[94vw] max-h-[88vh] flex flex-col overflow-hidden"
+        className="ui-card w-full max-w-5xl h-[84vh] max-h-[88vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-[var(--studio-border)]">
+        <div className="flex items-center justify-between gap-2 px-5 py-3 border-b border-[var(--studio-border)] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Wand2 className="w-4 h-4 text-[var(--studio-accent)] shrink-0" />
-            <h2 className="serif-heading text-base font-bold truncate">
+            <h2 className="serif-heading text-base font-bold m-0 truncate">
               {t("创作 Skills 技能库", "Creator Skills Library")}
             </h2>
-            <span className="ui-badge ui-badge--accent text-[11px]">
+            <span className="ui-badge ui-badge--accent text-[11px] shrink-0">
               {slug
-                ? t(`当前作品已启用 ${activeCount} 项（有则必遵 · 无则零注入）`, `${activeCount} active for this novel`)
-                : t("按需启用 · 未启用时零开销", "Optional · 0 tokens when disabled")}
+                ? t(`已启用 ${activeCount} 项 · 未启零开销`, `${activeCount} active · 0-token when off`)
+                : t("按需启用 · 未启零开销", "Optional · 0-token when off")}
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              className={`ui-btn text-xs py-1 px-2.5 ${actionBar === "distill" ? "ui-btn--primary" : ""}`}
+              className={`ui-btn ui-btn--sm ${actionBar === "distill" ? "ui-btn--primary" : ""}`}
               onClick={() => setActionBar((v) => (v === "distill" ? "none" : "distill"))}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              {t("从小说提炼", "Distill from Novel")}
+              {t("从小说提炼", "Distill")}
             </button>
             <button
               type="button"
-              className={`ui-btn text-xs py-1 px-2.5 ${actionBar === "import" ? "ui-btn--primary" : ""}`}
+              className={`ui-btn ui-btn--sm ${actionBar === "import" ? "ui-btn--primary" : ""}`}
               onClick={() => setActionBar((v) => (v === "import" ? "none" : "import"))}
             >
               <Upload className="w-3.5 h-3.5" />
-              {t("导入 Skill", "Import")}
+              {t("导入", "Import")}
             </button>
-            <button type="button" className="ui-btn text-xs py-1 px-2.5" onClick={() => handleStartNew(null)}>
+            <button type="button" className="ui-btn ui-btn--sm" onClick={() => handleStartNew(null)}>
               <Plus className="w-3.5 h-3.5" />
               {t("新建", "New")}
             </button>
@@ -224,7 +232,7 @@ export const SkillsModal: React.FC = () => {
         </div>
 
         {actionBar !== "none" && (
-          <div className="px-5 pt-3">
+          <div className="px-5 py-3 border-b border-[var(--studio-border)] shrink-0">
             <SkillDistillBar
               mode={actionBar}
               slug={slug}
@@ -242,93 +250,31 @@ export const SkillsModal: React.FC = () => {
           </div>
         )}
 
-        <div className="flex-1 min-h-0 grid grid-cols-12 overflow-hidden">
-          <div className="col-span-5 border-r border-[var(--studio-border)] flex flex-col min-h-0">
-            <div className="flex items-center gap-1 px-4 py-2.5 border-b border-[var(--studio-border)]">
-              {(["all", "builtin", "imported", "distilled"] as SourceFilter[]).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setFilter(k)}
-                  className={`ui-btn text-[11px] py-1 px-2 ${filter === k ? "ui-btn--primary" : "ui-btn--ghost"}`}
-                >
-                  {k === "all" ? t("全部", "All") : t(SOURCE_LABELS[k].zh, SOURCE_LABELS[k].en)}
-                </button>
-              ))}
-            </div>
-            <div className="flex-1 overflow-y-auto p-3 space-y-2">
-              {filtered.map((sk) => {
-                const selected = !creatingNew && selectedId === sk.id;
-                return (
-                  <div
-                    key={sk.id}
-                    onClick={() => { setCreatingNew(false); setSelectedId(sk.id); }}
-                    className={`p-2.5 rounded-lg border cursor-pointer transition-colors ${
-                      selected
-                        ? "border-[var(--studio-accent)] bg-[var(--studio-accent-soft)]"
-                        : "border-[var(--studio-border)] hover:border-[var(--studio-accent)]"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold truncate">{sk.name}</div>
-                        <div className="text-[11px] text-[var(--studio-ink-muted)] line-clamp-2 mt-0.5">{sk.description}</div>
-                      </div>
-                      <label
-                        className="flex items-center gap-1 text-[11px] shrink-0 cursor-pointer"
-                        onClick={(e) => e.stopPropagation()}
-                        title={t("创作当前作品时自动注入并严格遵守该 Skill", "Apply to current project")}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={sk.enabledForProject}
-                          onChange={() => void handleToggleProject(sk.id)}
-                        />
-                        <span>{t("启用", "On")}</span>
-                      </label>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1 mt-2">
-                      <span className="ui-badge text-[10px]">
-                        {t(SOURCE_LABELS[sk.source].zh, SOURCE_LABELS[sk.source].en)}
-                      </span>
-                      {sk.scopes.map((sc) => (
-                        <span key={sc} className="ui-badge text-[10px]">{sc}</span>
-                      ))}
-                      {sk.referenceCount > 0 && (
-                        <span className="ui-badge text-[10px]">+{sk.referenceCount} refs</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); void handleToggleDefault(sk.id); }}
-                        className={`ml-auto text-[10px] px-1.5 py-0.5 rounded border ${
-                          sk.enabledByDefault
-                            ? "border-[var(--studio-accent)] text-[var(--studio-accent)]"
-                            : "border-transparent text-[var(--studio-ink-muted)] hover:border-[var(--studio-border)]"
-                        }`}
-                      >
-                        {sk.enabledByDefault ? t("★ 新书默认", "★ Default") : t("设为默认", "Set Default")}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-              {filtered.length === 0 && (
-                <div className="text-center text-xs text-[var(--studio-ink-muted)] py-10">
-                  {t("该分类暂无 Skill，点击上方「导入」或「从小说提炼」快速创建。", "No skills in this filter yet.")}
-                </div>
-              )}
-            </div>
-          </div>
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          <SkillListPane
+            skills={skills}
+            sourceFilter={sourceFilter}
+            categoryFilter={categoryFilter}
+            selectedId={selectedId}
+            creatingNew={creatingNew}
+            onChangeSource={setSourceFilter}
+            onChangeCategory={setCategoryFilter}
+            onSelect={(id) => { setCreatingNew(false); setSelectedId(id); }}
+            onToggleProject={(id) => void handleToggleProject(id)}
+            onToggleDefault={(id) => void handleToggleDefault(id)}
+          />
 
           <SkillEditorPane
             creatingNew={creatingNew}
             detail={detail}
             saving={saving}
             draftName={draftName}
+            draftCategory={draftCategory}
             draftDesc={draftDesc}
             draftScopes={draftScopes}
             draftBody={draftBody}
             onChangeName={setDraftName}
+            onChangeCategory={setDraftCategory}
             onChangeDesc={setDraftDesc}
             onToggleScope={toggleDraftScope}
             onChangeBody={setDraftBody}

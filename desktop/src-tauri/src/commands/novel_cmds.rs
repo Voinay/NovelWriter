@@ -5,6 +5,9 @@ use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::novel::bible_editor::{rename_project_title, save_story_bible_and_settings};
 use crate::novel::chapter_index::{load_single_chapter, save_chapter_synopsis};
+use crate::novel::chapter_polish::{
+    de_ai_polish_chapter, proofread_chapter_for_platform, DeAiPolishResult, ProofreadReport,
+};
 use crate::novel::detail::{
     get_project_detail, list_projects, ChapterFull, ProjectDetail, ProjectOverview,
 };
@@ -272,4 +275,42 @@ pub fn save_chapter_synopsis_cmd(
     IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
         save_chapter_synopsis(&state.root(), &slug, chapter_num, &synopsis, &hook_note)
     }))
+}
+
+/// 单章一键去 AI 味精修（`gentle` 轻度 / `deep` 深度），返回改前/改后 AI 味指数与快照。
+#[tauri::command]
+pub async fn de_ai_polish_chapter_cmd(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    chapter_num: u32,
+    mode: String,
+) -> Result<IpcResponse<DeAiPolishResult>, String> {
+    if let Err(e) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(e));
+    }
+    let root = state.root();
+    Ok(IpcResponse::from_result(
+        de_ai_polish_chapter(Some(&app), &root, &slug, chapter_num, &mode).await,
+    ))
+}
+
+/// 单章投稿前错别字与敏感/体例合规体检（支持通用/番茄/起点/知乎盐选）。
+#[tauri::command]
+pub async fn proofread_chapter_cmd(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    chapter_num: u32,
+    platform: String,
+) -> Result<IpcResponse<ProofreadReport>, String> {
+    if let Err(e) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(e));
+    }
+    let root = state.root();
+    Ok(IpcResponse::from_result(
+        proofread_chapter_for_platform(Some(&app), &root, &slug, chapter_num, &platform).await,
+    ))
 }

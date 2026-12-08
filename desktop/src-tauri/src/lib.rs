@@ -77,6 +77,8 @@ pub fn run() {
             commands::novel_cmds::save_or_polish_chapter_cmd,
             commands::novel_cmds::get_chapter_full_cmd,
             commands::novel_cmds::save_chapter_synopsis_cmd,
+            commands::novel_cmds::de_ai_polish_chapter_cmd,
+            commands::novel_cmds::proofread_chapter_cmd,
             commands::premise_cmds::get_flavor_menu_cmd,
             commands::premise_cmds::check_reference_ip_cmd,
             commands::premise_cmds::diagnose_premise_cards_cmd,

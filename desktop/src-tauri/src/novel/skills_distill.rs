@@ -174,6 +174,7 @@ pub async fn distill_skill_from_novel(
         &SaveSkillInput {
             id: None,
             name: final_name,
+            category: None,
             description,
             scopes,
             body: rules_md,

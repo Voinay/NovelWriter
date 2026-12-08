@@ -6,19 +6,21 @@ import React from "react";
 import { BookOpen, Copy, FileText, Save, Trash2 } from "lucide-react";
 
 import { useI18n } from "../../i18n";
-import { SKILL_SCOPE_OPTIONS } from "../../types";
+import { SKILL_CATEGORY_OPTIONS, SKILL_SCOPE_OPTIONS } from "../../types";
 
-import type { SkillDetail, SkillScope } from "../../types";
+import type { SkillCategory, SkillDetail, SkillScope } from "../../types";
 
 interface Props {
   creatingNew: boolean;
   detail: SkillDetail | null;
   saving: boolean;
   draftName: string;
+  draftCategory: SkillCategory;
   draftDesc: string;
   draftScopes: string[];
   draftBody: string;
   onChangeName: (v: string) => void;
+  onChangeCategory: (v: SkillCategory) => void;
   onChangeDesc: (v: string) => void;
   onToggleScope: (sc: SkillScope) => void;
   onChangeBody: (v: string) => void;
@@ -32,10 +34,12 @@ export const SkillEditorPane: React.FC<Props> = ({
   detail,
   saving,
   draftName,
+  draftCategory,
   draftDesc,
   draftScopes,
   draftBody,
   onChangeName,
+  onChangeCategory,
   onChangeDesc,
   onToggleScope,
   onChangeBody,
@@ -47,7 +51,7 @@ export const SkillEditorPane: React.FC<Props> = ({
 
   if (!creatingNew && !detail) {
     return (
-      <div className="col-span-7 flex items-center justify-center p-4 text-xs text-[var(--studio-ink-muted)]">
+      <div className="flex-1 min-w-0 flex items-center justify-center p-4 text-xs text-[var(--studio-text-muted)] bg-[var(--studio-surface)]">
         {t("在左侧选择一个 Skill 查看或编辑详情", "Select a skill from the left panel")}
       </div>
     );
@@ -56,8 +60,8 @@ export const SkillEditorPane: React.FC<Props> = ({
   const isReadOnly = !creatingNew && Boolean(detail?.summary.builtin);
 
   return (
-    <div className="col-span-7 flex flex-col min-h-0 p-4 overflow-y-auto space-y-3">
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex-1 min-w-0 flex flex-col min-h-0 p-4 overflow-hidden space-y-3 bg-[var(--studio-surface)]">
+      <div className="flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 text-xs font-semibold min-w-0">
           <BookOpen className="w-3.5 h-3.5 text-[var(--studio-accent)] shrink-0" />
           <span className="truncate">
@@ -96,7 +100,7 @@ export const SkillEditorPane: React.FC<Props> = ({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2">
+      <div className="grid grid-cols-1 gap-2 shrink-0">
         <input
           type="text"
           disabled={isReadOnly}
@@ -114,7 +118,24 @@ export const SkillEditorPane: React.FC<Props> = ({
           placeholder={t("一句话说明适用场景", "Short description")}
         />
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-[var(--studio-ink-muted)]">{t("生效环节：", "Scopes:")}</span>
+          <span className="text-[11px] text-[var(--studio-text-muted)]">{t("归属分类：", "Category:")}</span>
+          {SKILL_CATEGORY_OPTIONS.map((cat) => {
+            const active = draftCategory === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                disabled={isReadOnly}
+                onClick={() => onChangeCategory(cat.id)}
+                className={`ui-btn ui-btn--sm text-[11px] ${active ? "ui-btn--primary" : "ui-btn--ghost"}`}
+              >
+                {t(cat.zh, cat.en)}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-[var(--studio-text-muted)]">{t("生效环节：", "Scopes:")}</span>
           {SKILL_SCOPE_OPTIONS.map((sc) => {
             const active = draftScopes.includes(sc.id);
             return (
@@ -123,7 +144,7 @@ export const SkillEditorPane: React.FC<Props> = ({
                 type="button"
                 disabled={isReadOnly}
                 onClick={() => onToggleScope(sc.id)}
-                className={`ui-btn text-[11px] py-0.5 px-2 ${active ? "ui-btn--primary" : "ui-btn--ghost"}`}
+                className={`ui-btn ui-btn--sm text-[11px] ${active ? "ui-btn--primary" : "ui-btn--ghost"}`}
               >
                 {t(sc.zh, sc.en)}
               </button>
@@ -133,9 +154,9 @@ export const SkillEditorPane: React.FC<Props> = ({
       </div>
 
       {detail && detail.references.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <FileText className="w-3.5 h-3.5 text-[var(--studio-ink-muted)]" />
-          <span className="text-[var(--studio-ink-muted)]">{t("附带参考文档（按关键词自动挂载）：", "Attached references:")}</span>
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] shrink-0">
+          <FileText className="w-3.5 h-3.5 text-[var(--studio-text-muted)]" />
+          <span className="text-[var(--studio-text-muted)]">{t("附带参考文档（按关键词自动挂载）：", "Attached references:")}</span>
           {detail.references.map((r) => (
             <span key={r} className="ui-badge text-[10px]">{r}</span>
           ))}
@@ -144,7 +165,7 @@ export const SkillEditorPane: React.FC<Props> = ({
 
       <textarea
         disabled={isReadOnly}
-        className="ui-input flex-1 min-h-[260px] text-xs font-mono leading-relaxed p-3 resize-none"
+        className="ui-textarea flex-1 min-h-0 ui-scroll text-xs font-mono leading-relaxed p-3 resize-none"
         value={draftBody}
         onChange={(e) => onChangeBody(e.target.value)}
         placeholder={t("输入 Markdown 格式的创作规则正文...", "Markdown skill instructions...")}

@@ -155,6 +155,10 @@ export interface ReadabilityReport {
   openingPrematureTerms: string[];
   strayEnglishWords: string[];
   sentenceLenStd: number;
+  aiFlavorScore?: number;
+  paraUniformityRatio?: number;
+  telegraphicWarning?: boolean;
+  aiRiskHints?: string[];
   errorWeight?: number;
   allClean: boolean;
 }

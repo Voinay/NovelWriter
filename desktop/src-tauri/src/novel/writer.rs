@@ -101,8 +101,21 @@ pub(crate) async fn write_single_chapter(
         None => format!("【收尾强钩】精准刹在「{end_hook}」的悬念瞬间！{anchor_note}"),
     };
     let tail_block = if prior_tail.trim().is_empty() { "（全书第1章开篇：按 opening_300_hook 直接进戏！）" } else { prior_tail };
+    let entry_mode = ch_plan.get("chapter_entry_mode").and_then(Value::as_str).unwrap_or("").trim();
+    let pacing_mood = ch_plan.get("pacing_mood").and_then(Value::as_str).unwrap_or("").trim();
+    let sig_moment = ch_plan.get("signature_visual_moment").and_then(Value::as_str).unwrap_or("").trim();
+    let craft_anchor = [
+        (!entry_mode.is_empty()).then(|| format!("章首切入：{entry_mode}")),
+        (!pacing_mood.is_empty()).then(|| format!("气质档位：{pacing_mood}")),
+        (!sig_moment.is_empty()).then(|| format!("本章最该被记住的可见瞬间（允许多给笔墨）：{sig_moment}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("；");
+    let craft_block = if craft_anchor.is_empty() { String::new() } else { format!("【本章镜头锚点与呼吸档位】：{craft_anchor}\n\n") };
     let user = format!(
-        "{}【截至第 {ch_num} 章已出场人物档案】：\n{}\n\n\
+        "{}{craft_block}【截至第 {ch_num} 章已出场人物档案】：\n{}\n\n\
 【只演不讲转化手册】：\n{}\n\n\
 【本章悄悄藏在物件里的跨章盲盒（绝不说破）】：\n{}\n\n\
 {}【上一章末尾衔接】：\n{tail_block}\n\n\
@@ -138,7 +151,7 @@ pub(crate) async fn write_single_chapter(
         let scan0 = scan_readability_for_lang(&cand0, bible, ch_num == 1, &profile.content_language);
         let cont0 = audit_continuity_flash(client, &format!("v31_flash_ch{ch_num:02}_r{attempt}"), ch_num, &cand0, bible, prior_summary, prior_tail).await;
         let (cand_txt, cand_scan, cont) = surgical_polish_v31(
-            client, &format!("v31_fix_ch{ch_num:02}_r{attempt}"), ch_num, &cand0, &scan0, &cont0, bible, ch_plan, prior_summary, prior_tail, &profile.content_language, profile.target_chapter_words,
+            client, proj_dir, &format!("v31_fix_ch{ch_num:02}_r{attempt}"), ch_num, &cand0, &scan0, &cont0, bible, ch_plan, prior_summary, prior_tail, &profile.content_language, profile.target_chapter_words,
         ).await;
         let cand_dec = evaluate_chapter_decision_only(client, ch_num, &engine_label, &curve.id, &cand_txt).await;
         let rank = rank_candidate_v31(&cand_dec, &cand_scan, &cont);

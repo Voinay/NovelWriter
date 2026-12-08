@@ -312,7 +312,7 @@ pub async fn quick_fix_chapter_bugs(app: Option<&AppHandle>, workspace_root: &Pa
             audit_continuity_flash(&client, &format!("quick_audit_ch{ch_num:02}"), ch_num, &orig_txt, &bible, &prior_summary, &prior_tail).await,
         );
     let (fixed_raw, fixed_scan, fixed_cont) = surgical_polish_v31(
-        &client, &format!("quick_fix_ch{ch_num:02}"), ch_num, &orig_txt, &scan0, &cont0, &bible, &ch_plan, &prior_summary, &prior_tail, &profile.content_language, profile.target_chapter_words,
+        &client, &proj_dir, &format!("quick_fix_ch{ch_num:02}"), ch_num, &orig_txt, &scan0, &cont0, &bible, &ch_plan, &prior_summary, &prior_tail, &profile.content_language, profile.target_chapter_words,
     ).await;
     let fixed_txt = if is_chinese_content(&profile.content_language) { normalize_cn_quotes(&fixed_raw) } else { fixed_raw };
     let (dna, engine_label, _, _) = resolve_engine_playbook(Some(workspace_root), &bible, &profile.genre_id);

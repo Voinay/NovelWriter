@@ -1,6 +1,7 @@
 ---
 id: hook-and-cliffhanger
 name: 强钩子与章末反转节奏
+category: plot
 description: 强化开篇 300 字即时入戏、中段计划受阻的二级意外，以及章末不可预测的悬念断章。
 scopes: [premise, writing, rewrite]
 source: builtin

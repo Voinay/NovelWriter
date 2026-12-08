@@ -18,6 +18,7 @@ import {
   Wrench,
 } from "lucide-react";
 
+import { AuditRailAiCard } from "./AuditRailAiCard";
 import { useI18n } from "../../i18n";
 import { quickFixChapterBugs } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
@@ -182,6 +183,8 @@ export const AuditRail: React.FC<AuditRailProps> = ({
           )}
         </div>
       )}
+
+      <AuditRailAiCard chapter={chapter} />
 
       <div className="ui-card p-3 space-y-2 text-xs">
         <div className="font-semibold">v3.1 静态洁癖扫描明细</div>

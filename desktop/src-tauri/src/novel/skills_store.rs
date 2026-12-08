@@ -62,6 +62,7 @@ fn to_summary(sk: &LoadedSkill, proj_set: &HashSet<String>, def_set: &HashSet<St
     SkillSummary {
         id: sk.id.clone(),
         name: sk.name.clone(),
+        category: sk.category.clone(),
         description: sk.description.clone(),
         scopes: sk.scopes.clone(),
         source: sk.source.clone(),
@@ -117,7 +118,8 @@ pub fn save_user_skill(workspace_root: &Path, input: &SaveSkillInput, slug: Opti
     }
     let source = input.source.as_deref().filter(|s| matches!(*s, "imported" | "distilled")).unwrap_or("imported");
     let source_project = input.source_project.as_deref().unwrap_or("");
-    let md = compose_skill_markdown(&id, &input.name, &input.description, &input.scopes, source, source_project, &input.body);
+    let cat = input.category.as_deref().unwrap_or("");
+    let md = compose_skill_markdown(&id, &input.name, cat, &input.description, &input.scopes, source, source_project, &input.body);
     let target_dir = user_skills_dir(workspace_root).join(&id);
     fs::create_dir_all(&target_dir).map_err(|e| AppError::io(e.to_string()))?;
     fs::write(target_dir.join("SKILL.md"), md).map_err(|e| AppError::io(e.to_string()))?;
@@ -135,7 +137,7 @@ pub fn import_skill_markdown(workspace_root: &Path, file_name: &str, content: &s
     if collect_all_skills(workspace_root).iter().any(|s| s.id == id && s.builtin) {
         id = format!("{id}-custom");
     }
-    let md = compose_skill_markdown(&id, &parsed.name, &parsed.description, &parsed.scopes, "imported", "", &parsed.body);
+    let md = compose_skill_markdown(&id, &parsed.name, &parsed.category, &parsed.description, &parsed.scopes, "imported", "", &parsed.body);
     let target_dir = user_skills_dir(workspace_root).join(&id);
     fs::create_dir_all(&target_dir).map_err(|e| AppError::io(e.to_string()))?;
     fs::write(target_dir.join("SKILL.md"), md).map_err(|e| AppError::io(e.to_string()))?;
@@ -169,7 +171,7 @@ pub fn import_skill_from_path(workspace_root: &Path, raw_path: &str, slug: Optio
     }
     let target_dir = user_skills_dir(workspace_root).join(&id);
     fs::create_dir_all(&target_dir).map_err(|e| AppError::io(e.to_string()))?;
-    let md = compose_skill_markdown(&id, &parsed.name, &parsed.description, &parsed.scopes, "imported", "", &parsed.body);
+    let md = compose_skill_markdown(&id, &parsed.name, &parsed.category, &parsed.description, &parsed.scopes, "imported", "", &parsed.body);
     fs::write(target_dir.join("SKILL.md"), md).map_err(|e| AppError::io(e.to_string()))?;
     let src_refs = canonical.join("references");
     if src_refs.is_dir() {
@@ -276,6 +278,12 @@ mod tests {
         fs::create_dir_all(&proj).unwrap();
 
         assert!(build_active_skills_prompt_block(&tmp, &proj, &["writing"], &[]).is_empty());
+
+        let all_builtin = list_skills(&tmp, Some("demo_sk")).unwrap();
+        assert_eq!(all_builtin.len(), 15);
+        for cat in ["structure", "plot", "craft", "polish", "cinema"] {
+            assert_eq!(all_builtin.iter().filter(|s| s.category == cat).count(), 3, "category {cat} should have 3 built-ins");
+        }
 
         set_project_enabled_skills(&tmp, "demo_sk", &["dialogue-subtext".into()]).unwrap();
         let w_block = build_active_skills_prompt_block(&tmp, &proj, &["writing"], &[]);

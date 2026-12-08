@@ -8,6 +8,7 @@ export * from "./drama";
 export * from "./audiobook";
 export * from "./music";
 export * from "./skills";
+export * from "./polish";
 
 /** 独立创作工作台七大平级导航分区（⑥ 为资产定妆总览画布，位于 ⑤ 有声与 ⑦ 导出之间）。 */
 export type StudioStage = "setup" | "novel" | "script" | "assets" | "audiobook" | "board" | "export";

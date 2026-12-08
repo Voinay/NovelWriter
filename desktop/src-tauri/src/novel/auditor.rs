@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+use crate::novel::auditor_ai::{analyze_zh_ai_flavor, strip_dialogue_single_line, AiFlavorScan};
 use crate::novel::languages::{is_chinese_content, is_word_counted_language};
 use crate::novel::writing_rules::load_linter_rules;
 
@@ -34,6 +35,10 @@ pub struct ReadabilityReport {
     pub opening_premature_terms: Vec<String>,
     pub stray_english_words: Vec<String>,
     pub sentence_len_std: f64,
+    pub ai_flavor_score: f64,
+    pub para_uniformity_ratio: f64,
+    pub telegraphic_warning: bool,
+    pub ai_risk_hints: Vec<String>,
     pub error_weight: f64,
     pub all_clean: bool,
 }
@@ -136,9 +141,10 @@ pub fn scan_readability_for_lang(
     let slop_res = collect_patterns(&rules, if is_zh { "zh_ai_slop_patterns" } else { "intl_ai_slop_patterns" });
     let wiki_res = collect_patterns(&rules, if is_zh { "zh_wiki_lecture_patterns" } else { "intl_wiki_lecture_patterns" });
     let cam_res = collect_patterns(&rules, "cam_jargon_patterns");
+    let scan_narr = if is_zh { strip_dialogue_single_line(&text) } else { text.clone() };
 
-    let ai_slop_count: usize = slop_res.iter().map(|re| re.find_iter(&text).count()).sum();
-    let wiki_lecture_count: usize = wiki_res.iter().map(|re| re.find_iter(&text).count()).sum();
+    let ai_slop_count: usize = slop_res.iter().map(|re| re.find_iter(&scan_narr).count()).sum();
+    let wiki_lecture_count: usize = wiki_res.iter().map(|re| re.find_iter(&scan_narr).count()).sum();
     let cam_jargon_count: usize = cam_res.iter().map(|re| re.find_iter(&text).count()).sum();
 
     let mut negation_pivot_count = 0usize;
@@ -150,12 +156,10 @@ pub fn scan_readability_for_lang(
     if is_zh {
         if let Some(pat) = rules.get("negation_pivot_regex").and_then(Value::as_str) {
             if let Ok(re) = Regex::new(pat) {
-                let matches: Vec<_> = re.find_iter(&text).collect();
+                let matches: Vec<_> = re.find_iter(&scan_narr).collect();
                 negation_pivot_count = matches.len();
-                if matches.len() > 1 {
-                    for m in matches.into_iter().skip(1) {
-                        negation_pivot_excess.push(extract_sentence(&text, m.start(), m.end()));
-                    }
+                for m in matches.into_iter().skip(1) {
+                    negation_pivot_excess.push(extract_sentence(&scan_narr, m.start(), m.end()));
                 }
             }
         }
@@ -257,52 +261,24 @@ pub fn scan_readability_for_lang(
         0.0
     };
 
+    let ai_scan = if is_zh {
+        analyze_zh_ai_flavor(&text, &paras, ai_slop_count, negation_pivot_excess.len(), dense_simile_para_count, sentence_len_std)
+    } else {
+        AiFlavorScan { ai_flavor_score: ((ai_slop_count as f64) * 1.4).min(10.0), ..Default::default() }
+    };
     let tic_pen: f64 = action_tic_excess.values().map(|&v| ((v - 1) as f64) * 1.5).sum();
     let announcer_line_count = announcer_lines.len();
-    let error_weight = ((ai_slop_count as f64) * 1.2
-        + (negation_pivot_excess.len() as f64) * 1.0
-        + (announcer_line_count.saturating_sub(1) as f64) * 1.2
-        + (mind_mouth_tic_count.saturating_sub(1) as f64) * 1.2
-        + tic_pen
-        + (cam_jargon_count as f64) * 2.0
-        + (wiki_lecture_count as f64) * 3.0
-        + (spoiler_hits.len() as f64) * 4.0
-        + (opening_premature_terms.len() as f64) * 3.0
-        + (dense_simile_para_count as f64) * 1.2
-        + (stray_english_words.len() as f64) * 2.0)
-        * 100.0;
+    let ai_extra = (ai_scan.trailer_ending_count as f64) * 1.2 + (ai_scan.voice_contrast_count as f64) * 1.0 + (ai_scan.negation_parade_count as f64) * 0.8 + (ai_scan.reverse_not_is_count as f64) * 0.8 + if ai_scan.telegraphic_warning { 0.8 } else { 0.0 };
+    let error_weight = ((ai_slop_count as f64) * 1.2 + (negation_pivot_excess.len() as f64) * 1.0 + (announcer_line_count.saturating_sub(1) as f64) * 1.2 + (mind_mouth_tic_count.saturating_sub(1) as f64) * 1.2 + tic_pen + (cam_jargon_count as f64) * 2.0 + (wiki_lecture_count as f64) * 3.0 + (spoiler_hits.len() as f64) * 4.0 + (opening_premature_terms.len() as f64) * 3.0 + (dense_simile_para_count as f64) * 1.2 + (stray_english_words.len() as f64) * 2.0 + ai_extra) * 100.0;
     let error_weight = error_weight.round() / 100.0;
-
-    let all_clean = ai_slop_count == 0
-        && negation_pivot_excess.is_empty()
-        && announcer_line_count <= 1
-        && mind_mouth_tic_count <= 1
-        && action_tic_excess.is_empty()
-        && wiki_lecture_count == 0
-        && cam_jargon_count == 0
-        && spoiler_hits.is_empty()
-        && opening_premature_terms.is_empty()
-        && stray_english_words.is_empty();
+    let all_clean = ai_slop_count == 0 && negation_pivot_excess.is_empty() && announcer_line_count <= 1 && mind_mouth_tic_count <= 1 && action_tic_excess.is_empty() && wiki_lecture_count == 0 && cam_jargon_count == 0 && spoiler_hits.is_empty() && opening_premature_terms.is_empty() && stray_english_words.is_empty() && ai_scan.trailer_ending_count == 0 && ai_scan.voice_contrast_count == 0;
 
     ReadabilityReport {
-        char_count,
-        paragraph_count: paras.len(),
-        ai_slop_count,
-        negation_pivot_count,
-        negation_pivot_excess,
-        announcer_line_count,
-        announcer_lines,
-        mind_mouth_tic_count,
-        action_tic_excess,
-        wiki_lecture_count,
-        cam_jargon_count,
-        dense_simile_para_count,
-        spoiler_hits,
-        opening_premature_terms,
-        stray_english_words,
-        sentence_len_std,
-        error_weight,
-        all_clean,
+        char_count, paragraph_count: paras.len(), ai_slop_count, negation_pivot_count, negation_pivot_excess,
+        announcer_line_count, announcer_lines, mind_mouth_tic_count, action_tic_excess, wiki_lecture_count,
+        cam_jargon_count, dense_simile_para_count, spoiler_hits, opening_premature_terms, stray_english_words,
+        sentence_len_std, ai_flavor_score: ai_scan.ai_flavor_score, para_uniformity_ratio: ai_scan.para_uniformity_ratio,
+        telegraphic_warning: ai_scan.telegraphic_warning, ai_risk_hints: ai_scan.ai_risk_hints, error_weight, all_clean,
     }
 }
 
