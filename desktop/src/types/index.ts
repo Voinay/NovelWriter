@@ -6,9 +6,11 @@ export * from "./ipc";
 export * from "./novel";
 export * from "./drama";
 export * from "./audiobook";
+export * from "./music";
+export * from "./skills";
 
-/** 独立创作工作台六大平级导航分区。 */
-export type StudioStage = "setup" | "novel" | "script" | "assets" | "audiobook" | "export";
+/** 独立创作工作台七大平级导航分区（⑥ 为资产定妆总览画布，位于 ⑤ 有声与 ⑦ 导出之间）。 */
+export type StudioStage = "setup" | "novel" | "script" | "assets" | "audiobook" | "board" | "export";
 
 /** 界面外观主题（宣纸墨蓝浅色 / 子夜玄墨深色）。 */
 export type ThemeMode = "light" | "dark";

@@ -11,6 +11,7 @@ use std::path::Path;
 use crate::novel::blueprint_audit::audit_and_repair_bible_blueprint;
 use crate::novel::llm::LLMClient;
 use crate::novel::presets::{build_profile_prompt_directives, CreationProfile};
+use crate::novel::skills_store::build_active_skills_prompt_block;
 use crate::novel::storage::atomic_write_json;
 use crate::novel::writing_rules::{
     build_tone_and_payoff_contract_for_curve, resolve_engine_playbook,
@@ -122,7 +123,8 @@ pub async fn compile_bible_v31(
     let (dna, label, anti_rules, _) =
         resolve_engine_playbook_with_flavors(Some(&client.workspace_root), &hint_val, &profile.genre_id, flavor_ids);
     let curve = resolve_opening_curve(Some(&client.workspace_root), &hint_val, flavor_ids, raw_setting, &dna);
-    let directives = build_profile_prompt_directives(profile);
+    let skills_block = build_active_skills_prompt_block(&client.workspace_root, proj_dir, &["premise"], &[]);
+    let directives = format!("{}{skills_block}", build_profile_prompt_directives(profile));
     let tone_contract = build_tone_and_payoff_contract_for_curve(flavor_ids, raw_setting, &curve.id);
 
     let sys = format!(
@@ -203,7 +205,8 @@ pub async fn plan_batch_v31(
     profile: &CreationProfile,
 ) -> AppResult<Value> {
     let (dna, label, anti_rules, _) = resolve_engine_playbook(Some(&client.workspace_root), bible, &profile.genre_id);
-    let directives = build_profile_prompt_directives(profile);
+    let skills_block = build_active_skills_prompt_block(&client.workspace_root, proj_dir, &["premise"], &[]);
+    let directives = format!("{}{skills_block}", build_profile_prompt_directives(profile));
     let sys = format!(
         "你是连载总编（v3.2 架构师 · {dna}/{label}）。请规划第 {start_ch} 至第 {end_ch} 章细纲（每章 `scene_locations` 严格 ≤ 2 个地点，章末悬念 ≤ 2 个，严禁走马灯与重复前文已用台词/事件）。\n\
 {directives}\n{anti_rules}\n\

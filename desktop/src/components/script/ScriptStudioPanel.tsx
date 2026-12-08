@@ -43,6 +43,7 @@ export const ScriptStudioPanel: React.FC = () => {
     noSubNoBgmLock: true,
     silenceLock: true,
     dialogueMode: "audio_video_sync",
+    targetVideoModel: "minimax_h3",
   });
   const [draftPack, setDraftPack] = useState<DramaPack | null>(null);
   const [selectedEpNum, setSelectedEpNum] = useState<number>(1);

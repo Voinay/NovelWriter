@@ -177,3 +177,45 @@ fn aicanvas_voice_export_preserves_prompt_and_bound_audio() {
     }
     println!("VOICE_INTEROP_NONCE={nonce} CLIPS=2 DEDUP=1 OPT_OUT=0");
 }
+
+#[test]
+fn aicanvas_reference_image_export_hydrates_library_and_setup_canvas() {
+    let workspace = Workspace::new();
+    let project = workspace.0.join("projects/refimg-test");
+    fs::create_dir_all(project.join("chapters")).unwrap();
+    fs::create_dir_all(project.join("drama/reference_images")).unwrap();
+    fs::write(project.join("chapters/ch_001.md"), "第一章原文。\n").unwrap();
+    let png_bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4];
+    fs::write(project.join("drama/reference_images/char-alpha.png"), &png_bytes).unwrap();
+    write_json(&project.join("story_bible.json"), &json!({ "series_title": "定妆图回填验收" }));
+    write_json(&project.join("drama/styled_assets.json"), &json!({
+        "character_sheets": [
+            {"asset_id": "char-alpha", "name": "陆拾", "primary_sheet_prompt": "定妆提示词"},
+            {"asset_id": "char-beta", "name": "蒋小满", "primary_sheet_prompt": "定妆提示词2"}
+        ]
+    }));
+
+    let receipt = export_ai_canvas_bundle(&workspace.0, "refimg-test", None).unwrap();
+    assert_eq!(receipt.packed_voice_clips, 0);
+    let members = archive_members(Path::new(&receipt.aicanvas_path));
+    let contents = package_member(&members, "contents.json");
+    let drama = contents.pointer("/project/data/dramaAssets/characters").and_then(Value::as_array).unwrap();
+    let alpha = character(drama, "char-alpha");
+    assert_eq!(alpha["primaryReferenceImageId"], "refimg-char-alpha-primary");
+    assert_eq!(alpha["avatarReferenceImageId"], "refimg-char-alpha-primary");
+    assert_eq!(alpha["referenceImages"][0]["relativePath"], "media/media-img-char-alpha.png");
+    assert!(alpha["referenceImages"][0].get("imageUrl").is_none());
+    assert_eq!(members["assets/media/media-img-char-alpha.png"], png_bytes);
+
+    let canvases = package_member(&members, "canvases.json");
+    let setup = canvases.as_array().unwrap().iter().find(|c| c["id"] == "canvas-setup-000").unwrap();
+    let nodes = setup["nodes"].as_array().unwrap();
+    let alpha_node = nodes.iter().find(|n| n["id"] == "node-setup-char-001").unwrap();
+    assert_eq!(alpha_node["data"]["status"], "success");
+    assert_eq!(alpha_node["data"]["relativePath"], "media/media-img-char-alpha.png");
+    let beta_node = nodes.iter().find(|n| n["id"] == "node-setup-char-002").unwrap();
+    assert_eq!(beta_node["data"]["status"], "idle");
+    if let Some(directory) = std::env::var_os("NOVELWRITER_VOICE_INTEROP_OUT").map(PathBuf::from) {
+        fs::copy(&receipt.aicanvas_path, directory.join("rust-refimg.aicanvas")).unwrap();
+    }
+}

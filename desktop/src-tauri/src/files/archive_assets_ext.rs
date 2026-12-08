@@ -95,25 +95,73 @@ pub fn format_char_visual_notes(appearance: &str, wardrobe: &str, outfit_variant
     out
 }
 
-/// 组装包含「同场景多状态变化（共享空间结构）」的结构化场景 `visualNotes`。
-pub fn format_scene_visual_notes(spatial: &str, state_variants: Option<&Value>) -> String {
-    let mut out = format!("正反打空间锚点：{spatial}");
-    let Some(arr) = state_variants.and_then(Value::as_array) else { return out };
-    let mut items = Vec::new();
-    for (i, v) in arr.iter().take(8).enumerate() {
-        let nm = v.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
-        let tod = v.get("time_of_day").and_then(Value::as_str).unwrap_or("").trim();
-        let pr = v.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim();
-        if !nm.is_empty() || !pr.is_empty() {
-            let t = if tod.is_empty() { String::new() } else { format!("({tod})") };
-            items.push(format!("{}.{}{t}：{}", i + 1, if nm.is_empty() { "变体" } else { nm }, pr));
+/// 组装包含「四视图母版提示词 + 180°反打提示词 + 空间锚点 + 同场景多状态变化」的完整场景 `visualNotes`。
+pub fn format_scene_visual_notes(
+    spatial: &str,
+    four_view_prompt: &str,
+    reverse_angle_prompt: &str,
+    state_variants: Option<&Value>,
+) -> String {
+    let mut parts = Vec::new();
+    if !four_view_prompt.trim().is_empty() {
+        parts.push(format!("【四视图母版提示词】{}", four_view_prompt.trim()));
+    }
+    if !reverse_angle_prompt.trim().is_empty() {
+        parts.push(format!("【180°反打提示词】{}", reverse_angle_prompt.trim()));
+    }
+    if !spatial.trim().is_empty() {
+        parts.push(format!("【正反打空间锚点】{}", spatial.trim()));
+    }
+    if let Some(arr) = state_variants.and_then(Value::as_array) {
+        let mut items = Vec::new();
+        for (i, v) in arr.iter().take(8).enumerate() {
+            let nm = v.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
+            let tod = v.get("time_of_day").and_then(Value::as_str).unwrap_or("").trim();
+            let pr = v.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim();
+            if !nm.is_empty() || !pr.is_empty() {
+                let t = if tod.is_empty() { String::new() } else { format!("({tod})") };
+                items.push(format!("{}.{}{t}：{}", i + 1, if nm.is_empty() { "变体" } else { nm }, pr));
+            }
+        }
+        if !items.is_empty() {
+            parts.push(format!("【同场景多状态变化】{}", items.join("；")));
         }
     }
-    if !items.is_empty() {
-        out.push_str(" 【同场景多状态变化】");
-        out.push_str(&items.join("；"));
+    parts.join("\n")
+}
+
+/// 组装包含「道具定妆提示词 + 尺寸背景 + 同道具多状态变化」的完整道具 `visualNotes`。
+pub fn format_prop_visual_notes(
+    desc: &str,
+    scale: &str,
+    gray: bool,
+    image_prompt: &str,
+    state_variants: Option<&Value>,
+) -> String {
+    let mut parts = Vec::new();
+    if !image_prompt.trim().is_empty() {
+        parts.push(format!("【道具定妆提示词】{}", image_prompt.trim()));
     }
-    out
+    parts.push(format!(
+        "{desc}。尺寸：{scale}。背景：{}。",
+        if gray { "#808080中性灰底" } else { "纯净棚拍底" }
+    ));
+    if let Some(arr) = state_variants.and_then(Value::as_array) {
+        let mut items = Vec::new();
+        for (i, v) in arr.iter().take(8).enumerate() {
+            let nm = v.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
+            let cond = v.get("condition").and_then(Value::as_str).unwrap_or("").trim();
+            let pr = v.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim();
+            if !nm.is_empty() || !pr.is_empty() {
+                let c = if cond.is_empty() { String::new() } else { format!("({cond})") };
+                items.push(format!("{}.{}{c}：{}", i + 1, if nm.is_empty() { "形态" } else { nm }, pr));
+            }
+        }
+        if !items.is_empty() {
+            parts.push(format!("【同道具多状态变化】{}", items.join("；")));
+        }
+    }
+    parts.join("\n")
 }
 
 /// 追加「旁白」与「纯发声角色（如未露面中介）」的标准化声纹角色卡，确保短剧与有声书 100% 同音色。

@@ -40,6 +40,13 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
     (cfg.dialogueMode ?? "audio_video_sync") === "silent_post_dub"
       ? t("纯画面+后期配音", "Visual + Post-Dub")
       : t("原生音画同步", "Audio-Video Sync");
+  const modelId = cfg.targetVideoModel ?? "minimax_h3";
+  const modelLabel =
+    modelId === "seedance_2_5"
+      ? "Seedance 2.5"
+      : modelId === "seedance_2_0"
+        ? "Seedance 2.0"
+        : "MiniMax H3";
 
   return (
     <div className="border-b border-[var(--studio-border)] bg-[var(--studio-surface)] px-5 py-2 shrink-0 text-xs">
@@ -57,7 +64,8 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
 
           {!expanded && (
             <div className="flex flex-wrap items-center gap-1.5 text-[var(--studio-text-secondary)]">
-              <span className="ui-badge ui-badge--accent">{modeSummary}</span>
+              <span className="ui-badge ui-badge--accent">{modelLabel}</span>
+              <span className="ui-badge">{modeSummary}</span>
               <span className="ui-badge">{cfg.aspectRatio}</span>
               <span className="ui-badge">
                 {cfg.targetEpisodeSec}s / {cfg.blockDurationSec}s
@@ -94,8 +102,28 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
       {expanded && (
         <div className="mt-2.5 pt-2.5 border-t border-[var(--studio-border)] flex flex-wrap items-center gap-2.5">
           <span className="font-semibold text-[var(--studio-text-secondary)]">
-            {t("制作模式：", "Mode:")}
+            {t("目标视频模型：", "Video Model:")}
           </span>
+          <select
+            value={modelId}
+            onChange={(e) => {
+              const nextModel = e.target.value;
+              const nextBlk = nextModel !== "seedance_2_5" && cfg.blockDurationSec > 15 ? 15 : cfg.blockDurationSec;
+              onChange({ ...cfg, targetVideoModel: nextModel, blockDurationSec: nextBlk });
+            }}
+            className="ui-select w-56 py-1 text-xs"
+          >
+            <option value="minimax_h3">
+              {t("MiniMax H3 (4–15s · ≤9图/≤3音)", "MiniMax H3 (4–15s · ≤9 img/≤3 aud)")}
+            </option>
+            <option value="seedance_2_0">
+              {t("Seedance 2.0 (4–15s · ≤9图/≤3音)", "Seedance 2.0 (4–15s · ≤9 img/≤3 aud)")}
+            </option>
+            <option value="seedance_2_5">
+              {t("Seedance 2.5 (4–30s · ≤30图/≤10音)", "Seedance 2.5 (4–30s · ≤30 img/≤10 aud)")}
+            </option>
+          </select>
+
           <select
             value={cfg.dialogueMode ?? "audio_video_sync"}
             onChange={(e) => onChange({ ...cfg, dialogueMode: e.target.value })}
@@ -130,6 +158,12 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
             <option value={8}>{t("8秒/高燃块", "8s / Block")}</option>
             <option value={10}>{t("10秒/切镜块", "10s / Block")}</option>
             <option value={15}>{t("15秒/多切块", "15s Multi-Cut")}</option>
+            {modelId === "seedance_2_5" && (
+              <>
+                <option value={20}>{t("20秒/长段块", "20s Long")}</option>
+                <option value={30}>{t("30秒/长段块", "30s Long")}</option>
+              </>
+            )}
           </select>
 
           <select

@@ -37,12 +37,17 @@ pub fn build_character_card(asset_id: &str, raw: &Value, v_style: &str) -> Value
     let app = raw.get("appearance").or_else(|| raw.get("vivid_traits")).and_then(Value::as_str).unwrap_or("");
     let ward = raw.get("wardrobe_default").and_then(Value::as_str).unwrap_or("贴合角色身份的日常实穿常服");
     let is_obj = raw.get("is_object_speaker").and_then(Value::as_bool).unwrap_or(false);
+    let anchored = if is_obj {
+        raw.get("anchored_scene_id").and_then(Value::as_str).unwrap_or("").trim()
+    } else {
+        ""
+    };
     let prompt = if is_obj {
         format!("生成一张4:5器物/草木异形角色多角度设定图（#808080中性灰摄影棚背景，正/侧/背与局部微距特写，严禁画成人类身体）：视觉风格：{v_style}。本体特征：{name}，{app}。")
     } else {
         format!("{CHARACTER_4X5_HEADER}\n视觉风格：{v_style}。\n人物身份与骨相特征：{name}，{app}。\n默认锁定常服（五格完全一致）：{ward}。")
     };
-    json!({
+    let mut card = json!({
         "asset_id": asset_id,
         "name": name,
         "aliases": raw.get("aliases").cloned().unwrap_or_else(|| json!([])),
@@ -54,7 +59,11 @@ pub fn build_character_card(asset_id: &str, raw: &Value, v_style: &str) -> Value
         "primary_sheet_prompt": prompt,
         "outfit_variants": raw.get("outfit_variants").cloned().unwrap_or_else(|| json!([])),
         "weapon_ids": raw.get("weapon_ids").cloned().unwrap_or_else(|| json!([]))
-    })
+    });
+    if !anchored.is_empty() {
+        card["anchored_scene_id"] = json!(anchored);
+    }
+    card
 }
 
 /// 生成标准 `16:9` 四宫格与反打空镜场景卡 JSON。
@@ -71,9 +80,10 @@ pub fn build_scene_card(asset_id: &str, raw: &Value, v_style: &str) -> Value {
         "spatial_notes": notes,
         "aspect_ratio": "16:9",
         "four_view_prompt": format!(
-            "生成一张16:9四宫格场景设定图（画面严禁出现任何人物或动物），左上顶视平面图、右上45度轴测俯视、左下主机位正交立面、右下180度反打立面。风格：{v_style}。场景：{name}（{pt}·{tod}）。空间陈设锚点：{notes}。"
+            "生成一张16:9四宫格空场场景母版设定图（严禁出现任何人物、主角、路人、群演、随机车辆或动物），左上顶视平面图、右上45度轴测俯视、左下主机位正交立面、右下180度反打立面；四视图严格保持门窗家具、空间内外侧别与主光源方向一致。风格：{v_style}。场景：{name}（{pt}·{tod}）。空间陈设锚点：{notes}。"
         ),
-        "reverse_angle_prompt": format!("16:9无人物电影空镜（180度反打机位），{name}：{notes}。风格：{v_style}。")
+        "reverse_angle_prompt": format!("16:9纯空场电影反打参考图（180度反打机位，无人物无路人，门窗家具与主光源方向与母版一致），{name}：{notes}。风格：{v_style}。"),
+        "state_variants": raw.get("state_variants").cloned().unwrap_or_else(|| json!([]))
     })
 }
 
@@ -100,10 +110,20 @@ pub fn build_prop_card(asset_id: &str, raw: &Value, v_style: &str) -> Value {
     } else {
         "#E6E6E6 浅中性灰纯净摄影棚背景"
     };
-    json!({
+    let placement = match raw.get("placement").and_then(Value::as_str) {
+        Some("scene_fixture") => "scene_fixture",
+        _ => "portable",
+    };
+    let anchored = if placement == "scene_fixture" {
+        raw.get("anchored_scene_id").and_then(Value::as_str).unwrap_or("").trim()
+    } else {
+        ""
+    };
+    let mut card = json!({
         "asset_id": asset_id,
         "name": name,
         "is_weapon": is_w,
+        "placement": placement,
         "owner_name": owner,
         "neutral_gray_808080_required": gray,
         "scale_cm_note": scale,
@@ -111,8 +131,94 @@ pub fn build_prop_card(asset_id: &str, raw: &Value, v_style: &str) -> Value {
         "aspect_ratio": "1:1",
         "image_generation_prompt": format!(
             "生成一张1:1单件独立道具设定图（严禁出现人物或合并多件杂物），主视图45度斜侧特写+右侧微距细节。背景：{bg}。风格：{v_style}。单件道具：{name}，{desc}。物理尺寸参照：{scale}。"
-        )
+        ),
+        "state_variants": raw.get("state_variants").cloned().unwrap_or_else(|| json!([]))
+    });
+    if !anchored.is_empty() {
+        card["anchored_scene_id"] = json!(anchored);
+    }
+    card
+}
+
+/// 将 LLM 输出的 `anchored_scene_name` 按场景名匹配解析为 `anchored_scene_id`。
+pub fn resolve_scene_anchor_id(scenes: &[Value], raw: &Value) -> Option<String> {
+    if let Some(id) = raw.get("anchored_scene_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        if scenes.iter().any(|s| s.get("asset_id").and_then(Value::as_str) == Some(id)) {
+            return Some(id.to_string());
+        }
+    }
+    let name = raw.get("anchored_scene_name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+    scenes.iter().find_map(|s| {
+        let sn = s.get("name").and_then(Value::as_str)?.trim();
+        let sid = s.get("asset_id").and_then(Value::as_str)?;
+        (sn == name || sn.contains(name) || name.contains(sn)).then(|| sid.to_string())
     })
+}
+
+/// 增量合并单章场记产出的「场景变化」与「道具变化」到母资产 `state_variants`。
+pub fn merge_scene_and_prop_variants(
+    scene_arr: &mut [Value],
+    prop_arr: &mut [Value],
+    delta: &Value,
+) {
+    let matches_name = |existing: &str, target: &str| {
+        let e = existing.trim();
+        let t = target.trim();
+        !t.is_empty() && (e == t || e.contains(t) || t.contains(e))
+    };
+    if let Some(updates) = delta.get("scene_state_updates").and_then(Value::as_array) {
+        for up in updates {
+            let nm = up.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            let v_name = up.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
+            let v_prompt = up.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim();
+            let tod = up.get("time_of_day").and_then(Value::as_str).unwrap_or("").trim();
+            if nm.is_empty() || v_name.is_empty() || v_prompt.is_empty() {
+                continue;
+            }
+            if let Some(sc) = scene_arr.iter_mut().find(|s| matches_name(s.get("name").and_then(Value::as_str).unwrap_or(""), nm)) {
+                let mut vars = sc.get("state_variants").and_then(Value::as_array).cloned().unwrap_or_default();
+                if !vars.iter().any(|v| v.get("variant_name").and_then(Value::as_str) == Some(v_name)) {
+                    let mut ref_ids: Vec<String> = Vec::new();
+                    if let Some(names) = up.get("referenced_prop_names").and_then(Value::as_array) {
+                        for rn in names.iter().filter_map(Value::as_str) {
+                            if let Some(pid) = prop_arr.iter().find_map(|p| {
+                                let pn = p.get("name").and_then(Value::as_str).unwrap_or("");
+                                matches_name(pn, rn).then(|| p.get("asset_id").and_then(Value::as_str)).flatten()
+                            }) {
+                                if !ref_ids.iter().any(|id| id == pid) {
+                                    ref_ids.push(pid.to_string());
+                                }
+                            }
+                        }
+                    }
+                    let mut item = json!({ "variant_name": v_name, "time_of_day": tod, "state_prompt": v_prompt });
+                    if !ref_ids.is_empty() {
+                        item["referenced_prop_ids"] = json!(ref_ids);
+                    }
+                    vars.push(item);
+                    sc["state_variants"] = json!(vars);
+                }
+            }
+        }
+    }
+    if let Some(updates) = delta.get("prop_state_updates").and_then(Value::as_array) {
+        for up in updates {
+            let nm = up.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            let v_name = up.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
+            let v_prompt = up.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim();
+            let cond = up.get("condition").and_then(Value::as_str).unwrap_or("").trim();
+            if nm.is_empty() || v_name.is_empty() || v_prompt.is_empty() {
+                continue;
+            }
+            if let Some(pr) = prop_arr.iter_mut().find(|p| matches_name(p.get("name").and_then(Value::as_str).unwrap_or(""), nm)) {
+                let mut vars = pr.get("state_variants").and_then(Value::as_array).cloned().unwrap_or_default();
+                if !vars.iter().any(|v| v.get("variant_name").and_then(Value::as_str) == Some(v_name)) {
+                    vars.push(json!({ "variant_name": v_name, "condition": cond, "state_prompt": v_prompt }));
+                    pr["state_variants"] = json!(vars);
+                }
+            }
+        }
+    }
 }
 
 /// 默认视觉锚点推导。
@@ -135,13 +241,17 @@ pub async fn compile_styled_assets(
     let style_hint = default_visual_style(profile);
     let sys = format!(
         "你是资深影视美术总监。请根据故事圣经与章节线索提炼【人物造型(`character_sheets`)】、【常驻场景(`scene_sheets`)】与【单件独立道具(`prop_sheets`，严禁把多件物品合并成一条)】。\n\
+空间锚定规则（跨题材通用）：\n\
+- 活人/动物角色：`is_object_speaker` 为 false，`anchored_scene_name` 必须留空 `\"\"`；\n\
+- 固定在某房间/场景内的器物角色（如会说话的家具/器灵石碑/中控终端）：`is_object_speaker: true` 且 `anchored_scene_name` 填所属场景名；\n\
+- 随身/手持/便携道具：`placement: \"portable\"` 且 `anchored_scene_name` 留空 `\"\"`；仅大型固定布景道具（如停放载具、祭坛、休眠舱）才标 `placement: \"scene_fixture\"` 并填 `anchored_scene_name`。\n\
 默认视觉锚点参考：{style_hint}\n\
 严格输出单个 JSON Object：\n\
 {{\n\
   \"visual_style_anchor\": str,\n\
-  \"character_sheets\": [{{\"name\": str, \"aliases\": [str], \"role\": str, \"is_object_speaker\": false, \"appearance\": str, \"wardrobe_default\": str, \"outfit_variants\": [{{\"variant_name\": str, \"outfit_prompt\": str}}]}}],\n\
+  \"character_sheets\": [{{\"name\": str, \"aliases\": [str], \"role\": str, \"is_object_speaker\": false, \"anchored_scene_name\": \"\", \"appearance\": str, \"wardrobe_default\": str, \"outfit_variants\": [{{\"variant_name\": str, \"outfit_prompt\": str}}]}}],\n\
   \"scene_sheets\": [{{\"name\": str, \"place_type\": \"内景|外景\", \"time_of_day\": str, \"spatial_notes\": str}}],\n\
-  \"prop_sheets\": [{{\"name\": str, \"is_weapon\": bool, \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}]\n\
+  \"prop_sheets\": [{{\"name\": str, \"is_weapon\": bool, \"placement\": \"portable|scene_fixture\", \"anchored_scene_name\": \"\", \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}]\n\
 }}"
     );
     let user = format!(
@@ -151,12 +261,24 @@ pub async fn compile_styled_assets(
     let raw = client.call_json("reasoning", "drama_styled_assets", &sys, &user, Some(5400)).await?;
     let v_style = raw.get("visual_style_anchor").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(style_hint);
 
-    let char_sheets: Vec<Value> = raw.get("character_sheets").and_then(Value::as_array).cloned().unwrap_or_default()
-        .iter().enumerate().map(|(i, c)| build_character_card(&format!("char-{:03}", i + 1), c, v_style)).collect();
     let scene_sheets: Vec<Value> = raw.get("scene_sheets").and_then(Value::as_array).cloned().unwrap_or_default()
         .iter().enumerate().map(|(i, s)| build_scene_card(&format!("scene-{:03}", i + 1), s, v_style)).collect();
+    let char_sheets: Vec<Value> = raw.get("character_sheets").and_then(Value::as_array).cloned().unwrap_or_default()
+        .iter().enumerate().map(|(i, c)| {
+            let mut item = c.clone();
+            if let Some(sid) = resolve_scene_anchor_id(&scene_sheets, &item) {
+                item["anchored_scene_id"] = json!(sid);
+            }
+            build_character_card(&format!("char-{:03}", i + 1), &item, v_style)
+        }).collect();
     let prop_sheets: Vec<Value> = raw.get("prop_sheets").and_then(Value::as_array).cloned().unwrap_or_default()
-        .iter().enumerate().map(|(i, p)| build_prop_card(&format!("prop-{:03}", i + 1), p, v_style)).collect();
+        .iter().enumerate().map(|(i, p)| {
+            let mut item = p.clone();
+            if let Some(sid) = resolve_scene_anchor_id(&scene_sheets, &item) {
+                item["anchored_scene_id"] = json!(sid);
+            }
+            build_prop_card(&format!("prop-{:03}", i + 1), &item, v_style)
+        }).collect();
 
     let doc = json!({
         "schema_version": "nw-styled-assets/2.0",

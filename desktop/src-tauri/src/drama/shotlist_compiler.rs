@@ -16,15 +16,22 @@ use tauri::AppHandle;
 use crate::drama::archivist::sync_project_archivist;
 use crate::drama::music_director::compile_music_pack;
 use crate::drama::normalizer::{normalize_drama_pack, normalize_styled_assets, normalize_voice_cast};
+use crate::drama::video_prompt_adapter::{
+    build_video_model_prompt_directive, collect_locked_voice_tokens, enforce_video_block_limits,
+    resolve_video_model_spec,
+};
 use crate::drama::voice_catalog::compile_voice_cast;
 use crate::novel::detail::{get_project_detail, ProjectDetail};
 use crate::novel::llm::{emit_progress, LLMClient};
 use crate::novel::presets::{build_profile_prompt_directives, load_creation_profile};
+use crate::novel::skills_store::build_active_skills_prompt_block;
 use crate::novel::storage::{
     atomic_write_json, collect_chapter_titles, list_chapter_numbers, read_json_opt, utc_now_iso,
 };
 use crate::response::{AppError, AppResult};
 use crate::security::path_policy::resolve_project_dir;
+
+fn default_video_model() -> String { "minimax_h3".into() }
 
 /// 剧本与分镜转制可调参数配置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,21 +44,18 @@ pub struct ScriptCompileConfig {
     pub max_line_chars: u32,
     pub no_sub_no_bgm_lock: bool,
     pub silence_lock: bool,
-    /// `"audio_video_sync"`（默认推荐：原生音画同步直出）| `"silent_post_dub"`（纯画面后期独立配音）
     pub dialogue_mode: String,
+    #[serde(default = "default_video_model")]
+    pub target_video_model: String,
 }
 
 impl Default for ScriptCompileConfig {
     fn default() -> Self {
         Self {
-            chapter_nums: Vec::new(),
-            target_episode_sec: 90,
-            block_duration_sec: 15,
-            aspect_ratio: "9:16".into(),
-            max_line_chars: 18,
-            no_sub_no_bgm_lock: true,
-            silence_lock: true,
-            dialogue_mode: "audio_video_sync".into(),
+            chapter_nums: Vec::new(), target_episode_sec: 90, block_duration_sec: 15,
+            aspect_ratio: "9:16".into(), max_line_chars: 18, no_sub_no_bgm_lock: true,
+            silence_lock: true, dialogue_mode: "audio_video_sync".into(),
+            target_video_model: default_video_model(),
         }
     }
 }
@@ -109,8 +113,9 @@ async fn compile_episode_from_chapter(
     chapter_appearance: Option<&Value>,
     cfg: &ScriptCompileConfig,
 ) -> AppResult<Value> {
+    let model_spec = resolve_video_model_spec(&cfg.target_video_model);
     let target_sec = cfg.target_episode_sec.clamp(30, 480);
-    let blk_sec = cfg.block_duration_sec.clamp(5, 30);
+    let blk_sec = cfg.block_duration_sec.clamp(model_spec.min_sec, model_spec.max_sec);
     let blk_count = (target_sec / blk_sec).clamp(2, 32);
     let max_chars = cfg.max_line_chars.clamp(10, 40);
 
@@ -119,6 +124,8 @@ async fn compile_episode_from_chapter(
         .flat_map(|k| styled_assets.get(*k).and_then(Value::as_array).cloned().unwrap_or_default())
         .filter_map(|it| Some(format!("@drama{{{}:{}}}", it.get("asset_id")?.as_str()?, it.get("name")?.as_str()?)))
         .collect();
+    let voice_tokens = collect_locked_voice_tokens(voice_cast);
+    let model_directive = build_video_model_prompt_directive(model_spec, blk_sec);
 
     let lock_rule = if cfg.no_sub_no_bgm_lock {
         "每个视频块 prompt 开头必须写明：`无字幕，无BGM。`（严禁在视频提示词中混入背景音乐，BGM 全部走后期独立建议单！）"
@@ -148,8 +155,8 @@ async fn compile_episode_from_chapter(
 1. 单句台词 <= {max_chars} 字；{lock_rule}；{silence_rule}；\n\
 2. {mode_rule}\n\
 3. 角色若带方言（如东北话、粤语、川渝话）或外语（英/日/韩/德/西语），发声括号与台词用词必须严格锁定对应方言/语种，严禁跑偏成播音普通话！\n\
-4. 工业参考槽位硬约束：单个视频块 `referenced_assets` 严禁超过 9 个 `@drama` 胶囊（优先保留本镜出镜角色+当前场景+核心手持法器，次要背景物件退化为纯文字描述）；\n\
-5. 独立输出 `bgm_cue_sheet`（供用户在剪映/AI-Canvas 后期自由铺设或替换 BGM，用 `预计秒数区间 + 对应镜头/台词锚点` 双重标注何处渐入、何处开启 `-16dB` 人声闪避、何处反转硬切静音留白）；`episode_script` 精炼控制在 800～1200 字，每个视频块 `prompt` 控制在 160～240 字高密度视听指令，严防超长截断。\n\
+4. {model_directive}
+5. 独立输出 `bgm_cue_sheet`（供用户在剪映/AI-Canvas 后期自由铺设或替换 BGM，用 `预计秒数区间 + 对应镜头/台词锚点` 双重标注何处渐入、何处开启 `-16dB` 人声闪避、何处反转硬切静音留白）；`episode_script` 精炼控制在 800～1200 字，严防超长截断。\n\
 严格输出单个 JSON Object：\n\
 {{\n\
   \"title\": str,\n\
@@ -168,28 +175,25 @@ async fn compile_episode_from_chapter(
         cfg.aspect_ratio, cfg.aspect_ratio, cfg.silence_lock
     );
 
+    let voice_token_section = if voice_tokens.is_empty() {
+        "（当前尚无已锁定本地参考声纹，台词使用发声括号锁定音色即可）".to_string()
+    } else {
+        voice_tokens.join(", ")
+    };
     let user = format!(
-        "【角色语种/方言声线硬锁表】：\n{accent_guide}{appearance_hint}\n\n【可用 `@drama` 资产胶囊】：\n{}\n\n【最新设定圣经】：\n{}\n\n【第 {ep_num} 章原文《{title}》】：\n{chapter_text}",
-        asset_tokens.join(", "),
-        serde_json::to_string_pretty(bible).unwrap_or_default()
+        "【角色语种/方言声线硬锁表】：\n{accent_guide}{appearance_hint}\n\n【可用 `@drama` 视觉资产胶囊】：\n{}\n\n【可用 `@drama` 角色音色胶囊（有说话人时可挂入，单段 ≤ {}）】：\n{voice_token_section}\n\n【最新设定圣经】：\n{}\n\n【第 {ep_num} 章原文《{title}》】：\n{chapter_text}",
+        asset_tokens.join(", "), model_spec.max_audios, serde_json::to_string_pretty(bible).unwrap_or_default()
     );
     let mut ep = client.call_json("reasoning", &format!("drama_ep{ep_num:02}"), &sys, &user, Some(8192)).await?;
     if let Some(blks) = ep.get_mut("video_15s_blocks").and_then(Value::as_array_mut) {
-        for blk in blks.iter_mut() {
-            if let Some(refs) = blk.get_mut("referenced_assets").and_then(Value::as_array_mut) {
-                refs.truncate(9);
-            }
-        }
+        for blk in blks.iter_mut() { enforce_video_block_limits(blk, model_spec); }
     }
     let script = ep.get("episode_script").and_then(Value::as_str).unwrap_or("").replace("\r\n", "\n");
     let (ev_s, ev_e, ev_q) = build_utf16_evidence(&script);
-
-    ep["episode_num"] = json!(ep_num);
-    ep["source_chapter_num"] = json!(ep_num);
-    ep["episode_id"] = json!(format!("ep-{ep_num:03}"));
-    ep["target_duration_sec"] = json!(target_sec);
-    ep["aspect_ratio"] = json!(cfg.aspect_ratio);
-    ep["dialogue_mode"] = json!(cfg.dialogue_mode);
+    ep["episode_num"] = json!(ep_num); ep["source_chapter_num"] = json!(ep_num);
+    ep["episode_id"] = json!(format!("ep-{ep_num:03}")); ep["target_duration_sec"] = json!(target_sec);
+    ep["aspect_ratio"] = json!(cfg.aspect_ratio); ep["dialogue_mode"] = json!(cfg.dialogue_mode);
+    ep["target_video_model"] = json!(model_spec.id);
     ep["episode_script"] = json!(script);
     ep["script_fingerprint"] = json!(aicanvas_episode_script_fingerprint(&script));
     ep["script_sha256"] = json!(sha256_hex(&script));
@@ -209,7 +213,8 @@ pub async fn compile_full_drama_pack(
     let bible = read_json_opt(&proj_dir.join("story_bible.json"))
         .ok_or_else(|| AppError::not_found("找不到 story_bible.json，请先生成或导入小说章节"))?;
     let profile = load_creation_profile(&proj_dir, &bible);
-    let directives = build_profile_prompt_directives(&profile);
+    let hints: &[&str] = if cfg.target_video_model.contains("h3") { &["h3", "minimax", "storyboard"] } else { &["seedance", "storyboard"] };
+    let directives = format!("{}{}", build_profile_prompt_directives(&profile), build_active_skills_prompt_block(workspace_root, &proj_dir, &["storyboard"], hints));
 
     let all_nums = list_chapter_numbers(&proj_dir);
     if all_nums.is_empty() {
@@ -282,7 +287,8 @@ pub async fn recompile_single_episode(
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
     let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
     let profile = load_creation_profile(&proj_dir, &bible);
-    let directives = build_profile_prompt_directives(&profile);
+    let hints: &[&str] = if cfg.target_video_model.contains("h3") { &["h3", "minimax", "storyboard"] } else { &["seedance", "storyboard"] };
+    let directives = format!("{}{}", build_profile_prompt_directives(&profile), build_active_skills_prompt_block(workspace_root, &proj_dir, &["storyboard"], hints));
     let styled = normalize_styled_assets(read_json_opt(&proj_dir.join("drama").join("styled_assets.json")), &bible, None);
     let voice_cast = normalize_voice_cast(read_json_opt(&proj_dir.join("drama").join("voice_casting.json")), &bible, Some(&styled));
     let archivist_ledger = read_json_opt(&proj_dir.join("drama").join("archivist_ledger.json"));

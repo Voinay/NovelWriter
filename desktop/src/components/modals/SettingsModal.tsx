@@ -10,6 +10,7 @@ import { Globe, Headphones, KeyRound, Sparkles, X } from "lucide-react";
 
 import {
   fetchRoleAndProxySettings,
+  saveAiCanvasAppPath,
   saveProjectsDir,
   saveRoleAndProxySettings,
 } from "../../services/audiobookService";
@@ -49,6 +50,7 @@ export const SettingsModal: React.FC = () => {
   const [tab, setTab] = useState<SettingsTab>("roles");
   const [saving, setSaving] = useState(false);
   const [savingProjectsDir, setSavingProjectsDir] = useState(false);
+  const [savingAiCanvasPath, setSavingAiCanvasPath] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
 
@@ -60,6 +62,7 @@ export const SettingsModal: React.FC = () => {
   const [llmBaseUrl, setLlmBaseUrl] = useState("");
   const [llmApiKey, setLlmApiKey] = useState("");
   const [projectsDir, setProjectsDir] = useState("");
+  const [aiCanvasAppPath, setAiCanvasAppPath] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -67,6 +70,7 @@ export const SettingsModal: React.FC = () => {
       setLlmBaseUrl(settings.llmBaseUrl);
       setLlmApiKey("");
       setProjectsDir(settings.projectsDir || "");
+      setAiCanvasAppPath(settings.aiCanvasAppPath || "");
     }
     let alive = true;
     void fetchRoleAndProxySettings()
@@ -133,6 +137,25 @@ export const SettingsModal: React.FC = () => {
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {
       setSavingProjectsDir(false);
+    }
+  };
+
+  const handleSaveAiCanvasAppPath = async () => {
+    setSavingAiCanvasPath(true);
+    try {
+      const { data } = await saveAiCanvasAppPath(aiCanvasAppPath);
+      setSettingsState(data);
+      setAiCanvasAppPath(data.aiCanvasAppPath || "");
+      pushToast(
+        "success",
+        data.aiCanvasAppPath
+          ? `AI Canvas 路径已锁定为：${data.aiCanvasAppPath}`
+          : "已清空自定义路径，恢复自动检测 AI Canvas",
+      );
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingAiCanvasPath(false);
     }
   };
 
@@ -226,6 +249,8 @@ export const SettingsModal: React.FC = () => {
               llmApiKey={llmApiKey}
               projectsDir={projectsDir}
               savingProjectsDir={savingProjectsDir}
+              aiCanvasAppPath={aiCanvasAppPath}
+              savingAiCanvasPath={savingAiCanvasPath}
               fetchingModels={fetchingModels}
               saving={saving}
               onGlobalProxyChange={setGlobalProxy}
@@ -234,6 +259,8 @@ export const SettingsModal: React.FC = () => {
               onLlmApiKeyChange={setLlmApiKey}
               onProjectsDirChange={setProjectsDir}
               onSaveProjectsDir={() => void handleSaveProjectsDir()}
+              onAiCanvasAppPathChange={setAiCanvasAppPath}
+              onSaveAiCanvasAppPath={() => void handleSaveAiCanvasAppPath()}
               onApplyPreset={(p) => {
                 setLlmBaseUrl(p.baseUrl);
                 updateRole("prose", { model: p.prose, thinking: "off" });

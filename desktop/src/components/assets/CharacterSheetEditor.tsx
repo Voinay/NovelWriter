@@ -6,7 +6,7 @@
 
 import React, { useEffect, useState } from "react";
 
-import { Copy, Plus, Save, Trash2 } from "lucide-react";
+import { Copy, Link2, Plus, Save, Trash2, X } from "lucide-react";
 
 import { saveStyledAssets } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
@@ -30,6 +30,9 @@ export const CharacterSheetEditor: React.FC = () => {
   if (!activeDetail || !pack) return null;
 
   const list = pack.character_sheets ?? [];
+  const scenes = pack.scene_sheets ?? [];
+  const propsList = pack.prop_sheets ?? [];
+  const propMap = new Map(propsList.map((p) => [p.asset_id, p]));
   const absentSet = new Set(activeDetail.syncStatus?.absentCharacterNames ?? []);
 
   const updateChar = (idx: number, patch: Partial<CharacterSheet>) => {
@@ -114,7 +117,12 @@ export const CharacterSheetEditor: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={Boolean(ch.is_object_speaker)}
-                    onChange={(e) => updateChar(idx, { is_object_speaker: e.target.checked })}
+                    onChange={(e) =>
+                      updateChar(idx, {
+                        is_object_speaker: e.target.checked,
+                        anchored_scene_id: e.target.checked ? ch.anchored_scene_id : "",
+                      })
+                    }
                   />
                   <span>非人/器物本体</span>
                 </label>
@@ -145,6 +153,26 @@ export const CharacterSheetEditor: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {ch.is_object_speaker && scenes.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 rounded bg-[var(--studio-elevated)] px-2.5 py-1.5">
+                <span className="font-semibold text-[var(--studio-text-secondary)]">
+                  固定锚定场景（导出该场景母版时自动 @ 本器物）：
+                </span>
+                <select
+                  value={ch.anchored_scene_id ?? ""}
+                  onChange={(e) => updateChar(idx, { anchored_scene_id: e.target.value })}
+                  className="ui-select py-0.5 text-xs flex-1 min-w-[160px]"
+                >
+                  <option value="">不锚定（随剧情自由出场）</option>
+                  {scenes.map((sc) => (
+                    <option key={sc.asset_id} value={sc.asset_id}>
+                      {sc.asset_id} · {sc.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="block font-semibold mb-1 text-[var(--studio-text-secondary)]">
@@ -189,44 +217,99 @@ export const CharacterSheetEditor: React.FC = () => {
                   <Plus className="w-3 h-3" /> 新增换装
                 </button>
               </div>
-              {(ch.outfit_variants ?? []).map((ov, oidx) => (
-                <div key={oidx} className="flex items-start gap-1.5 bg-[var(--studio-elevated)] p-2 rounded">
-                  <input
-                    value={ov.variant_name}
-                    onChange={(e) => {
-                      const next = (ch.outfit_variants ?? []).map((x, j) =>
-                        j === oidx ? { ...x, variant_name: e.target.value } : x,
-                      );
-                      updateChar(idx, { outfit_variants: next });
-                    }}
-                    placeholder="服装名（如雨夜外套）"
-                    className="ui-input py-1 text-xs w-28 shrink-0"
-                  />
-                  <input
-                    value={ov.outfit_prompt}
-                    onChange={(e) => {
-                      const next = (ch.outfit_variants ?? []).map((x, j) =>
-                        j === oidx ? { ...x, outfit_prompt: e.target.value } : x,
-                      );
-                      updateChar(idx, { outfit_variants: next });
-                    }}
-                    placeholder="颜色、材质、款式等服装细节..."
-                    className="ui-input py-1 text-xs flex-1"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateChar(idx, {
-                        outfit_variants: (ch.outfit_variants ?? []).filter((_, j) => j !== oidx),
-                      })
-                    }
-                    className="ui-btn ui-btn--ghost p-1"
-                    title="移除此换装"
-                  >
-                    <Trash2 className="w-3 h-3 text-[var(--studio-danger)]" />
-                  </button>
-                </div>
-              ))}
+              {(ch.outfit_variants ?? []).map((ov, oidx) => {
+                const vName = ov.variant_name ?? ov.label ?? "";
+                const vPrompt = ov.outfit_prompt ?? ov.wardrobe_desc ?? "";
+                const refIds = (ov.referenced_prop_ids ?? []).filter((id) => propMap.has(id));
+                const addableProps = propsList.filter((p) => !refIds.includes(p.asset_id));
+                const patchVariant = (patch: Partial<NonNullable<CharacterSheet["outfit_variants"]>[number]>) => {
+                  const next = (ch.outfit_variants ?? []).map((x, j) =>
+                    j === oidx ? { ...x, variant_name: vName, outfit_prompt: vPrompt, ...patch } : x,
+                  );
+                  updateChar(idx, { outfit_variants: next });
+                };
+                return (
+                  <div key={oidx} className="bg-[var(--studio-elevated)] p-2 rounded space-y-1.5">
+                    <div className="flex items-start gap-1.5">
+                      <input
+                        value={vName}
+                        onChange={(e) => patchVariant({ variant_name: e.target.value })}
+                        placeholder="服装名（如雨夜外套）"
+                        className="ui-input py-1 text-xs w-28 shrink-0"
+                      />
+                      <input
+                        value={vPrompt}
+                        onChange={(e) => patchVariant({ outfit_prompt: e.target.value })}
+                        placeholder="颜色、材质、款式等服装细节..."
+                        className="ui-input py-1 text-xs flex-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateChar(idx, {
+                            outfit_variants: (ch.outfit_variants ?? []).filter((_, j) => j !== oidx),
+                          })
+                        }
+                        className="ui-btn ui-btn--ghost p-1"
+                        title="移除此换装"
+                      >
+                        <Trash2 className="w-3 h-3 text-[var(--studio-danger)]" />
+                      </button>
+                    </div>
+                    {propsList.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] pl-0.5">
+                        <span
+                          className="inline-flex items-center gap-1 text-[var(--studio-text-muted)]"
+                          title="仅显式勾选的道具会在 4:5 换装设定图中附加 @ 参考图；留空则仅引用角色母图"
+                        >
+                          <Link2 className="w-3 h-3" />
+                          <span>按需附加物品：</span>
+                        </span>
+                        {refIds.map((pid) => {
+                          const pr = propMap.get(pid);
+                          if (!pr) return null;
+                          return (
+                            <span
+                              key={pid}
+                              className="inline-flex items-center gap-1 rounded-full bg-[var(--studio-accent-soft)] text-[var(--studio-accent)] px-2 py-0.5 font-medium"
+                            >
+                              <span>@{pr.name}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  patchVariant({ referenced_prop_ids: refIds.filter((id) => id !== pid) })
+                                }
+                                title={`取消关联「${pr.name}」`}
+                                className="hover:opacity-70"
+                              >
+                                <X className="w-2.5 h-2.5" />
+                              </button>
+                            </span>
+                          );
+                        })}
+                        {refIds.length < 4 && addableProps.length > 0 && (
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              const pid = e.target.value;
+                              if (!pid) return;
+                              patchVariant({ referenced_prop_ids: [...refIds, pid] });
+                            }}
+                            className="ui-select py-0 px-1.5 text-[10.5px] max-w-[165px]"
+                          >
+                            <option value="">+ 关联穿戴/手持物品...</option>
+                            {addableProps.map((pr) => (
+                              <option key={pr.asset_id} value={pr.asset_id}>
+                                {pr.name}（{pr.asset_id}）
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         ))}

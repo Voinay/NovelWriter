@@ -105,6 +105,13 @@ export interface CharacterVoiceEntry {
     mime_type: string;
     size_bytes?: number;
   } | null;
+  singing_reference_audio?: {
+    file_name: string;
+    rel_path: string;
+    mime_type: string;
+    size_bytes?: number;
+    duration_sec?: number;
+  } | null;
   voice_samples?: {
     primary_timbre?: VoiceEmotionClip;
     emotion_clips?: VoiceEmotionClip[];
@@ -125,11 +132,19 @@ export interface CharacterSheet {
   aliases?: string[];
   role?: string;
   is_object_speaker?: boolean;
+  /** 仅 `is_object_speaker === true` 时生效：将该固定器物角色锚定到指定场景母版。 */
+  anchored_scene_id?: string;
   appearance?: string;
   wardrobe_default?: string;
   aspect_ratio?: string;
   primary_sheet_prompt: string;
-  outfit_variants?: Array<{ variant_name: string; outfit_prompt: string }>;
+  outfit_variants?: Array<{
+    variant_name?: string;
+    label?: string;
+    outfit_prompt?: string;
+    wardrobe_desc?: string;
+    referenced_prop_ids?: string[];
+  }>;
   weapon_ids?: string[];
 }
 
@@ -139,6 +154,8 @@ export interface SceneStateVariant {
   time_of_day?: string;
   atmosphere?: string;
   state_prompt: string;
+  /** 本状态变体额外引入的道具 asset_id 列表（导出「同景变化」时自动 @ 链接）。 */
+  referenced_prop_ids?: string[];
 }
 
 /** 16:9 四宫格场景与 180° 反打锚点卡（支持同场景多状态变化）。 */
@@ -154,16 +171,27 @@ export interface SceneSheet {
   aspect_ratio?: string;
 }
 
-/** 道具与武器设定卡（含 `#808080` 中性灰开关与厘米尺寸参照）。 */
+/** 同道具多状态变化（如未出鞘/激活发光/破损/升级形态，共享母道具主体造型与尺寸）。 */
+export interface PropStateVariant {
+  variant_name: string;
+  condition?: string;
+  state_prompt: string;
+}
+
+/** 道具与武器设定卡（含 `#808080` 中性灰开关、厘米尺寸参照与多状态变化）。 */
 export interface PropSheet {
   asset_id: string;
   name: string;
   is_weapon?: boolean;
+  /** 道具空间属性：`portable`（随身便携，不进场景母版）或 `scene_fixture`（大型固定布景，可锚定场景）。 */
+  placement?: "portable" | "scene_fixture";
+  anchored_scene_id?: string;
   owner_name?: string;
   neutral_gray_808080_required?: boolean;
   scale_cm_note?: string;
   description?: string;
   image_generation_prompt: string;
+  state_variants?: PropStateVariant[];
   aspect_ratio?: string;
 }
 
@@ -187,6 +215,7 @@ export interface ScriptCompileConfig {
   noSubNoBgmLock: boolean;
   silenceLock: boolean;
   dialogueMode?: "audio_video_sync" | "silent_post_dub" | string;
+  targetVideoModel?: "minimax_h3" | "seedance_2_0" | "seedance_2_5" | string;
 }
 
 /** 单条后期独立 BGM 卡点建议（预计秒数 + 对应镜头台词双锚点）。 */
@@ -230,6 +259,7 @@ export interface DramaEpisode {
   target_duration_sec?: number;
   aspect_ratio?: string;
   dialogue_mode?: "audio_video_sync" | "silent_post_dub" | string;
+  target_video_model?: string;
   episode_outline: string;
   episode_script: string;
   script_fingerprint?: string;

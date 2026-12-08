@@ -56,8 +56,8 @@ export const AssetsStudioPanel: React.FC = () => {
             </h1>
             <p className="m-0 mt-1 text-xs text-[var(--studio-text-secondary)]">
               {t(
-                "全部视觉提示词、#808080 灰底尺寸、多语种自建音色库、参考声纹与主题曲歌词均可在此微调保存。",
-                "Edit character sheets, #808080 atomic props, multilingual custom voices, and BGM packs.",
+                "全部视觉提示词、场景绑定陈设、道具尺寸、多语种自建音色库、参考声纹与主题曲歌词均可在此微调保存。",
+                "Edit character sheets, scene anchors, atomic props, multilingual custom voices, and BGM packs.",
               )}
             </p>
           </div>
@@ -115,7 +115,7 @@ export const AssetsStudioPanel: React.FC = () => {
           </button>
           <button type="button" role="tab" aria-selected={tab === "scenes_props"} onClick={() => setTab("scenes_props")} className="ui-tab">
             <Clapperboard className="w-3.5 h-3.5" />
-            <span>{t(`场景与 #808080 道具 (${spCount})`, `Scenes & Props (${spCount})`)}</span>
+            <span>{t(`场景与道具 (${spCount})`, `Scenes & Props (${spCount})`)}</span>
           </button>
           <button type="button" role="tab" aria-selected={tab === "voices"} onClick={() => setTab("voices")} className="ui-tab">
             <Mic className="w-3.5 h-3.5" />

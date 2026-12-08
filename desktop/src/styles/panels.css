@@ -21,6 +21,8 @@
 }
 
 .studio-header {
+  position: relative;
+  z-index: 30;
   height: 54px;
   border-bottom: 1px solid var(--studio-border);
   background-color: var(--studio-surface);

@@ -11,6 +11,7 @@ export function useKeyboardShortcuts(): void {
   const bibleDrawerOpen = useStudioStore((s) => s.bibleDrawerOpen);
   const setBibleDrawerOpen = useStudioStore((s) => s.setBibleDrawerOpen);
   const setSettingsModalOpen = useStudioStore((s) => s.setSettingsModalOpen);
+  const setSkillsModalOpen = useStudioStore((s) => s.setSkillsModalOpen);
   const setForkModalOpen = useStudioStore((s) => s.setForkModalOpen);
 
   useEffect(() => {
@@ -18,6 +19,7 @@ export function useKeyboardShortcuts(): void {
       if (ev.key === "Escape") {
         setBibleDrawerOpen(false);
         setSettingsModalOpen(false);
+        setSkillsModalOpen(false);
         setForkModalOpen(false);
         return;
       }
@@ -40,6 +42,9 @@ export function useKeyboardShortcuts(): void {
           setActiveStage("audiobook");
         } else if (ev.key === "6") {
           ev.preventDefault();
+          setActiveStage("board");
+        } else if (ev.key === "7") {
+          ev.preventDefault();
           setActiveStage("export");
         } else if (ev.key.toLowerCase() === "b") {
           ev.preventDefault();
@@ -50,5 +55,5 @@ export function useKeyboardShortcuts(): void {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [bibleDrawerOpen, setActiveStage, setBibleDrawerOpen, setForkModalOpen, setSettingsModalOpen]);
+  }, [bibleDrawerOpen, setActiveStage, setBibleDrawerOpen, setForkModalOpen, setSettingsModalOpen, setSkillsModalOpen]);
 }

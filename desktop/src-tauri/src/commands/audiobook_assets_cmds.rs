@@ -122,6 +122,59 @@ pub fn save_projects_dir_cmd(
     }))
 }
 
+/// 保存用户自定义的 AI Canvas 桌面应用路径（留空则恢复自动检测 `/Applications/AI Canvas.app`）。
+#[tauri::command]
+pub fn save_ai_canvas_app_path_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    ai_canvas_app_path: String,
+) -> IpcResponse<MaskedSettingsView> {
+    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
+        let root = state.root();
+        let clean = ai_canvas_app_path.trim();
+        if !clean.is_empty() {
+            let expanded = if let Some(stripped) = clean.strip_prefix("~/") {
+                std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(stripped))
+                    .unwrap_or_else(|| std::path::PathBuf::from(clean))
+            } else {
+                std::path::PathBuf::from(clean)
+            };
+            if !expanded.exists() {
+                return Err(AppError::not_found(format!(
+                    "所填 AI Canvas 路径不存在：{}（请指向 .app 或可执行文件）",
+                    expanded.display()
+                )));
+            }
+        }
+        let settings_file = root.join(SECRET_SETTINGS_FILE);
+        let mut obj: Map<String, Value> = fs::read_to_string(&settings_file)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+
+        if clean.is_empty() {
+            obj.remove("aiCanvasAppPath");
+        } else {
+            obj.insert("aiCanvasAppPath".to_string(), Value::String(clean.to_string()));
+        }
+
+        let serialized = serde_json::to_string_pretty(&Value::Object(obj))
+            .map_err(|e| AppError::io(format!("序列化设置失败: {e}")))?;
+        let tmp = settings_file.with_extension("json.tmp");
+        fs::write(&tmp, serialized.as_bytes())
+            .map_err(|e| AppError::io(format!("写入设置暂存失败: {e}")))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        }
+        fs::rename(&tmp, &settings_file)
+            .map_err(|e| AppError::io(format!("保存 AI Canvas 路径设置失败: {e}")))?;
+        Ok(read_masked_settings(&root))
+    }))
+}
+
 /// 即时试听本地音效库中的某一条物理音效（0 成本直接返回音频 Data URI）。
 #[tauri::command]
 pub fn preview_audiobook_sfx_cmd(

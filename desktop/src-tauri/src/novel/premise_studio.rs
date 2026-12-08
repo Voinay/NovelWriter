@@ -13,6 +13,7 @@ use tauri::AppHandle;
 use crate::novel::detail::{get_project_detail, ProjectDetail};
 use crate::novel::llm::{emit_progress, LLMClient};
 use crate::novel::presets::{load_creation_profile, CreationProfile};
+use crate::novel::skills_store::build_active_skills_prompt_block;
 use crate::novel::storage::{
     atomic_write_json, atomic_write_text, init_project_dir, list_chapter_numbers, read_json_opt,
     utc_now_iso,
@@ -240,6 +241,7 @@ pub async fn diagnose_premise_cards(
     let jobs = sample_fresh_seeds(&jobs_pool, &used_jobs.iter().cloned().collect(), 4, batch_no);
     let teeth = sample_fresh_seeds(&teeth_pool, &used_teeth.iter().cloned().collect(), 4, batch_no);
     let tone_contract = build_tone_and_payoff_contract(&eff_flavors, &effective_input);
+    let skills_block = build_active_skills_prompt_block(workspace_root, &proj_dir, &["premise"], &[]);
 
     let q_hint = match quadrant {
         "Q2_CLICHE_MUTATE" => "用户给的是传统大基数套路，绝不贬低其爽感母核！卡A做原味防踩坑精修；卡B做【80%保核+20%黄金异化】；卡C做【底层世界观颠覆】。",
@@ -247,7 +249,7 @@ pub async fn diagnose_premise_cards(
         _ => "用户给的是极泛方向/爽感配方，请用完全不同的机制造出 3 个梯度鲜明的爆款候选！",
     };
     let sys = format!(
-        "你是白金总编兼剧集策划「高概念设定工坊总监」。当前象限：{quadrant}。\n{q_hint}\n{tone_contract}\n\
+        "你是白金总编兼剧集策划「高概念设定工坊总监」。当前象限：{quadrant}。\n{q_hint}\n{tone_contract}{skills_block}\n\
 每张卡必须咬死四齿轮模型（贴合用户设定身份的接地气日常细节+带牙齿死角的规则+不断粮单元引擎+前3章禁说破的冰山底牌），且 `opening_150_scene_slice` **必须直接发生在第 1 章主冲突现场**（严禁拍 MV 式校外/无关过场）。\n\
 种子本土化铁律：参考种子职业={:?}/{:?} 与规则牙齿={:?}/{:?}，**若种子与用户明确指定的身份/场景冲突（如大学生/校园），必须自然改造成贴合该身份的日常兼职/校内场景，严禁硬焊违和职业**；禁碰黑名单：{}。\n\
 严格输出单个 JSON Object：{{\"detected_emotional_core\": str, \"friendly_opening_note\": str, \"cards\": [{{\"tier\": \"A_STEADY\"|\"B_GOLDEN_MUTATION\"|\"C_BREAKTHROUGH\", \"tier_label\": str, \"recommended\": bool, \"working_title\": str, \"engine_dna\": \"COMEDY_MISUNDERSTANDING_GROWTH\"|\"SLICE_COMEDY_RULE\"|\"SPECTACLE_ACTION\"|\"MYSTERY_RULE_HORROR\"|\"EMOTION_COUNTERATTACK\", \"one_line_irony\": str, \"protagonist_job_and_plight\": str, \"rule_teeth_and_loophole\": str, \"iceberg_secret_do_not_dump_early\": str, \"opening_150_scene_slice\": str, \"future_3_distinct_cases\": [str, str, str]}}]}}",

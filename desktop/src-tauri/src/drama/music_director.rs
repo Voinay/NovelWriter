@@ -49,7 +49,7 @@ pub async fn compile_music_pack(
 1. `musical_dna`: `lead_instruments`（3件标志乐器）、`key_and_mode`、`default_bpm`、`mixing_notes`；\n\
 2. `pure_instrumental_beds`: 纯音乐循环底床（避开人声中频）；\n\
 3. `episode_scene_cues`: 覆盖前 {episode_count} 集的情景卡点（含 `dialogue_ducking_db: -16` 与 `hard_mute_points` 反转静音点）；\n\
-4. `character_vocal_songs`: 绑定主角声线特征的 `[Verse]/[Chorus]` 原创角色主题曲。\n\
+4. `character_vocal_songs`: 绑定主角声线特征的原创角色主题曲；`lyrics` 严格只用英文方括号结构标签（`[Intro]`、`[Verse]`、`[Pre-Chorus]`、`[Chorus]`、`[Bridge]`、`[Instrumental]`、`[Outro]`），**严禁在歌词中写中文圆括号演奏提示如 `（口簧琴渐弱）`（Suno 与 ACE-Step 都会把圆括号内容当作伴唱直接唱出来！）**，乐器变化请全写在 `style`/`prompt` 里。\n\
 严格输出单个 JSON Object：\n\
 {{\n\
   \"selected_direction_id\": \"A\",\n\

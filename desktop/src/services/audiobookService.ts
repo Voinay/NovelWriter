@@ -180,6 +180,10 @@ export function saveProjectsDir(projectsDir: string) {
   return callIpc<MaskedSettingsView>("save_projects_dir_cmd", { projectsDir });
 }
 
+export function saveAiCanvasAppPath(aiCanvasAppPath: string) {
+  return callIpc<MaskedSettingsView>("save_ai_canvas_app_path_cmd", { aiCanvasAppPath });
+}
+
 export function previewAudiobookSfx(sfxName: string) {
   return callIpc<string>("preview_audiobook_sfx_cmd", { sfxName });
 }

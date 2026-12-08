@@ -182,6 +182,9 @@ pub fn build_routed_http_client(
         let proxy = reqwest::Proxy::all(&p)
             .map_err(|e| AppError::invalid(format!("全局代理地址 '{p}' 格式无效: {e}")))?;
         builder = builder.proxy(proxy);
+    } else {
+        // 显式关闭系统/环境变量代理，防止 localhost/127.0.0.1 或国内直连被系统代理劫持报 Direct IP access is not allowed
+        builder = builder.no_proxy();
     }
     if let Ok(ca_path) = env::var("SSL_CERT_FILE").or_else(|_| env::var("CURL_CA_BUNDLE")) {
         if let Ok(raw) = fs::read_to_string(ca_path.trim()) {

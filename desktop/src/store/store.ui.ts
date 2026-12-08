@@ -52,6 +52,7 @@ export interface UISlice {
   bibleDrawerOpen: boolean;
   bibleUpdatedHint: boolean;
   settingsModalOpen: boolean;
+  skillsModalOpen: boolean;
   forkModalOpen: boolean;
   setActiveStage: (stage: StudioStage) => void;
   setAssetsTab: (tab: AssetsSubTab) => void;
@@ -67,6 +68,7 @@ export interface UISlice {
   setBibleDrawerOpen: (open: boolean) => void;
   setBibleUpdatedHint: (dirty: boolean) => void;
   setSettingsModalOpen: (open: boolean) => void;
+  setSkillsModalOpen: (open: boolean) => void;
   setForkModalOpen: (open: boolean) => void;
 }
 
@@ -82,6 +84,7 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set) => ({
   bibleDrawerOpen: false,
   bibleUpdatedHint: false,
   settingsModalOpen: false,
+  skillsModalOpen: false,
   forkModalOpen: false,
 
   setActiveStage: (activeStage) => set({ activeStage }),
@@ -144,5 +147,6 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set) => ({
   setBibleDrawerOpen: (bibleDrawerOpen) => set({ bibleDrawerOpen }),
   setBibleUpdatedHint: (bibleUpdatedHint) => set({ bibleUpdatedHint }),
   setSettingsModalOpen: (settingsModalOpen) => set({ settingsModalOpen }),
+  setSkillsModalOpen: (skillsModalOpen) => set({ skillsModalOpen }),
   setForkModalOpen: (forkModalOpen) => set({ forkModalOpen }),
 });

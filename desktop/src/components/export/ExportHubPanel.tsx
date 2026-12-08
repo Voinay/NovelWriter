@@ -14,6 +14,7 @@ import {
   FolderOutput,
   PackageCheck,
   RefreshCw,
+  Settings,
 } from "lucide-react";
 
 import { useI18n } from "../../i18n";
@@ -25,6 +26,8 @@ import type { AiCanvasExportOptions, GeneralExportOptions } from "../../types";
 
 export const ExportHubPanel: React.FC = () => {
   const activeDetail = useStudioStore((s) => s.activeDetail);
+  const settings = useStudioStore((s) => s.settings);
+  const setSettingsModalOpen = useStudioStore((s) => s.setSettingsModalOpen);
   const busyLabel = useStudioStore((s) => s.busyLabel);
   const lastGeneralReceipt = useStudioStore((s) => s.lastGeneralReceipt);
   const lastExportReceipt = useStudioStore((s) => s.lastExportReceipt);
@@ -278,9 +281,20 @@ export const ExportHubPanel: React.FC = () => {
               type="button"
               onClick={() => void handleLaunchAiCanvas()}
               className="ui-btn"
+              title={settings?.aiCanvasAppPath || "自动检测 /Applications/AI Canvas.app"}
             >
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{t("打开 AI Canvas", "Open AI Canvas")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsModalOpen(true)}
+              className="ui-btn ui-btn--ghost text-xs"
+              title="在「设置 → 全局代理与主网关」中自定义 AI Canvas 安装路径"
+            >
+              <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{settings?.aiCanvasAppPath ? t("已指定应用路径", "Custom App Path") : t("配置应用路径", "App Location")}</span>
             </button>
 
             {aicanvasPath && (

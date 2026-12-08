@@ -4,16 +4,20 @@
 //! 自动清理悬空 `@drama{...}` / `@{...}` 引用与本机时间戳字段，确保一键直接作为新结构项目导入。
 
 use regex::Regex;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{hash_map::Entry, HashMap, HashSet};
 
 use crate::drama::shotlist_compiler::sha256_hex;
 use crate::files::archive_assets::BuiltDramaAssets;
-use crate::files::archive_audiobook::{
-    build_illustrated_audiobook_canvas, build_variant_setup_nodes, AudiobookExportChapter,
-};
+use crate::files::archive_audiobook::{build_illustrated_audiobook_canvas, AudiobookExportChapter};
 use crate::files::archive_nodes::{build_episode_canvas, AiCanvasExportOptions};
+use crate::files::archive_ref_images::{
+    hydrate_setup_nodes_with_images, media_kind_for_path, rewrite_ref_images_for_v4,
+};
+use crate::files::archive_setup_canvas::{
+    build_full_asset_setup_canvas, collect_valid_voice_clips, sanitize_for_v4,
+};
 use crate::files::archive_v4_canonical::{build_exchange_bundle_v2, V4FileEntry};
 use crate::files::story_graph::{build_episode_roster_and_creative, build_valid_story_graph};
 use crate::response::{AppError, AppResult};
@@ -52,59 +56,6 @@ fn collect_valid_asset_ids(drama_lib: &Value) -> HashSet<String> {
     ids
 }
 
-/// 修复不存在的 `@drama{...}` 资产胶囊并转义游离 `@{`，保留业务实体自身的合法时间戳。
-fn sanitize_for_v4(val: &Value, valid_assets: &HashSet<String>, drama_re: &Regex) -> Value {
-    match val {
-        Value::String(s) => {
-            let fixed = drama_re.replace_all(s, |caps: &regex::Captures| {
-                let raw_id = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-                let base_id = raw_id.split('/').next().unwrap_or(raw_id);
-                let label = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-                if valid_assets.contains(base_id) {
-                    format!("@drama{{{base_id}:{label}}}")
-                } else {
-                    label.to_string()
-                }
-            });
-            Value::String(fixed.replace("@{", "＠{"))
-        }
-        Value::Array(arr) => {
-            Value::Array(arr.iter().map(|it| sanitize_for_v4(it, valid_assets, drama_re)).collect())
-        }
-        Value::Object(map) => {
-            let mut out = Map::new();
-            for (k, v) in map {
-                out.insert(k.clone(), sanitize_for_v4(v, valid_assets, drama_re));
-            }
-            Value::Object(out)
-        }
-        other => other.clone(),
-    }
-}
-
-/// 在第 1 集画布顶部附加全剧主角 `4:5` 定妆生图快捷区（绑定 `dramaAssetId`）。
-fn build_cast_setup_row_for_ep1(styled_assets: &Value) -> Vec<Value> {
-    let mut out = Vec::new();
-    if let Some(chars) = styled_assets.get("character_sheets").and_then(Value::as_array) {
-        for (idx, item) in chars.iter().take(10).enumerate() {
-            let id = item.get("asset_id").and_then(Value::as_str).unwrap_or("char-001");
-            let name = item.get("name").and_then(Value::as_str).unwrap_or("角色");
-            let prompt = item.get("primary_sheet_prompt").and_then(Value::as_str).unwrap_or("");
-            let ratio = item.get("aspect_ratio").and_then(Value::as_str).unwrap_or("4:5");
-            out.push(json!({
-                "id": format!("node-ep1-cast-setup-{:02}", idx + 1), "type": "ai-image",
-                "position": { "x": 80 + (idx as i32) * 360, "y": -480 },
-                "data": {
-                    "type": "ai-image", "displayId": 100 + (idx as u32), "label": format!("【角色定妆】{name}"),
-                    "role": "generator", "status": "idle", "dramaAssetId": id, "dramaAssetKind": "character",
-                    "aspectRatio": ratio, "imageSize": "2K", "prompt": prompt, "nodeWidth": 320, "nodeHeight": 400
-                }
-            }));
-        }
-    }
-    out
-}
-
 /// 构建完整通过 `readProjectArchiveV4` 校验的 `formatVersion: 4` 新结构归档包数据。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_v4_project_package(
@@ -114,6 +65,7 @@ pub(super) fn build_v4_project_package(
     styled: &Value,
     drama_pack: &Value,
     music_pack: Option<&Value>,
+    generated_music_files: &[(String, String, Vec<u8>)],
     audiobook_chapters: &[AudiobookExportChapter],
     built_assets: &BuiltDramaAssets,
     opts: &AiCanvasExportOptions,
@@ -124,7 +76,8 @@ pub(super) fn build_v4_project_package(
     let package_id = format!("pkg-{clean_slug}-{ts}");
     let drama_re = Regex::new(r"@drama\{([^:{}]+):([^}]*)\}").unwrap();
 
-    let mut clean_lib = sanitize_for_v4(&built_assets.drama_library, &HashSet::new(), &drama_re);
+    let empty_voices = HashMap::new();
+    let mut clean_lib = sanitize_for_v4(&built_assets.drama_library, &HashSet::new(), &empty_voices, &drama_re);
     // `drama_library.characters[*].voiceClips` 在 v4 快照内通过 `relativePath` 关联文件
     if let Some(chars) = clean_lib.get_mut("characters").and_then(Value::as_array_mut) {
         for ch in chars {
@@ -137,8 +90,10 @@ pub(super) fn build_v4_project_package(
             }
         }
     }
+    rewrite_ref_images_for_v4(&mut clean_lib, &built_assets.media_blobs);
     context.stabilize_asset_times(&mut clean_lib);
     let valid_assets = collect_valid_asset_ids(&clean_lib);
+    let valid_voices = collect_valid_voice_clips(&clean_lib);
 
     let mut asset_files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut v4_files: Vec<V4FileEntry> = Vec::new();
@@ -164,7 +119,14 @@ pub(super) fn build_v4_project_package(
     register_file("manuscripts/原文.txt", original_work.as_bytes().to_vec(), "txt", "file");
     for m in &built_assets.media_blobs {
         let ext = m.rel_media_path.rsplit('.').next().unwrap_or("mp3").to_lowercase();
-        register_file(&m.rel_media_path, m.bytes.clone(), &ext, "audio");
+        register_file(&m.rel_media_path, m.bytes.clone(), &ext, media_kind_for_path(&m.rel_media_path));
+    }
+
+    let mut music_rel_files: Vec<(String, String)> = Vec::new();
+    for (fname, rel_path, bytes) in generated_music_files {
+        let ext = fname.rsplit('.').next().unwrap_or("mp3").to_ascii_lowercase();
+        register_file(rel_path, bytes.clone(), &ext, "audio");
+        music_rel_files.push((fname.clone(), rel_path.clone()));
     }
 
     let raw_eps = drama_pack.get("episodes").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -174,6 +136,44 @@ pub(super) fn build_v4_project_package(
     let mut sg_ep_tuples = Vec::new();
     let mut combined_scripts = Vec::new();
 
+    // 0. 独立置顶「00 · 全剧资产定妆与音色总览」画布（含全量人物/换装 + 场景四视图/反打/变化 + 道具/变化 + 音色 + 成品 BGM）
+    let (mut setup_nodes, setup_edges, setup_text) = build_full_asset_setup_canvas(styled, &clean_lib, &music_rel_files);
+    hydrate_setup_nodes_with_images(&mut setup_nodes, &clean_lib);
+    context.stabilize_setup_canvas_layout(&mut setup_nodes);
+    if !setup_nodes.is_empty() {
+        let setup_ep_id = "ep-setup-000".to_string();
+        let setup_canvas_id = "canvas-setup-000".to_string();
+        let setup_fname = "SETUP_ASSETS.txt";
+        let rel_setup = format!("manuscripts/{setup_fname}");
+        register_file(&rel_setup, format!("{setup_text}\n").into_bytes(), "txt", "file");
+        let (setup_roster, setup_creative) = build_episode_roster_and_creative(
+            1, "全剧资产定妆与音色总览", "人物/换装 · 场景四视图/反打/变化 · 道具/变化 · 角色音色总览", &setup_text, 60, &clean_lib, context.content_time,
+        );
+        v4_episodes.push(json!({
+            "id": setup_ep_id, "projectId": series_id, "canvasId": setup_canvas_id,
+            "name": "00 · 全剧资产定妆与音色总览", "orderRank": 0,
+            "settingsPolicy": { "mode": "inherit", "overrides": {} }
+        }));
+        v4_canvases.push(json!({
+            "id": setup_canvas_id, "projectId": series_id, "episodeId": setup_ep_id,
+            "storageRootRef": "shared", "revisionScope": "project",
+            "nodes": sanitize_for_v4(&Value::Array(setup_nodes), &valid_assets, &valid_voices, &drama_re),
+            "edges": sanitize_for_v4(&Value::Array(setup_edges), &valid_assets, &valid_voices, &drama_re),
+            "groups": []
+        }));
+        v4_ep_contents.push(json!({
+            "episodeId": setup_ep_id,
+            "data": {
+                "storageRootRef": "shared",
+                "outline": "全剧人物定妆/换装、场景四视图/180°反打/状态变化、道具/状态变化与角色音色参考总览",
+                "script": sanitize_for_v4(&json!(setup_text), &valid_assets, &valid_voices, &drama_re),
+                "scriptFile": { "fileName": setup_fname, "relativePath": rel_setup, "digest": sha256_hex(&format!("{setup_text}\n")), "sourceName": setup_fname },
+                "creative": sanitize_for_v4(&setup_creative, &valid_assets, &valid_voices, &drama_re),
+                "assetRoster": sanitize_for_v4(&setup_roster, &valid_assets, &valid_voices, &drama_re)
+            }
+        }));
+    }
+
     for (idx, ep) in raw_eps.iter().enumerate() {
         let ep_num = ep.get("episode_num").and_then(Value::as_u64).unwrap_or((idx + 1) as u64) as u32;
         let ep_id = format!("ep-{ep_num:03}");
@@ -181,7 +181,7 @@ pub(super) fn build_v4_project_package(
         let ep_title = ep.get("title").and_then(Value::as_str).unwrap_or("分集").to_string();
         let ep_outline = ep.get("episode_outline").and_then(Value::as_str).unwrap_or("").to_string();
         let raw_script = ep.get("episode_script").and_then(Value::as_str).unwrap_or("").trim();
-        let script = sanitize_for_v4(&json!(raw_script), &valid_assets, &drama_re)
+        let script = sanitize_for_v4(&json!(raw_script), &valid_assets, &valid_voices, &drama_re)
             .as_str()
             .unwrap_or(raw_script)
             .to_string();
@@ -197,23 +197,26 @@ pub(super) fn build_v4_project_package(
         let (raw_roster, creative) = build_episode_roster_and_creative(
             ep_num, &ep_title, &ep_outline, &script, target_dur, &clean_lib, context.content_time,
         );
-        let roster = sanitize_for_v4(&raw_roster, &valid_assets, &drama_re);
-        let (mut ep_nodes, ep_edges) = build_episode_canvas(ep, &ep_id, music_pack, ep_num, opts);
-        if idx == 0 {
-            let mut setup_nodes = build_cast_setup_row_for_ep1(styled);
-            setup_nodes.extend(build_variant_setup_nodes(styled));
-            setup_nodes.extend(ep_nodes);
-            ep_nodes = setup_nodes;
+        let roster = sanitize_for_v4(&raw_roster, &valid_assets, &valid_voices, &drama_re);
+        let (mut ep_nodes, ep_edges, ep_groups) = build_episode_canvas(ep, &ep_id, music_pack, &clean_lib, styled, ep_num, opts);
+        if ep_id == "ep-001" {
+            let mut legacy_nodes = context.preserved_legacy_ep1_nodes();
+            if !legacy_nodes.is_empty() {
+                legacy_nodes.extend(ep_nodes);
+                ep_nodes = legacy_nodes;
+            }
         }
-        let clean_nodes = sanitize_for_v4(&Value::Array(ep_nodes), &valid_assets, &drama_re);
-        let clean_edges = sanitize_for_v4(&Value::Array(ep_edges), &valid_assets, &drama_re);
+        let clean_nodes = sanitize_for_v4(&Value::Array(ep_nodes), &valid_assets, &valid_voices, &drama_re);
+        let clean_edges = sanitize_for_v4(&Value::Array(ep_edges), &valid_assets, &valid_voices, &drama_re);
+        let clean_groups = sanitize_for_v4(&Value::Array(ep_groups), &valid_assets, &valid_voices, &drama_re);
 
+        let order_rank = v4_episodes.len();
         v4_episodes.push(json!({
             "id": ep_id,
             "projectId": series_id,
             "canvasId": canvas_id,
             "name": format!("第{ep_num}集 {ep_title}"),
-            "orderRank": idx,
+            "orderRank": order_rank,
             "displayNo": ep_num,
             "settingsPolicy": { "mode": "inherit", "overrides": {} }
         }));
@@ -225,21 +228,21 @@ pub(super) fn build_v4_project_package(
             "revisionScope": "project",
             "nodes": clean_nodes,
             "edges": clean_edges,
-            "groups": []
+            "groups": clean_groups
         }));
         v4_ep_contents.push(json!({
             "episodeId": ep_id,
             "data": {
                 "storageRootRef": "shared",
-                "outline": sanitize_for_v4(&json!(ep_outline), &valid_assets, &drama_re),
-                "script": sanitize_for_v4(&json!(script), &valid_assets, &drama_re),
+                "outline": sanitize_for_v4(&json!(ep_outline), &valid_assets, &valid_voices, &drama_re),
+                "script": sanitize_for_v4(&json!(script), &valid_assets, &valid_voices, &drama_re),
                 "scriptFile": {
                     "fileName": ep_fname,
                     "relativePath": rel_script,
                     "digest": ep_digest,
                     "sourceName": ep_fname
                 },
-                "creative": sanitize_for_v4(&creative, &valid_assets, &drama_re),
+                "creative": sanitize_for_v4(&creative, &valid_assets, &valid_voices, &drama_re),
                 "assetRoster": roster
             }
         }));
@@ -247,14 +250,14 @@ pub(super) fn build_v4_project_package(
     }
 
     // 方案 A：附带「带图有声读物」画布（共享完全一致的角色、场景与声纹资产，并内嵌成品 MP3）
-    for ab in audiobook_chapters {
+    for (ab_idx, ab) in audiobook_chapters.iter().enumerate() {
         if let (Some(rel), Some(bytes)) = (ab.audio_rel_path.as_deref(), ab.audio_bytes.as_ref()) {
             register_file(rel, bytes.clone(), "mp3", "audio");
         }
         let ep_id = format!("ep-ab-{:03}", ab.chapter_num);
         let canvas_id = format!("canvas-ep-ab-{:03}", ab.chapter_num);
         let order_rank = v4_episodes.len();
-        let display_no = (order_rank + 1) as u32;
+        let display_no = (raw_eps.len() + ab_idx + 1) as u32;
         let (ab_nodes, ab_edges, ab_text) = build_illustrated_audiobook_canvas(ab, &clean_lib, &ep_id, opts);
         let ab_fname = format!("AB_CH{:03}.txt", ab.chapter_num);
         let rel_script = format!("manuscripts/{ab_fname}");
@@ -271,8 +274,8 @@ pub(super) fn build_v4_project_package(
         v4_canvases.push(json!({
             "id": canvas_id, "projectId": series_id, "episodeId": ep_id,
             "storageRootRef": "shared", "revisionScope": "project",
-            "nodes": sanitize_for_v4(&Value::Array(ab_nodes), &valid_assets, &drama_re),
-            "edges": sanitize_for_v4(&Value::Array(ab_edges), &valid_assets, &drama_re),
+            "nodes": sanitize_for_v4(&Value::Array(ab_nodes), &valid_assets, &valid_voices, &drama_re),
+            "edges": sanitize_for_v4(&Value::Array(ab_edges), &valid_assets, &valid_voices, &drama_re),
             "groups": []
         }));
         v4_ep_contents.push(json!({
@@ -280,10 +283,10 @@ pub(super) fn build_v4_project_package(
             "data": {
                 "storageRootRef": "shared",
                 "outline": "带图有声读物（与短剧共享角色造型、场景锚点与音色参考）",
-                "script": sanitize_for_v4(&json!(ab_text), &valid_assets, &drama_re),
+                "script": sanitize_for_v4(&json!(ab_text), &valid_assets, &valid_voices, &drama_re),
                 "scriptFile": { "fileName": ab_fname, "relativePath": rel_script, "digest": sha256_hex(&format!("{ab_text}\n")), "sourceName": ab_fname },
-                "creative": sanitize_for_v4(&creative, &valid_assets, &drama_re),
-                "assetRoster": sanitize_for_v4(&raw_roster, &valid_assets, &drama_re)
+                "creative": sanitize_for_v4(&creative, &valid_assets, &valid_voices, &drama_re),
+                "assetRoster": sanitize_for_v4(&raw_roster, &valid_assets, &valid_voices, &drama_re)
             }
         }));
     }
@@ -308,7 +311,7 @@ pub(super) fn build_v4_project_package(
             "projectId": series_id,
             "data": {
                 "originalWork": { "fileName": "原文.txt", "relativePath": "manuscripts/原文.txt", "addedAt": context.content_time },
-                "script": sanitize_for_v4(&json!(combined_scripts.join("\n\n====================\n\n")), &valid_assets, &drama_re),
+                "script": sanitize_for_v4(&json!(combined_scripts.join("\n\n====================\n\n")), &valid_assets, &valid_voices, &drama_re),
                 "storyGraph": story_graph, "dramaAssets": clean_lib
             }
         },

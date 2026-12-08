@@ -105,6 +105,7 @@ pub fn normalize_styled_assets(
                     "scale_cm_note": "约成年人手掌可握尺寸（约15~20cm）",
                     "description": desc,
                     "image_generation_prompt": format!("1:1道具设定图，#808080中性灰背景，{name}，{desc}"),
+                    "state_variants": [],
                     "aspect_ratio": "1:1"
                 })
             })
@@ -170,6 +171,7 @@ pub fn normalize_styled_assets(
                     "scale_cm_note": p.get("scale_cm_note").and_then(Value::as_str).unwrap_or(""),
                     "description": p.get("description").and_then(Value::as_str).unwrap_or(""),
                     "image_generation_prompt": p.get("image_generation_prompt").or_else(|| p.get("prompt")).and_then(Value::as_str).unwrap_or(""),
+                    "state_variants": p.get("state_variants").cloned().unwrap_or_else(|| json!([])),
                     "aspect_ratio": "1:1"
                 })
             }).collect();
@@ -186,6 +188,9 @@ pub fn normalize_styled_assets(
 
     if let Some(props) = doc.get_mut("prop_sheets").and_then(Value::as_array_mut) {
         for p in props.iter_mut() {
+            if p.get("state_variants").is_none() {
+                p["state_variants"] = json!([]);
+            }
             let raw_name = p.get("name").and_then(Value::as_str).unwrap_or("").to_string();
             let (clean_nm, parsed_desc) = clean_python_dict_string(&raw_name);
             if clean_nm != raw_name {

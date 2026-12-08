@@ -261,8 +261,11 @@ pub fn reveal_export_cmd(
 
 /// 一键拉起或切到前台本机已安装的 AI Canvas 桌面应用。
 #[tauri::command]
-pub fn launch_ai_canvas_cmd(window: WebviewWindow) -> IpcResponse<String> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| launch_ai_canvas_app()))
+pub fn launch_ai_canvas_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+) -> IpcResponse<String> {
+    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| launch_ai_canvas_app(&state.root())))
 }
 
 /// 运行专职「单章场记与资产账本 Agent」逐章补全人物、换装、独立道具与剧情简要。

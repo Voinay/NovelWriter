@@ -234,6 +234,50 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
+.ui-tip {
+  position: relative;
+}
+
+.ui-tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-2px);
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  background-color: var(--studio-text);
+  color: var(--studio-surface);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 60;
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+
+.ui-tip:hover::after,
+.ui-tip:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+.ui-tip--end::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-2px);
+}
+
+.ui-tip--end:hover::after,
+.ui-tip--end:focus-visible::after {
+  transform: translateY(0);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ui-btn,
   .ui-card--interactive,

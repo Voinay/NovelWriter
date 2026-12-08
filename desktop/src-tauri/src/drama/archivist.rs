@@ -13,6 +13,7 @@ use tauri::AppHandle;
 
 use crate::drama::asset_stylist::{
     build_character_card, build_prop_card, build_scene_card, default_visual_style,
+    merge_scene_and_prop_variants, resolve_scene_anchor_id,
 };
 use crate::drama::normalizer::{normalize_styled_assets, normalize_voice_cast};
 use crate::novel::chapter_index::upsert_chapter_synopsis_record;
@@ -20,6 +21,7 @@ use crate::novel::detail::{get_project_detail, ProjectDetail};
 use crate::novel::languages::default_voice_tag_for_lang;
 use crate::novel::llm::{emit_progress, LLMClient};
 use crate::novel::presets::load_creation_profile;
+use crate::novel::skills_store::build_active_skills_prompt_block;
 use crate::novel::storage::{
     atomic_write_json, collect_chapter_titles, list_chapter_numbers, read_json_opt, utc_now_iso,
 };
@@ -126,14 +128,15 @@ pub async fn sync_single_chapter_archivist(
 
     let roster = build_compact_roster(&styled);
     let default_lang_tag = default_voice_tag_for_lang(&profile.content_language);
+    let skills_block = build_active_skills_prompt_block(&client.workspace_root, proj_dir, &["assets"], &[]);
     let sys = format!(
-        "你是影视剧组专职「单章场记与连续性资产督导（Chapter Archivist Agent）」。当前作品创作语种代码为 `{}`（角色默认配音语种参考：`{default_lang_tag}`）。\n\
+        "你是影视剧组专职「单章场记与连续性资产督导（Chapter Archivist Agent）」。当前作品创作语种代码为 `{}`（角色默认配音语种参考：`{default_lang_tag}`）。{skills_block}\n\
 请完整阅读本章正文，对照《已有资产花名册》，输出本章《增量资产变更单与出场账本》：\n\
 【硬性铁律】：\n\
 1. 识别别名防重：若本章人物是花名册已有角色的外号/本名，严禁重复建新角色，归入已有角色并在 `aliases` 补充；\n\
 2. 零遗漏角色：本章新出场的有名人物、关键配角或开口植物器物角色（设 `is_object_speaker: true`）全部收入 `new_characters`，标注口音语种 `language_or_dialect`（默认 `{default_lang_tag}`）；其 `voice_design_prompt` 必须是 20~42 字自然选角句（如“一位声音清脆明亮的年轻女性，使用标准普通话，语速轻快，语气亲切自然。”），严禁写否定词、棚录术语、外貌材质、剧情梗或引号台词；\n\
-3. 换装追踪：若已有角色在本章换了新服饰，写入 `character_outfit_updates`；\n\
-4. 原子化单件道具：每件关键实物道具/法器/载具必须单独列一条 `new_props`（严禁把多件物品合并成一条！）；\n\
+3. 换装与状态变化追踪：若已有角色换新服饰写入 `character_outfit_updates`；若已有场景发生搬空/布防/破坏/昼夜/天气变化写入 `scene_state_updates`（基于母场景做减法或局部改陈设）；若已有道具发生破损/激活发光/出鞘/升级形态变化写入 `prop_state_updates`；\n\
+4. 原子化单件道具与空间锚定：每件关键实物道具/法器/载具单独列一条 `new_props`（严禁合并）；便携/手持道具 `placement` 必须为 `\"portable\"` 且 `anchored_scene_name` 留空，仅固定在某场景的大型陈设（如停放载具/祭坛/休眠舱）设 `\"scene_fixture\"` 并填 `anchored_scene_name`；固定在房间内的器物角色（`is_object_speaker: true`）同样填 `anchored_scene_name`，活人/动物必须留空；\n\
 5. 用与本章正文一致的语言提炼 2～3 句话 `synopsis`（本章剧情简要）与 1 句话 `hook_note`（章末悬念钩子）。\n\
 严格输出单个 JSON Object：\n\
 {{\n\
@@ -143,7 +146,7 @@ pub async fn sync_single_chapter_archivist(
   \"present_scene_names\": [str],\n\
   \"present_prop_names\": [str],\n\
   \"new_characters\": [\n\
-    {{\"name\": str, \"aliases\": [str], \"role\": str, \"gender_age\": str, \"is_object_speaker\": false, \"language_or_dialect\": str, \"voice_design_prompt\": str, \"appearance\": str, \"wardrobe_default\": str, \"audition_line\": str}}\n\
+    {{\"name\": str, \"aliases\": [str], \"role\": str, \"gender_age\": str, \"is_object_speaker\": false, \"anchored_scene_name\": \"\", \"language_or_dialect\": str, \"voice_design_prompt\": str, \"appearance\": str, \"wardrobe_default\": str, \"audition_line\": str}}\n\
   ],\n\
   \"character_outfit_updates\": [\n\
     {{\"name\": str, \"variant_name\": str, \"outfit_prompt\": str}}\n\
@@ -151,8 +154,14 @@ pub async fn sync_single_chapter_archivist(
   \"new_scenes\": [\n\
     {{\"name\": str, \"place_type\": \"内景|外景\", \"time_of_day\": str, \"spatial_notes\": str}}\n\
   ],\n\
+  \"scene_state_updates\": [\n\
+    {{\"name\": str, \"variant_name\": str, \"time_of_day\": str, \"state_prompt\": str}}\n\
+  ],\n\
   \"new_props\": [\n\
-    {{\"name\": str, \"is_weapon\": bool, \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}\n\
+    {{\"name\": str, \"is_weapon\": bool, \"placement\": \"portable|scene_fixture\", \"anchored_scene_name\": \"\", \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}\n\
+  ],\n\
+  \"prop_state_updates\": [\n\
+    {{\"name\": str, \"variant_name\": str, \"condition\": str, \"state_prompt\": str}}\n\
   ]\n\
 }}",
         profile.content_language
@@ -171,25 +180,36 @@ pub async fn sync_single_chapter_archivist(
         let _ = upsert_chapter_synopsis_record(proj_dir, chapter_num, syn, hk);
     }
 
-    // 1. 增量合并新增角色与换装
+    // 1. 先合并新增场景，便于后续器物角色与大件布景解析 `anchored_scene_id`
+    let mut scene_arr = styled.get("scene_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(new_scenes) = delta.get("new_scenes").and_then(Value::as_array) {
+        for ns in new_scenes {
+            let nm = ns.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            if !nm.is_empty() && !scene_arr.iter().any(|s| names_match(s.get("name").and_then(Value::as_str).unwrap_or(""), &[], nm)) {
+                let sid = next_asset_id("scene", &scene_arr);
+                scene_arr.push(build_scene_card(&sid, ns, &v_style));
+            }
+        }
+    }
+
+    // 2. 增量合并新增角色与换装
     let mut char_arr = styled.get("character_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut new_voice_seeds = Vec::new();
     if let Some(new_chars) = delta.get("new_characters").and_then(Value::as_array) {
         for nc in new_chars {
             let nm = nc.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            if nm.is_empty() {
-                continue;
-            }
+            if nm.is_empty() { continue; }
             let matched = char_arr.iter_mut().find(|existing| {
                 let ex_nm = existing.get("name").and_then(Value::as_str).unwrap_or("");
                 let ex_al: Vec<String> = existing.get("aliases").and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
-                    .unwrap_or_default();
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
                 names_match(ex_nm, &ex_al, nm)
             });
             if matched.is_none() {
                 let cid = next_asset_id("char", &char_arr);
-                char_arr.push(build_character_card(&cid, nc, &v_style));
+                let mut item = nc.clone();
+                if let Some(sid) = resolve_scene_anchor_id(&scene_arr, &item) { item["anchored_scene_id"] = json!(sid); }
+                char_arr.push(build_character_card(&cid, &item, &v_style));
                 new_voice_seeds.push((cid, nc.clone()));
             }
         }
@@ -199,14 +219,11 @@ pub async fn sync_single_chapter_archivist(
             let target_nm = up.get("name").and_then(Value::as_str).unwrap_or("").trim();
             let v_name = up.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
             let v_prompt = up.get("outfit_prompt").and_then(Value::as_str).unwrap_or("").trim();
-            if target_nm.is_empty() || v_name.is_empty() || v_prompt.is_empty() {
-                continue;
-            }
+            if target_nm.is_empty() || v_name.is_empty() || v_prompt.is_empty() { continue; }
             if let Some(ch) = char_arr.iter_mut().find(|c| {
                 let ex_nm = c.get("name").and_then(Value::as_str).unwrap_or("");
                 let ex_al: Vec<String> = c.get("aliases").and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
-                    .unwrap_or_default();
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
                 names_match(ex_nm, &ex_al, target_nm)
             }) {
                 let mut vars = ch.get("outfit_variants").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -214,18 +231,6 @@ pub async fn sync_single_chapter_archivist(
                     vars.push(json!({ "variant_name": v_name, "outfit_prompt": v_prompt }));
                     ch["outfit_variants"] = json!(vars);
                 }
-            }
-        }
-    }
-
-    // 2. 增量合并场景
-    let mut scene_arr = styled.get("scene_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
-    if let Some(new_scenes) = delta.get("new_scenes").and_then(Value::as_array) {
-        for ns in new_scenes {
-            let nm = ns.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            if !nm.is_empty() && !scene_arr.iter().any(|s| names_match(s.get("name").and_then(Value::as_str).unwrap_or(""), &[], nm)) {
-                let sid = next_asset_id("scene", &scene_arr);
-                scene_arr.push(build_scene_card(&sid, ns, &v_style));
             }
         }
     }
@@ -240,12 +245,14 @@ pub async fn sync_single_chapter_archivist(
                     let pid = next_asset_id("prop", &prop_arr);
                     let mut single = np.clone();
                     single["name"] = json!(sub_nm);
+                    if let Some(sid) = resolve_scene_anchor_id(&scene_arr, &single) { single["anchored_scene_id"] = json!(sid); }
                     prop_arr.push(build_prop_card(&pid, &single, &v_style));
                 }
             }
         }
     }
 
+    merge_scene_and_prop_variants(&mut scene_arr, &mut prop_arr, &delta);
     styled["from_bible_seed"] = json!(false);
     styled["updated_at"] = json!(utc_now_iso());
     styled["character_sheets"] = json!(char_arr);

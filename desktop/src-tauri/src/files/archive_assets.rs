@@ -19,8 +19,9 @@ use tar::{Builder, Header};
 use crate::drama::voice_actions::MAX_AUDIO_UPLOAD_BYTES;
 use crate::files::archive_assets_ext::{
     append_extra_voice_cards, build_voice_notes, extract_voice_transcript, find_matching_voice,
-    format_char_visual_notes, format_scene_visual_notes,
+    format_char_visual_notes, format_prop_visual_notes, format_scene_visual_notes,
 };
+use crate::files::archive_ref_images::{bind_reference_images_to_assets, media_kind_for_path};
 use crate::response::{AppError, AppResult};
 
 /// 待封入归档 `assets/media/` 的角色参考音频二进制块。
@@ -102,16 +103,15 @@ pub fn build_whitelisted_assets_and_media(
             let is_weapon = p.get("is_weapon").and_then(Value::as_bool) == Some(true);
             let gray = p.get("neutral_gray_808080_required").and_then(Value::as_bool) == Some(true);
 
+            let img_prompt = p.get("image_generation_prompt").or_else(|| p.get("prompt")).and_then(Value::as_str).unwrap_or("");
+            let prop_vnotes = format_prop_visual_notes(&desc, &scale, gray, img_prompt, p.get("state_variants"));
             let mut card = json!({
                 "id": pid,
                 "kind": "prop",
                 "name": pname,
                 "key": format!("prop_{:03}", idx + 1),
                 "summary": trunc(&format!("{desc}（{scale}）"), 480),
-                "visualNotes": trunc(&format!(
-                    "{desc}。尺寸：{scale}。背景：{}。",
-                    if gray { "#808080中性灰底" } else { "纯净棚拍底" }
-                ), 600),
+                "visualNotes": trunc(&prop_vnotes, 2800),
                 "importance": if idx < 8 || is_weapon { "main" } else { "supporting" },
                 "confirmed": true,
                 "createdAt": ts,
@@ -141,11 +141,13 @@ pub fn build_whitelisted_assets_and_media(
             let ptype = trunc(s.get("place_type").and_then(Value::as_str).unwrap_or("内景"), 40);
             let tod = trunc(s.get("time_of_day").and_then(Value::as_str).unwrap_or("夜晚"), 40);
             let spatial = trunc(s.get("spatial_notes").and_then(Value::as_str).unwrap_or(""), 500);
-            let scene_vnotes = format_scene_visual_notes(&spatial, s.get("state_variants"));
+            let four_view = s.get("four_view_prompt").or_else(|| s.get("prompt")).and_then(Value::as_str).unwrap_or("");
+            let reverse = s.get("reverse_angle_prompt").and_then(Value::as_str).unwrap_or("");
+            let scene_vnotes = format_scene_visual_notes(&spatial, four_view, reverse, s.get("state_variants"));
             scenes_out.push(json!({
                 "id": sid, "kind": "scene", "name": sname, "key": format!("scene_{:03}", idx + 1),
                 "summary": trunc(&format!("{sname}（{ptype}·{tod}）"), 400),
-                "visualNotes": trunc(&scene_vnotes, 1600),
+                "visualNotes": trunc(&scene_vnotes, 2800),
                 "importance": if idx < 6 { "main" } else { "supporting" },
                 "confirmed": true, "createdAt": ts, "updatedAt": ts, "source": "ai",
                 "placeType": ptype, "timeOfDay": tod, "atmosphere": "电影级戏剧光影层次",
@@ -251,6 +253,7 @@ pub fn build_whitelisted_assets_and_media(
         proj_dir, &voice_chars, &exported_ids, &exported_names, include_voice_media, ts,
         &mut chars_out, &mut media_blobs, read_bound_voice, voice_text, trunc,
     );
+    bind_reference_images_to_assets(proj_dir, &mut chars_out, &mut scenes_out, &mut props_out, &mut media_blobs, ts);
 
     let mut flat_transfer_assets = Vec::with_capacity(props_out.len() + scenes_out.len() + chars_out.len());
     flat_transfer_assets.extend(props_out.iter().cloned());
@@ -307,7 +310,7 @@ pub fn write_aicassets_archive(
     let media_manifest: Vec<Value> = built
         .media_blobs
         .iter()
-        .map(|m| json!({"id": m.media_id, "kind": "audio", "path": m.rel_media_path, "bytes": m.bytes.len(), "sha256": m.sha256}))
+        .map(|m| json!({"id": m.media_id, "kind": media_kind_for_path(&m.rel_media_path), "path": m.rel_media_path, "bytes": m.bytes.len(), "sha256": m.sha256}))
         .collect();
     let tmp = aicassets_path.with_extension("aicassets.tmp");
     {

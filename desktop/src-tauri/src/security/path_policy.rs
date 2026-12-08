@@ -77,6 +77,23 @@ pub fn resolve_projects_root(workspace_root: &Path) -> PathBuf {
     workspace_root.join("projects")
 }
 
+/// 解析用户自定义的 AI Canvas 应用路径（读取 `desktop_settings.json` 中的 `aiCanvasAppPath`，支持 `~/`）。
+pub fn resolve_ai_canvas_app_path(workspace_root: &Path) -> Option<PathBuf> {
+    let settings_file = workspace_root.join(SECRET_SETTINGS_FILE);
+    let raw = fs::read_to_string(&settings_file).ok()?;
+    let val = serde_json::from_str::<Value>(&raw).ok()?;
+    let custom = val.get("aiCanvasAppPath").and_then(Value::as_str)?.trim();
+    if custom.is_empty() {
+        return None;
+    }
+    if let Some(stripped) = custom.strip_prefix("~/") {
+        if let Some(home) = env::var_os("HOME") {
+            return Some(PathBuf::from(home).join(stripped));
+        }
+    }
+    Some(PathBuf::from(custom))
+}
+
 /// 解析项目根目录并确保其位于项目保存根目录 `<projects_root>/<slug>` 之内。
 pub fn resolve_project_dir(workspace_root: &Path, slug: &str, must_exist: bool) -> AppResult<PathBuf> {
     let clean = validate_project_slug(slug)?;

@@ -60,6 +60,7 @@ pub struct StudioSettingsInput {
 pub struct MaskedSettingsView {
     pub workspace_root: String,
     pub projects_dir: String,
+    pub ai_canvas_app_path: String,
     pub llm_base_url: String,
     pub llm_key_configured: bool,
     pub slot_reasoning: String,
@@ -189,6 +190,9 @@ pub fn read_masked_settings(workspace_root: &Path) -> MaskedSettingsView {
         projects_dir: crate::security::path_policy::resolve_projects_root(workspace_root)
             .to_string_lossy()
             .into_owned(),
+        ai_canvas_app_path: crate::security::path_policy::resolve_ai_canvas_app_path(workspace_root)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
         llm_base_url: get_or(&["LLM_BASE_URL", "LLM_BASEURL"], "https://api.openai.com/v1"),
         llm_key_configured: !get_or(&["LLM_API_KEY"], "").is_empty(),
         slot_reasoning,

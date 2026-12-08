@@ -4,5 +4,6 @@ pub mod audio_config;
 pub mod breeze_config;
 pub mod config;
 pub mod model_discovery;
+pub mod music_config;
 pub mod path_policy;
 pub mod role_config;

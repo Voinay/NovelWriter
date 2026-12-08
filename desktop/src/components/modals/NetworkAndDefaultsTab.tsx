@@ -4,7 +4,7 @@
 
 import React from "react";
 
-import { CheckCircle2, FolderOpen, Globe, RefreshCw, Save } from "lucide-react";
+import { CheckCircle2, ExternalLink, FolderOpen, Globe, RefreshCw, Save } from "lucide-react";
 
 import type { MaskedSettingsView } from "../../types";
 
@@ -34,6 +34,8 @@ interface NetworkAndDefaultsTabProps {
   llmApiKey: string;
   projectsDir: string;
   savingProjectsDir: boolean;
+  aiCanvasAppPath: string;
+  savingAiCanvasPath: boolean;
   fetchingModels: boolean;
   saving: boolean;
   onGlobalProxyChange: (v: string) => void;
@@ -42,6 +44,8 @@ interface NetworkAndDefaultsTabProps {
   onLlmApiKeyChange: (v: string) => void;
   onProjectsDirChange: (v: string) => void;
   onSaveProjectsDir: () => void;
+  onAiCanvasAppPathChange: (v: string) => void;
+  onSaveAiCanvasAppPath: () => void;
   onApplyPreset: (preset: ProviderPreset) => void;
   onFetchModels: () => void;
   onSaveAll: () => void;
@@ -55,6 +59,8 @@ export const NetworkAndDefaultsTab: React.FC<NetworkAndDefaultsTabProps> = ({
   llmApiKey,
   projectsDir,
   savingProjectsDir,
+  aiCanvasAppPath,
+  savingAiCanvasPath,
   fetchingModels,
   saving,
   onGlobalProxyChange,
@@ -63,6 +69,8 @@ export const NetworkAndDefaultsTab: React.FC<NetworkAndDefaultsTabProps> = ({
   onLlmApiKeyChange,
   onProjectsDirChange,
   onSaveProjectsDir,
+  onAiCanvasAppPathChange,
+  onSaveAiCanvasAppPath,
   onApplyPreset,
   onFetchModels,
   onSaveAll,
@@ -168,6 +176,32 @@ export const NetworkAndDefaultsTab: React.FC<NetworkAndDefaultsTabProps> = ({
       </div>
       <div className="font-mono text-[10.5px] truncate">
         当前生效：{settings?.projectsDir || `${settings?.workspaceRoot}/projects`}
+      </div>
+      <div className="pt-2 border-t border-[var(--studio-border)] space-y-1.5">
+        <div className="flex items-center gap-1.5 font-semibold text-[var(--studio-text)]">
+          <ExternalLink className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
+          <span>AI Canvas 应用路径（可选自定义，留空自动检测默认安装位置）</span>
+        </div>
+        <div className="flex gap-1.5">
+          <input
+            value={aiCanvasAppPath}
+            onChange={(e) => onAiCanvasAppPathChange(e.target.value)}
+            placeholder="/Applications/AI Canvas.app 或自定义打包的 .app / .exe 路径"
+            className="ui-input font-mono text-[11px] py-1 flex-1"
+          />
+          <button
+            type="button"
+            disabled={savingAiCanvasPath}
+            onClick={onSaveAiCanvasAppPath}
+            className="ui-btn text-xs shrink-0"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{savingAiCanvasPath ? "保存中..." : "保存路径"}</span>
+          </button>
+        </div>
+        <div className="font-mono text-[10.5px] truncate">
+          当前生效：{settings?.aiCanvasAppPath || "自动检测（/Applications/AI Canvas.app）"}
+        </div>
       </div>
       <div className="flex flex-wrap gap-3 pt-0.5 text-[11px]">
         <span>OpenAI: {settings?.openaiKeyConfigured ? "✅ 已识别" : "未配置"}</span>

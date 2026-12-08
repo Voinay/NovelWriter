@@ -13,6 +13,7 @@ import {
   Globe,
   Headphones,
   KeyRound,
+  Layers,
   Moon,
   Palette,
   PanelLeftClose,
@@ -20,6 +21,7 @@ import {
   Pencil,
   Sparkles,
   Sun,
+  Wand2,
   X,
 } from "lucide-react";
 
@@ -42,7 +44,8 @@ const STAGE_ITEMS: Array<{
   { id: "script", zh: "③ 剧本", zhFull: "③ 剧本与分镜台", en: "③ Script", enFull: "③ Script & Shots", shortcut: "⌘3", Icon: Clapperboard },
   { id: "assets", zh: "④ 资产", zhFull: "④ 角色·道具·声乐", en: "④ Cast", enFull: "④ Cast & Audio", shortcut: "⌘4", Icon: Palette },
   { id: "audiobook", zh: "⑤ 有声", zhFull: "⑤ 有声读物工坊 (纯 .mp3)", en: "⑤ Audio", enFull: "⑤ Audiobook Studio (.mp3)", shortcut: "⌘5", Icon: Headphones },
-  { id: "export", zh: "⑥ 导出", zhFull: "⑥ 导出中心", en: "⑥ Export", enFull: "⑥ Export Hub", shortcut: "⌘6", Icon: FolderOutput },
+  { id: "board", zh: "⑥ 总览", zhFull: "⑥ 资产定妆与音色总览画布", en: "⑥ Board", enFull: "⑥ Master Asset & Voice Board", shortcut: "⌘6", Icon: Layers },
+  { id: "export", zh: "⑦ 导出", zhFull: "⑦ 导出与 AI-Canvas 同步中心", en: "⑦ Export", enFull: "⑦ Export & AI-Canvas Hub", shortcut: "⌘7", Icon: FolderOutput },
 ];
 
 const headerLabelClass = "hidden @[1360px]/studio-header:inline";
@@ -56,6 +59,7 @@ export const Header: React.FC = () => {
   const progressEvent = useStudioStore((s) => s.progressEvent);
   const bibleUpdatedHint = useStudioStore((s) => s.bibleUpdatedHint);
   const setBibleDrawerOpen = useStudioStore((s) => s.setBibleDrawerOpen);
+  const setSkillsModalOpen = useStudioStore((s) => s.setSkillsModalOpen);
   const setSettingsModalOpen = useStudioStore((s) => s.setSettingsModalOpen);
   const showBookshelf = useStudioStore((s) => s.showBookshelf);
   const toggleBookshelf = useStudioStore((s) => s.toggleBookshelf);
@@ -166,31 +170,48 @@ export const Header: React.FC = () => {
           )}
         </div>
 
-        <div className="ui-tabs shrink-0" role="tablist" aria-label={t("六大创作工作区", "6 Workspaces")}>
-          {STAGE_ITEMS.map(({ id, zh, zhFull, en, enFull, shortcut, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={activeStage === id}
-              onClick={() => setActiveStage(id)}
-              className="ui-tab justify-center whitespace-nowrap"
-              aria-label={t(zhFull, enFull)}
-              title={`${t(zhFull, enFull)} (${shortcut})`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span className={headerLabelClass}>{t(zh, en)}</span>
-            </button>
-          ))}
+        <div className="ui-tabs shrink-0" role="tablist" aria-label={t("七大创作工作区", "7 Workspaces")}>
+          {STAGE_ITEMS.map(({ id, zh, zhFull, en, enFull, shortcut, Icon }) => {
+            const tip = `${t(zhFull, enFull)} (${shortcut})`;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={activeStage === id}
+                onClick={() => setActiveStage(id)}
+                className="ui-tab ui-tip justify-center whitespace-nowrap"
+                aria-label={t(zhFull, enFull)}
+                data-tip={tip}
+                title={tip}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className={headerLabelClass}>{t(zh, en)}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() => setSkillsModalOpen(true)}
+            className="ui-btn ui-tip px-2.5 py-1.5 text-xs"
+            aria-label={t("创作 Skills 技能库", "Creator Skills Library")}
+            data-tip={t("创作 Skills（内置 / 导入 / 从小说提炼）", "Creator Skills (Built-in / Import / Distill)")}
+            title={t("管理内置、个人导入或从小说明细提炼的创作 Skills", "Manage built-in, imported, or distilled writing skills")}
+          >
+            <Wand2 className="w-3.5 h-3.5 text-[var(--studio-accent)] shrink-0" />
+            <span className={headerLabelClass}>{t("Skills 技能", "Skills")}</span>
+          </button>
+
           {activeDetail && (
             <button
               type="button"
               onClick={() => setBibleDrawerOpen(true)}
-              className={`ui-btn px-2.5 py-1.5 text-xs ${bibleUpdatedHint ? "ui-btn--primary" : ""}`}
+              className={`ui-btn ui-tip px-2.5 py-1.5 text-xs ${bibleUpdatedHint ? "ui-btn--primary" : ""}`}
               aria-label={t("设定与规则", "Story Bible")}
+              data-tip={t("设定与防吃书规则 (⌘B)", "Story Bible & Rules (⌘B)")}
               title={t("随时修改创作语种、人物、道具与防吃书规则 (⌘B)", "Edit language, cast, props & rules anytime (⌘B)")}
             >
               <BookMarked className="w-3.5 h-3.5 shrink-0" />
@@ -201,8 +222,9 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={toggleUiLang}
-            className="ui-btn text-xs px-2 py-1.5"
+            className="ui-btn ui-tip text-xs px-2 py-1.5"
             aria-label={t("切换软件界面语言", "Switch UI language")}
+            data-tip={t("切换界面语言 (中/EN)", "Switch UI Language")}
             title={t("切换软件界面语言（不影响小说创作语种）", "Switch UI language (independent of novel output language)")}
           >
             <Globe className="w-3.5 h-3.5 text-[var(--studio-accent)] shrink-0" />
@@ -212,8 +234,9 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={toggleTheme}
-            className="ui-btn ui-btn--ghost p-1.5"
+            className="ui-btn ui-btn--ghost ui-tip p-1.5"
             aria-label={t("切换浅色与深色主题", "Toggle light/dark theme")}
+            data-tip={theme === "light" ? t("切换深色模式", "Dark Mode") : t("切换浅色模式", "Light Mode")}
             title={theme === "light" ? t("切换深色模式", "Dark Mode") : t("切换浅色模式", "Light Mode")}
           >
             {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
@@ -222,8 +245,9 @@ export const Header: React.FC = () => {
           <button
             type="button"
             onClick={() => setSettingsModalOpen(true)}
-            className="ui-btn px-2.5 py-1.5 text-xs"
+            className="ui-btn ui-tip ui-tip--end px-2.5 py-1.5 text-xs"
             aria-label={t("模型密钥", "API Keys")}
+            data-tip={t("模型、语音与代理设置", "Model, Audio & Proxy Settings")}
             title={t("模型密钥", "API Keys")}
           >
             <KeyRound className="w-3.5 h-3.5 shrink-0" />

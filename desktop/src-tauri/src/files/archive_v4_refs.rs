@@ -30,7 +30,8 @@ fn walk_refs(
             }
             for caps in drama_re.captures_iter(s) {
                 let raw_id = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-                let asset_id = raw_id.split('/').next().unwrap_or(raw_id);
+                let before_hash = raw_id.split('#').next().unwrap_or(raw_id);
+                let asset_id = before_hash.split('/').next().unwrap_or(before_hash);
                 if let Some(akind) = root_assets.get(asset_id) {
                     out.insert((akind.clone(), root.into(), asset_id.to_string()));
                 }
@@ -161,9 +162,21 @@ pub fn populate_snapshot_references_v2(entities: &mut [Value], root: &str) {
         let scope_nodes = nodes_by_scope.get(&walk_scope).unwrap_or(&empty_nodes);
         walk_refs(&walk_data, "", &walk_scope, root, scope_nodes, &root_assets, &drama_re, &mut refs);
 
+        if kind == "node" {
+            if let Some(pid) = data.get("parentId").and_then(Value::as_str) {
+                refs.insert(("node".into(), walk_scope.clone(), pid.into()));
+            }
+        }
         if kind == "edge" {
             for f in ["source", "target"] {
                 if let Some(nid) = data.get(f).and_then(Value::as_str) {
+                    refs.insert(("node".into(), walk_scope.clone(), nid.into()));
+                }
+            }
+        }
+        if kind == "group" {
+            if let Some(arr) = data.get("nodeIds").and_then(Value::as_array) {
+                for nid in arr.iter().filter_map(Value::as_str) {
                     refs.insert(("node".into(), walk_scope.clone(), nid.into()));
                 }
             }

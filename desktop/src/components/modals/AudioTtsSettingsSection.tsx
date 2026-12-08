@@ -12,6 +12,7 @@ import {
   saveAudioSettings,
 } from "../../services/audiobookService";
 import { LocalBreezeSettingsCard } from "./LocalBreezeSettingsCard";
+import { MusicEngineSettingsSection } from "./MusicEngineSettingsSection";
 import { useStudioStore } from "../../store/useStudioStore";
 
 import type { AudioSettingsInput, FishModelOption, MaskedAudioSettings } from "../../types/audiobook";
@@ -225,6 +226,9 @@ export const AudioTtsSettingsSection: React.FC<AudioTtsSettingsSectionProps> = (
           </div>
         )}
       </div>
+
+      {/* 配乐 / BGM 音乐生成引擎（云端自由新增 + 本地开源独立区） */}
+      <MusicEngineSettingsSection modalOpen={modalOpen} />
 
       {/* 本地 BGM 与物理 Foley 音效目录 */}
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1 items-end">

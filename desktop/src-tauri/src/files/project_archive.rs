@@ -107,7 +107,7 @@ pub fn export_ai_canvas_bundle_for_desktop(
         archive_sha256: format!("{:x}", Sha256::digest(&raw_archive)),
         asset_count: material.assets.flat_transfer_assets.len(),
         episode_count: v4_pkg.episode_count,
-        packed_voice_clips: material.assets.media_blobs.len(),
+        packed_voice_clips: material.assets.media_blobs.iter().filter(|m| m.media_id.starts_with("media-voice-")).count(),
     })
 }
 
@@ -118,8 +118,29 @@ struct ProjectMaterial {
     voice_cast: Value,
     drama_pack: Value,
     music_pack: Option<Value>,
+    generated_music_files: Vec<(String, String, Vec<u8>)>,
     audiobook_chapters: Vec<AudiobookExportChapter>,
     assets: BuiltDramaAssets,
+}
+
+fn load_generated_music_files(proj_dir: &Path) -> Vec<(String, String, Vec<u8>)> {
+    let dir = proj_dir.join("drama").join("music");
+    let Ok(entries) = fs::read_dir(&dir) else { return Vec::new() };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() { continue; }
+        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(ext.as_str(), "mp3" | "wav" | "flac" | "ogg") { continue; }
+        if let Ok(bytes) = fs::read(&p) {
+            if !bytes.is_empty() && bytes.len() <= 24 * 1024 * 1024 {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                out.push((fname.clone(), format!("music/{fname}"), bytes));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 fn load_ai_canvas_material(proj_dir: &Path, slug: &str, opts: &AiCanvasExportOptions) -> AppResult<ProjectMaterial> {
@@ -144,12 +165,13 @@ fn load_ai_canvas_material(proj_dir: &Path, slug: &str, opts: &AiCanvasExportOpt
         .unwrap_or_else(|_| format!("《{series_title}》\n"));
     let original_work = format!("{}\n", raw_novel.trim());
     let assets = build_whitelisted_assets_and_media(proj_dir, &series_title, &styled, &voice_cast, opts.include_local_voice_clips);
+    let generated_music_files = load_generated_music_files(proj_dir);
     let audiobook_chapters = if opts.include_illustrated_audiobook {
         load_project_audiobook_chapters(proj_dir)
     } else {
         Vec::new()
     };
-    Ok(ProjectMaterial { series_title, original_work, styled, voice_cast, drama_pack, music_pack, audiobook_chapters, assets })
+    Ok(ProjectMaterial { series_title, original_work, styled, voice_cast, drama_pack, music_pack, generated_music_files, audiobook_chapters, assets })
 }
 
 fn project_v4_bundle(
@@ -166,6 +188,7 @@ fn project_v4_bundle(
         &material.styled,
         &material.drama_pack,
         material.music_pack.as_ref(),
+        &material.generated_music_files,
         &material.audiobook_chapters,
         &material.assets,
         opts,
@@ -209,8 +232,29 @@ pub fn reveal_or_open_export(workspace_root: &Path, target_path: &str, open_dire
     Ok(safe_path.to_string_lossy().into_owned())
 }
 
-/// 直接拉起本机已安装的 AI Canvas 桌面应用（跨平台定位常见安装路径与 Bundle ID）。
-pub fn launch_ai_canvas_app() -> AppResult<String> {
+/// 直接拉起本机已安装的 AI Canvas 桌面应用（优先使用用户在设置中指定的自定义路径，否则自动检测常见安装路径）。
+pub fn launch_ai_canvas_app(workspace_root: &Path) -> AppResult<String> {
+    if let Some(custom) = crate::security::path_policy::resolve_ai_canvas_app_path(workspace_root) {
+        if !custom.exists() {
+            return Err(AppError::not_found(format!(
+                "找不到自定义的 AI Canvas 路径：{}（请在「设置 → 全局代理与主网关」中修改或清空恢复自动检测）",
+                custom.display()
+            )));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let ok = Command::new("open").arg(&custom).status().map(|s| s.success()).unwrap_or(false);
+            if ok {
+                return Ok(custom.to_string_lossy().into_owned());
+            }
+            return Err(AppError::io(format!("拉起自定义 AI Canvas 失败：{}", custom.display())));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Command::new(&custom).spawn().map_err(|e| AppError::io(format!("拉起自定义 AI Canvas 失败: {e}")))?;
+            return Ok(custom.to_string_lossy().into_owned());
+        }
+    }
     #[cfg(target_os = "macos")]
     {
         let mut candidates = vec![std::path::PathBuf::from("/Applications/AI Canvas.app")];
@@ -229,7 +273,7 @@ pub fn launch_ai_canvas_app() -> AppResult<String> {
         if by_id {
             return Ok("com.aicanvas.app".to_string());
         }
-        return Err(AppError::not_found("未在本机检测到已安装的 AI Canvas，请先将 AI Canvas.app 安装至 /Applications"));
+        return Err(AppError::not_found("未在本机检测到已安装的 AI Canvas，请安装至 /Applications 或在设置中指定自定义路径"));
     }
     #[cfg(target_os = "windows")]
     {

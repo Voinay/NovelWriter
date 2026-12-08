@@ -17,6 +17,7 @@ use crate::novel::languages::is_chinese_content;
 use crate::novel::ledger_sync::evaluate_chapter;
 use crate::novel::llm::LLMClient;
 use crate::novel::presets::{build_profile_prompt_directives, load_creation_profile};
+use crate::novel::skills_store::build_active_skills_prompt_block;
 use crate::novel::storage::{
     atomic_write_json, atomic_write_text, read_json_opt, rebuild_manuscripts,
 };
@@ -274,8 +275,9 @@ pub async fn save_or_polish_chapter(
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
 
     let raw_final = if let Some(inst) = instruction.map(str::trim).filter(|s| !s.is_empty()) {
+        let skills_block = build_active_skills_prompt_block(workspace_root, &proj_dir, &["rewrite"], &[]);
         let sys = format!(
-            "你是资深小说精修责编。请严格按照导演指令修改本章正文，保持活人感与节奏张力，严禁添加 AI 套话或标题。\n{}",
+            "你是资深小说精修责编。请严格按照导演指令修改本章正文，保持活人感与节奏张力，严禁添加 AI 套话或标题。\n{}{skills_block}",
             build_profile_prompt_directives(&profile)
         );
         let user = format!("【导演修改要求】：{inst}\n\n【当前章节正文】：\n{new_text}");

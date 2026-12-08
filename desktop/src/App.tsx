@@ -11,9 +11,11 @@ import { Sidebar } from "./components/Sidebar";
 import { ToastLayer } from "./components/Toast";
 import { AssetsStudioPanel } from "./components/assets/AssetsStudioPanel";
 import { AudiobookStudioPanel } from "./components/audiobook/AudiobookStudioPanel";
+import { ProductionBoardPanel } from "./components/board/ProductionBoardPanel";
 import { ExportHubPanel } from "./components/export/ExportHubPanel";
 import { ForkBranchModal } from "./components/modals/ForkBranchModal";
 import { SettingsModal } from "./components/modals/SettingsModal";
+import { SkillsModal } from "./components/modals/SkillsModal";
 import { StoryBibleDrawer } from "./components/modals/StoryBibleDrawer";
 import { ReaderPanel } from "./components/reader/ReaderPanel";
 import { ScriptStudioPanel } from "./components/script/ScriptStudioPanel";
@@ -43,12 +45,14 @@ export const App: React.FC = () => {
           {activeStage === "script" && <ScriptStudioPanel />}
           {activeStage === "assets" && <AssetsStudioPanel />}
           {activeStage === "audiobook" && <AudiobookStudioPanel />}
+          {activeStage === "board" && <ProductionBoardPanel />}
           {activeStage === "export" && <ExportHubPanel />}
         </div>
       </div>
 
       <StoryBibleDrawer />
       <SettingsModal />
+      <SkillsModal />
       <ForkBranchModal />
       <ToastLayer />
     </div>

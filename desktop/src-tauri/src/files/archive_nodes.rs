@@ -8,6 +8,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::drama::video_prompt_adapter::resolve_video_model_spec;
+use crate::files::archive_video_refs::enrich_video_block_prompt;
+
 fn default_true() -> bool { true }
 
 /// AI-Canvas 专区导出可调选项。
@@ -94,11 +97,14 @@ pub fn build_episode_canvas(
     ep: &Value,
     ep_id: &str,
     music_pack: Option<&Value>,
+    drama_lib: &Value,
+    styled: &Value,
     ep_num: u32,
     opts: &AiCanvasExportOptions,
-) -> (Vec<Value>, Vec<Value>) {
+) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
+    let mut groups = Vec::new();
 
     let ep_title = ep.get("title").and_then(Value::as_str).unwrap_or("本集剧本");
     let script = ep.get("episode_script").and_then(Value::as_str).unwrap_or("");
@@ -121,6 +127,9 @@ pub fn build_episode_canvas(
         }
     }));
 
+    let model_spec = resolve_video_model_spec(
+        ep.get("target_video_model").and_then(Value::as_str).unwrap_or("minimax_h3"),
+    );
     let blocks = ep.get("video_15s_blocks").and_then(Value::as_array).cloned().unwrap_or_default();
     let shot_rows: Vec<Value> = blocks
         .iter()
@@ -156,7 +165,7 @@ pub fn build_episode_canvas(
                 "audio": "无BGM；现场真实物理音效",
                 "transition": "切",
                 "duration": dur,
-                "note": "多主体参考模式（<=9槽位锁）"
+                "note": format!("{}（≤{}图/≤{}音）", model_spec.display_name, model_spec.max_images, model_spec.max_audios)
             })
         })
         .collect();
@@ -192,24 +201,48 @@ pub fn build_episode_canvas(
 
     let mut disp_id = 10u32;
     for (idx, b) in blocks.iter().enumerate() {
-        let vid_nid = format!("node-{ep_id}-video-{:02}", idx + 1);
-        let row_id = format!("shot-ep{ep_num:02}-{:02}", idx + 1);
+        let shot_no = idx + 1;
+        let grp_id = format!("group-{ep_id}-sh{shot_no:02}");
+        let grp_label = format!("SH{shot_no:02} · EP{ep_num:02}·第{shot_no}段");
+        let vid_nid = format!("node-{ep_id}-video-{shot_no:02}");
+        let row_id = format!("shot-ep{ep_num:02}-{shot_no:02}");
         let dur = b.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
         let ratio = b.get("aspect_ratio").and_then(Value::as_str).unwrap_or(&opts.video_aspect_ratio);
-        let v_prompt = b.get("prompt").or_else(|| b.get("video_prompt_15s")).and_then(Value::as_str).unwrap_or("");
+        let raw_v_prompt = b.get("prompt").or_else(|| b.get("video_prompt_15s")).and_then(Value::as_str).unwrap_or("");
+        let v_prompt = enrich_video_block_prompt(raw_v_prompt, b, drama_lib, styled, model_spec);
+        // xyflow 要求 group 节点必须排在子节点之前；标准 SHxx 分组框可让 AI Canvas 逐镜工作台开箱即亮
+        nodes.push(json!({
+            "id": grp_id,
+            "type": "group",
+            "position": { "x": 80 + (idx as i32) * 430, "y": 740 },
+            "style": { "width": 396, "height": 500 },
+            "data": {
+                "type": "comment",
+                "label": grp_label,
+                "groupId": grp_id,
+                "color": "#6366f1"
+            }
+        }));
+        groups.push(json!({
+            "id": grp_id,
+            "name": grp_label,
+            "nodeIds": [vid_nid],
+            "color": "#6366f1"
+        }));
         nodes.push(json!({
             "id": vid_nid,
             "type": "ai-video",
-            "position": { "x": 80 + (idx as i32) * 380, "y": 740 },
+            "parentId": grp_id,
+            "position": { "x": 28, "y": 56 },
             "data": {
                 "type": "ai-video",
                 "displayId": disp_id,
-                "label": format!("EP{ep_num:02}·第{}段 ({dur}s直出)", idx + 1),
+                "label": format!("EP{ep_num:02}·第{shot_no}段 [{}·{dur}s]", model_spec.display_name),
                 "role": "generator",
                 "status": "idle",
                 "prompt": v_prompt,
                 "seedanceRatio": ratio,
-                "seedanceResolution": "1080p",
+                "seedanceResolution": model_spec.default_resolution,
                 "seedanceDuration": dur,
                 "generateAudio": true,
                 "shotlistProductionSource": {
@@ -223,7 +256,7 @@ pub fn build_episode_canvas(
             }
         }));
         edges.push(json!({
-            "id": format!("edge-{ep_id}-shot-to-vid-{:02}", idx + 1),
+            "id": format!("edge-{ep_id}-shot-to-vid-{shot_no:02}"),
             "source": shotlist_nid,
             "target": vid_nid,
             "sourceHandle": "right",
@@ -248,7 +281,7 @@ pub fn build_episode_canvas(
             nodes.push(json!({
                 "id": format!("node-{ep_id}-bgm-{}", dir_id.to_ascii_lowercase()),
                 "type": "ai-audio",
-                "position": { "x": 80 + mounted * 390, "y": 1240 },
+                "position": { "x": 80 + mounted * 390, "y": 1310 },
                 "data": {
                     "type": "ai-audio",
                     "displayId": disp_id,
@@ -287,7 +320,7 @@ pub fn build_episode_canvas(
         nodes.push(json!({
             "id": format!("node-{ep_id}-bgm-cuesheet"),
             "type": "source-text",
-            "position": { "x": 920, "y": 1240 },
+            "position": { "x": 920, "y": 1310 },
             "data": {
                 "type": "source-text",
                 "displayId": disp_id,
@@ -301,5 +334,5 @@ pub fn build_episode_canvas(
         }));
     }
 
-    (nodes, edges)
+    (nodes, edges, groups)
 }

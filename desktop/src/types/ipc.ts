@@ -30,6 +30,7 @@ export interface StudioProgressEvent {
 export interface MaskedSettingsView {
   workspaceRoot: string;
   projectsDir: string;
+  aiCanvasAppPath?: string;
   llmBaseUrl: string;
   llmKeyConfigured: boolean;
   slotReasoning: string;

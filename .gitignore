@@ -10,6 +10,7 @@ saved_audiobook_voices.json
 # Local user novels, exports, logs & drafts
 projects/
 exports/
+skills/user/
 prototype/
 test/
 docs/archive/

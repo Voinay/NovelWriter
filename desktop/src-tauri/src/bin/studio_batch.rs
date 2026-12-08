@@ -86,6 +86,7 @@ async fn main() {
         no_sub_no_bgm_lock: true,
         silence_lock: true,
         dialogue_mode: "audio_video_sync".into(),
+        target_video_model: "minimax_h3".into(),
     };
     match compile_full_drama_pack(None, &root, slug, Some(cfg)).await {
         Ok(detail) => {

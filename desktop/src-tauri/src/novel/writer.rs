@@ -24,6 +24,7 @@ use crate::novel::ledger_sync::{
 };
 use crate::novel::llm::{emit_progress, LLMClient};
 use crate::novel::presets::{build_profile_prompt_directives, load_creation_profile, CreationProfile};
+use crate::novel::skills_store::build_active_skills_prompt_block;
 use crate::novel::storage::{
     atomic_write_json, atomic_write_text, init_project_dir, list_chapter_numbers, read_json_opt,
     rebuild_manuscripts, utc_now_iso,
@@ -49,7 +50,9 @@ pub(crate) async fn write_single_chapter(
 ) -> AppResult<String> {
     let is_zh = is_chinese_content(&profile.content_language);
     let len_rule = format_chapter_length_target(&profile.content_language, profile.target_chapter_words);
-    let directives = build_profile_prompt_directives(profile);
+    let skill_scopes: &[&str] = if ch_plan.get("rewrite_director_brief").is_some() { &["writing", "rewrite"] } else { &["writing"] };
+    let skills_block = build_active_skills_prompt_block(&client.workspace_root, proj_dir, skill_scopes, &[]);
+    let directives = format!("{}{skills_block}", build_profile_prompt_directives(profile));
     let (dna, engine_label, anti_rules, rhythm_rules) =
         resolve_engine_playbook(Some(&client.workspace_root), bible, &profile.genre_id);
     let curve = resolve_opening_curve(Some(&client.workspace_root), bible, &[], "", &dna);
