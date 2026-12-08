@@ -1,6 +1,6 @@
 [package]
 name = "novelwriter-studio"
-version = "0.4.1"
+version = "0.5.0"
 description = "NovelWriter Studio — Commercial Serial Novel Engine & AI-Canvas Pre-Production Desktop App"
 authors = ["NovelWriter Contributors"]
 license-file = "../../LICENSE"

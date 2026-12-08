@@ -23,7 +23,7 @@ from novel_writer.storage import import_prototype_run, init_project_dir, rebuild
 from novel_writer.studio import compile_pilot_bible, write_pilot_chapters
 from novel_writer.voice_director import compile_voice_cast
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 
 __all__ = [
     "LLMClient",

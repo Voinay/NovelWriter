@@ -79,20 +79,20 @@ jobs:
           releaseBody: |
             ## NovelWriter Studio v__VERSION__
 
-            ### Highlights
-            - **⑤ Multi-Character Audiobook Studio (`.mp3`) — Now with 5 TTS Engines**: Adds **Local Breeze-TTS-2** (bring your own local CLI/model directory or cross-platform HTTP service; official 3-mode Voice Design / zero-drift Pure Voice Clone / gentle Voice Direction, auto-linked to ④ Voice Studio's locked `.wav` references, default-on Narrator, parenthetical name dedup & Breeze-native prompt sanitizer), alongside Fish Audio, Doubao Seed-TTS 3.0, Qwen TTS, and Custom OpenAI-compatible TTS.
-            - **Per-Line Audition (`▶ 听`), Same-Voice Reroll (`🔄 重读`) & 0-TTS Instant Chapter Splice (`✓ 替换进整章`)**: Audition cached lines, reroll any single line with the same locked voice & fresh seed, and remix the full chapter `.mp3` in seconds without re-synthesizing unchanged lines — plus intra-line long period pause capping (`~0.32s`) and layered inter-line pacing (`750ms` / `850ms` / `950ms`).
-            - **5-Mode Smart Foley SFX Alignment (`智能 / 句首 / 句中 / 句尾 / 纯音效`)**: Automatic character-ratio keyword anchoring with exact post-trim duration tracking so SFX never drifts across long chapters.
-            - **AI-Canvas One-Click Launch, Illustrated Audiobook Canvas & Rewrite Sync Guard**: One-click `Open AI Canvas` launch + auto-focus on direct sync, optional Illustrated Audiobook Canvas export (`source-audio` node + `.mp3` + multi-outfit/multi-scene variants) in `.aicanvas`, and automatic stale-asset/audiobook sync alerts after chapter edits.
-            - **Multi-Protocol 5-Role LLM Routing & Global Proxy**: Native OpenAI Chat / Responses / Anthropic / Gemini routing, global proxy with domestic China bypass, and customizable Projects save directory.
+            ### 本次重磅更新 / Highlights
+            - **创作 Skills 技能库（15 项 5 大分类内置 + 本地导入 + 从小说提炼）**：内置 15 项全链路精选写作与漫剧技能（立项架构 / 情节钩子 / 文笔情绪 / 去 AI 味与过审 / 漫剧分镜），支持按作品独立勾选或设为新书默认（未启用零 Token 注入），支持导入本地 Markdown / Skill 目录及 LLM 反向提炼个人文风。
+            - **校准级降 AI 味引擎 & 投稿前过审精校闭环**：阅读台右侧新增 0 成本量化 AI 味体检（0–10 分，先剥离引号对话再扫叙述，覆盖 7 类实战网文语料校准规则 + 3–5 句均匀段占比 + 反“电报体”护栏）、**一键降 AI 味精修**（轻度/深度双模式，自动备份快照并展示改前/改后分数对照）与**投稿前错别字/敏感词体检**（支持通用/番茄/起点/盐选及错别字一键替换）。
+            - **云端 & 本地 BGM / 角色人声 OST 音乐工坊（④ 资产 · 音乐）**：支持双创意方向（方向 A & B）纯音乐底床、剧情卡点配乐与绑定角色锁定声纹的人声主题曲（OST），自由接入 Suno / MiniMax Music 云端网关与 ACE-Step 等本地音乐引擎，支持一键生成试听并入库有声 BGM。
+            - **全剧资产定妆与音色总览画布（⑥ 总览）& `AI-Canvas` v4 零配置直出同步**：1:1 预演 `AI-Canvas`「00 · 全剧资产定妆与音色总览」画布；新增自定义 `AI Canvas.app` 路径、纯正向 2×2 场景变体与 4:5 换装（显式勾选道具参考）、分集 `SH01..SH06` 标准分镜组（直通底部检查物料）及 15 秒视频节点 `@drama` 说话人音色与视觉参考自动补全。
+            - **连载写作流程升级**：细纲新增相邻章切入方式防雷同（`chapter_entry_mode`）、节奏档位与本章 1 个可见高光瞬间锚点；长篇续写自动提醒悬置 ≥ 4 章的超期未收伏笔并追踪上一轮爽点量级；自动精修同步接入已启用的 `rewrite` Skills。
 
-            ### Included Installers
-            - **macOS (Apple Silicon / M-series)**: `*_aarch64.dmg` (ad-hoc signed)
+            ### 安装包说明 / Included Installers
+            - **macOS (Apple Silicon / M 系列芯片)**: `*_aarch64.dmg` (ad-hoc signed)
             - **macOS (Intel / x64)**: `*_x64.dmg` (ad-hoc signed)
-            - **Windows (x64)**: `*_x64_en-US.msi` and `*_x64-setup.exe` (NSIS)
+            - **Windows (x64)**: `*_x64_en-US.msi` 与 `*_x64-setup.exe` (NSIS)
 
-            > macOS note: Since builds are ad-hoc signed without Apple notarization, if macOS Gatekeeper warns on first launch, run `xattr -cr "/Applications/NovelWriter Studio.app"` or right-click → Open.
-            > Audiobook requirement: Install `ffmpeg` (`brew install ffmpeg` on macOS, `winget install Gyan.FFmpeg` on Windows).
+            > macOS 首次启动提示：安装包采用免费临时签名（ad-hoc signing），若首次打开提示“无法验证开发者”，可执行 `xattr -cr "/Applications/NovelWriter Studio.app"` 或右键点击应用选择「打开」。
+            > 有声工坊依赖：纯 `.mp3` 混音需安装 `ffmpeg`（macOS 执行 `brew install ffmpeg`，Windows 执行 `winget install Gyan.FFmpeg`）。
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

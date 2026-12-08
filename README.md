@@ -8,7 +8,7 @@
 
 [![GitHub Stars](https://img.shields.io/github/stars/Voinay/NovelWriter?style=flat&label=Star%20on%20GitHub)](https://github.com/Voinay/NovelWriter/stargazers)
 [![License](https://img.shields.io/badge/license-source--available-f59e0b)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-0.4.1-emerald.svg)](./pyproject.toml)
+[![Version](https://img.shields.io/badge/version-0.5.0-emerald.svg)](./pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust%20%2B%20React%2019-orange.svg)](./desktop)
 [![Python](https://img.shields.io/badge/CLI-Python%203.11%2B-3776AB.svg)](./pyproject.toml)
 
