@@ -172,7 +172,7 @@ export const ProductionBoardPanel: React.FC = () => {
                   {(c.outfit_variants?.length ?? 0) > 0 && (
                     <div className="pt-1.5 border-t border-[var(--studio-border)] flex flex-wrap gap-1.5">
                       {c.outfit_variants!.map((v, i) => (
-                        <span key={i} className="ui-badge ui-badge--accent">换装：{v.variant_name}</span>
+                        <span key={i} className="ui-badge ui-badge--accent">换装：{v.variant_name || v.label || `造型 ${i + 1}`}</span>
                       ))}
                     </div>
                   )}

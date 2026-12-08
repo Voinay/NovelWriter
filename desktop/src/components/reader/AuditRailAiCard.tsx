@@ -120,11 +120,11 @@ export const AuditRailAiCard: React.FC<Props> = ({ chapter }) => {
   return (
     <div className="ui-card p-3 space-y-2.5 text-xs">
       <div className="flex items-center justify-between gap-1.5">
-        <span className="font-semibold flex items-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
-          <span>{t("AI 味量化体检 & 投稿精校", "AI Flavor & Publish Check")}</span>
+        <span className="font-semibold flex items-center gap-1.5 min-w-0 truncate">
+          <Sparkles className="w-3.5 h-3.5 text-[var(--studio-accent)] shrink-0" />
+          <span className="truncate">{t("AI 味体检 & 校对", "AI & Proofread")}</span>
         </span>
-        <span className={`ui-badge ${tierBadge.cls}`}>
+        <span className={`ui-badge ${tierBadge.cls} whitespace-nowrap shrink-0`}>
           {score.toFixed(1)}/10 · {tierBadge.label}
         </span>
       </div>
