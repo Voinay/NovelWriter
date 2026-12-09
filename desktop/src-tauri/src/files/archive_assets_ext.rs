@@ -107,7 +107,7 @@ pub fn format_scene_visual_notes(
         parts.push(format!("【四视图母版提示词】{}", four_view_prompt.trim()));
     }
     if !reverse_angle_prompt.trim().is_empty() {
-        parts.push(format!("【180°反打提示词】{}", reverse_angle_prompt.trim()));
+        parts.push(format!("【可选180°反打提示词（按需单补）】{}", reverse_angle_prompt.trim()));
     }
     if !spatial.trim().is_empty() {
         parts.push(format!("【正反打空间锚点】{}", spatial.trim()));

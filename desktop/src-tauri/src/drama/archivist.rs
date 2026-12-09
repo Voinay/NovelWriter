@@ -13,9 +13,9 @@ use tauri::AppHandle;
 
 use crate::drama::asset_stylist::{
     build_character_card, build_prop_card, build_scene_card, default_visual_style,
-    merge_scene_and_prop_variants, resolve_scene_anchor_id,
+    merge_scene_and_prop_variants, resolve_parent_scene_link, resolve_scene_anchor_id,
 };
-use crate::drama::normalizer::{normalize_styled_assets, normalize_voice_cast};
+use crate::drama::normalizer::{normalize_styled_assets, normalize_voice_cast, sanitize_scene_parent_links};
 use crate::novel::chapter_index::upsert_chapter_synopsis_record;
 use crate::novel::detail::{get_project_detail, ProjectDetail};
 use crate::novel::languages::default_voice_tag_for_lang;
@@ -151,9 +151,7 @@ pub async fn sync_single_chapter_archivist(
   \"character_outfit_updates\": [\n\
     {{\"name\": str, \"variant_name\": str, \"outfit_prompt\": str}}\n\
   ],\n\
-  \"new_scenes\": [\n\
-    {{\"name\": str, \"place_type\": \"内景|外景\", \"time_of_day\": str, \"spatial_notes\": str}}\n\
-  ],\n\
+  \"new_scenes\": [{{\"name\": str, \"place_type\": \"内景|外景\", \"time_of_day\": str, \"parent_scene_name\": \"\", \"parent_scene_relation\": \"adjacent|sub_area\", \"spatial_notes\": str}}],\n\
   \"scene_state_updates\": [\n\
     {{\"name\": str, \"variant_name\": str, \"time_of_day\": str, \"state_prompt\": str}}\n\
   ],\n\
@@ -180,17 +178,22 @@ pub async fn sync_single_chapter_archivist(
         let _ = upsert_chapter_synopsis_record(proj_dir, chapter_num, syn, hk);
     }
 
-    // 1. 先合并新增场景，便于后续器物角色与大件布景解析 `anchored_scene_id`
+    // 1. 先合并新增场景并解析母场景归属，便于后续器物角色与大件布景解析 `anchored_scene_id`
     let mut scene_arr = styled.get("scene_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
     if let Some(new_scenes) = delta.get("new_scenes").and_then(Value::as_array) {
         for ns in new_scenes {
             let nm = ns.get("name").and_then(Value::as_str).unwrap_or("").trim();
             if !nm.is_empty() && !scene_arr.iter().any(|s| names_match(s.get("name").and_then(Value::as_str).unwrap_or(""), &[], nm)) {
                 let sid = next_asset_id("scene", &scene_arr);
-                scene_arr.push(build_scene_card(&sid, ns, &v_style));
+                let mut item = ns.clone();
+                if let Some((pid, rel)) = resolve_parent_scene_link(&scene_arr, &sid, &item) {
+                    item["parent_scene_id"] = json!(pid); item["parent_scene_relation"] = json!(rel);
+                }
+                scene_arr.push(build_scene_card(&sid, &item, &v_style));
             }
         }
     }
+    sanitize_scene_parent_links(&mut scene_arr);
 
     // 2. 增量合并新增角色与换装
     let mut char_arr = styled.get("character_sheets").and_then(Value::as_array).cloned().unwrap_or_default();

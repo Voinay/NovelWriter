@@ -169,3 +169,57 @@ pub fn hydrate_setup_nodes_with_images(setup_nodes: &mut [Value], clean_lib: &Va
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::files::archive_setup_canvas::build_full_asset_setup_canvas;
+    use serde_json::json;
+
+    #[test]
+    fn test_setup_canvas_skips_reverse_angle_by_default_and_respects_opt_in() {
+        let styled = json!({
+            "scene_sheets": [
+                {
+                    "asset_id": "scene-001", "name": "凶宅客厅",
+                    "four_view_prompt": "四视图主设定", "reverse_angle_prompt": "180度反打空镜"
+                },
+                {
+                    "asset_id": "scene-002", "name": "走廊尽头",
+                    "four_view_prompt": "四视图主设定", "reverse_angle_prompt": "180度反打空镜",
+                    "include_reverse_angle_sheet": true
+                }
+            ]
+        });
+        let (nodes, _, _) = build_full_asset_setup_canvas(&styled, &json!({}), &[]);
+        let ids: Vec<&str> = nodes.iter().filter_map(|n| n.get("id").and_then(|v| v.as_str())).collect();
+        assert!(ids.contains(&"node-setup-scene-001"));
+        assert!(!ids.contains(&"node-setup-scene-rev-001"));
+        assert!(ids.contains(&"node-setup-scene-002"));
+        assert!(ids.contains(&"node-setup-scene-rev-002"));
+    }
+
+    #[test]
+    fn test_parent_scene_dag_sanitization_order_and_relation_prompts() {
+        use crate::drama::normalizer::sanitize_scene_parent_links;
+        let mut scenes = vec![
+            json!({"asset_id": "scene-006", "name": "反锁房间门口", "parent_scene_id": "scene-005", "parent_scene_relation": "sub_area", "four_view_prompt": "门口四视图"}),
+            json!({"asset_id": "scene-005", "name": "凶宅走廊", "parent_scene_id": "scene-001", "parent_scene_relation": "adjacent", "four_view_prompt": "走廊四视图"}),
+            json!({"asset_id": "scene-001", "name": "凶宅客厅", "four_view_prompt": "客厅四视图"}),
+            json!({"asset_id": "scene-bad", "name": "坏环", "parent_scene_id": "scene-bad", "four_view_prompt": "自指"}),
+        ];
+        sanitize_scene_parent_links(&mut scenes);
+        assert!(scenes[3].get("parent_scene_id").is_none());
+
+        let styled = json!({ "scene_sheets": scenes });
+        let (nodes, _, _) = build_full_asset_setup_canvas(&styled, &json!({}), &[]);
+        let scene_nodes: Vec<&serde_json::Value> = nodes.iter().filter(|n| n["id"].as_str().is_some_and(|s| s.starts_with("node-setup-scene-"))).collect();
+        // 拓扑排序：Depth 0 (scene-001, scene-bad) 必须排在 Depth 1 (scene-005) 之前，Depth 1 排在 Depth 2 (scene-006) 之前
+        let pos = |aid: &str| scene_nodes.iter().position(|n| n["data"]["dramaAssetId"] == aid).unwrap();
+        assert!(pos("scene-001") < pos("scene-005"));
+        assert!(pos("scene-005") < pos("scene-006"));
+        let p_corridor = scene_nodes[pos("scene-005")]["data"]["prompt"].as_str().unwrap();
+        let p_door = scene_nodes[pos("scene-006")]["data"]["prompt"].as_str().unwrap();
+        assert!(p_corridor.contains("【同屋风格材质参考】") && p_corridor.contains("@drama{scene-001:凶宅客厅}") && p_corridor.contains("绝不搬入母场景家具"));
+        assert!(p_door.contains("【局部母场景延续参考】") && p_door.contains("@drama{scene-005:凶宅走廊}") && p_door.contains("仅聚焦本局部区域"));
+    }
+}

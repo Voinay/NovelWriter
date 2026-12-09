@@ -7,6 +7,7 @@
 use serde_json::{json, Value};
 use std::path::Path;
 
+use crate::drama::normalizer::sanitize_scene_parent_links;
 use crate::novel::detail::{get_project_detail, ProjectDetail};
 use crate::novel::llm::LLMClient;
 use crate::novel::presets::CreationProfile;
@@ -63,21 +64,13 @@ pub fn build_character_card(asset_id: &str, raw: &Value, v_style: &str) -> Value
         format!("{CHARACTER_4X5_HEADER}\n视觉风格：{v_style}。\n人物身份与骨相特征：{name}，{app}。\n默认锁定常服（五格完全一致）：{ward}。{tex}")
     };
     let mut card = json!({
-        "asset_id": asset_id,
-        "name": name,
-        "aliases": raw.get("aliases").cloned().unwrap_or_else(|| json!([])),
-        "role": role,
-        "is_object_speaker": is_obj,
-        "appearance": app,
-        "wardrobe_default": ward,
-        "aspect_ratio": "4:5",
-        "primary_sheet_prompt": prompt,
+        "asset_id": asset_id, "name": name, "aliases": raw.get("aliases").cloned().unwrap_or_else(|| json!([])),
+        "role": role, "is_object_speaker": is_obj, "appearance": app, "wardrobe_default": ward,
+        "aspect_ratio": "4:5", "primary_sheet_prompt": prompt,
         "outfit_variants": raw.get("outfit_variants").cloned().unwrap_or_else(|| json!([])),
         "weapon_ids": raw.get("weapon_ids").cloned().unwrap_or_else(|| json!([]))
     });
-    if !anchored.is_empty() {
-        card["anchored_scene_id"] = json!(anchored);
-    }
+    if !anchored.is_empty() { card["anchored_scene_id"] = json!(anchored); }
     card
 }
 
@@ -88,19 +81,21 @@ pub fn build_scene_card(asset_id: &str, raw: &Value, v_style: &str) -> Value {
     let tod = raw.get("time_of_day").and_then(Value::as_str).unwrap_or("夜晚");
     let notes = raw.get("spatial_notes").and_then(Value::as_str).unwrap_or("");
     let tex = if !is_stylized_non_live_action(v_style) { REALMAN_SCENE_TEXTURE } else { "" };
-    json!({
-        "asset_id": asset_id,
-        "name": name,
-        "place_type": pt,
-        "time_of_day": tod,
-        "spatial_notes": notes,
-        "aspect_ratio": "16:9",
+    let mut card = json!({
+        "asset_id": asset_id, "name": name, "place_type": pt, "time_of_day": tod, "spatial_notes": notes, "aspect_ratio": "16:9",
         "four_view_prompt": format!(
             "生成一张16:9四宫格空场场景母版设定图（严禁出现任何人物、主角、路人、群演、随机车辆或动物），左上顶视平面图、右上45度轴测俯视、左下主机位正交立面、右下180度反打立面；四视图严格保持门窗家具、空间内外侧别与主光源方向一致。风格：{v_style}。场景：{name}（{pt}·{tod}）。空间陈设锚点：{notes}。{tex}"
         ),
         "reverse_angle_prompt": format!("16:9纯空场电影反打参考图（180度反打机位，无人物无路人，门窗家具与主光源方向与母版一致），{name}：{notes}。风格：{v_style}。{tex}"),
+        "reverse_angle_optional": true,
         "state_variants": raw.get("state_variants").cloned().unwrap_or_else(|| json!([]))
-    })
+    });
+    if let Some(pid) = raw.get("parent_scene_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty() && *s != asset_id) {
+        let rel = if raw.get("parent_scene_relation").and_then(Value::as_str) == Some("sub_area") { "sub_area" } else { "adjacent" };
+        card["parent_scene_id"] = json!(pid);
+        card["parent_scene_relation"] = json!(rel);
+    }
+    card
 }
 
 /// 生成单件独立原子化 `1:1` 道具卡 JSON（严禁把多件物品合并在一张卡）。
@@ -137,24 +132,27 @@ pub fn build_prop_card(asset_id: &str, raw: &Value, v_style: &str) -> Value {
     };
     let prop_tex = if !is_stylized_non_live_action(v_style) { REALMAN_PROP_TEXTURE } else { "" };
     let mut card = json!({
-        "asset_id": asset_id,
-        "name": name,
-        "is_weapon": is_w,
-        "placement": placement,
-        "owner_name": owner,
-        "neutral_gray_808080_required": gray,
-        "scale_cm_note": scale,
-        "description": desc,
-        "aspect_ratio": "1:1",
-        "image_generation_prompt": format!(
-            "生成一张1:1单件独立道具设定图（严禁出现人物或合并多件杂物），主视图45度斜侧特写+右侧微距细节。背景：{bg}。风格：{v_style}。单件道具：{name}，{desc}。物理尺寸参照：{scale}。{prop_tex}"
-        ),
+        "asset_id": asset_id, "name": name, "is_weapon": is_w, "placement": placement, "owner_name": owner,
+        "neutral_gray_808080_required": gray, "scale_cm_note": scale, "description": desc, "aspect_ratio": "1:1",
+        "image_generation_prompt": format!("生成一张1:1单件独立道具设定图（严禁出现人物或合并多件杂物），主视图45度斜侧特写+右侧微距细节。背景：{bg}。风格：{v_style}。单件道具：{name}，{desc}。物理尺寸参照：{scale}。{prop_tex}"),
         "state_variants": raw.get("state_variants").cloned().unwrap_or_else(|| json!([]))
     });
-    if !anchored.is_empty() {
-        card["anchored_scene_id"] = json!(anchored);
-    }
+    if !anchored.is_empty() { card["anchored_scene_id"] = json!(anchored); }
     card
+}
+
+/// 解析场景的母场景归属 `(parent_scene_id, parent_scene_relation)`（禁自指，按名称或 ID 匹配）。
+pub fn resolve_parent_scene_link(scenes: &[Value], self_id: &str, raw: &Value) -> Option<(String, &'static str)> {
+    let rel = if raw.get("parent_scene_relation").and_then(Value::as_str) == Some("sub_area") { "sub_area" } else { "adjacent" };
+    if let Some(id) = raw.get("parent_scene_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty() && *s != self_id) {
+        if scenes.iter().any(|s| s.get("asset_id").and_then(Value::as_str) == Some(id)) { return Some((id.to_string(), rel)); }
+    }
+    let name = raw.get("parent_scene_name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+    scenes.iter().find_map(|s| {
+        let sid = s.get("asset_id").and_then(Value::as_str)?;
+        let sn = s.get("name").and_then(Value::as_str)?.trim();
+        (sid != self_id && (sn == name || sn.contains(name) || name.contains(sn))).then(|| (sid.to_string(), rel))
+    })
 }
 
 /// 将 LLM 输出的 `anchored_scene_name` 按场景名匹配解析为 `anchored_scene_id`。
@@ -262,13 +260,14 @@ pub async fn compile_styled_assets(
 空间锚定规则（跨题材通用）：\n\
 - 活人/动物角色：`is_object_speaker` 为 false，`anchored_scene_name` 必须留空 `\"\"`；\n\
 - 固定在某房间/场景内的器物角色（如会说话的家具/器灵石碑/中控终端）：`is_object_speaker: true` 且 `anchored_scene_name` 填所属场景名；\n\
-- 随身/手持/便携道具：`placement: \"portable\"` 且 `anchored_scene_name` 留空 `\"\"`；仅大型固定布景道具（如停放载具、祭坛、休眠舱）才标 `placement: \"scene_fixture\"` 并填 `anchored_scene_name`。\n\
+- 随身/手持/便携道具：`placement: \"portable\"` 且 `anchored_scene_name` 留空 `\"\"`；仅大型固定布景道具（如停放载具、祭坛、休眠舱）才标 `placement: \"scene_fixture\"` 并填 `anchored_scene_name`；\n\
+- 场景母子关系（严格单向无环）：独立顶层主场景（如客厅/外景院落）`parent_scene_name` 留空；若某场景是母场景的局部机位（如走廊尽头门口→走廊），填 `parent_scene_name` 并设 `parent_scene_relation: \"sub_area\"`；若是同屋相邻房间（如厨房/阳台→客厅或走廊），填 `parent_scene_name` 并设 `parent_scene_relation: \"adjacent\"`。\n\
 默认视觉锚点参考：{style_hint}\n\
 严格输出单个 JSON Object：\n\
 {{\n\
   \"visual_style_anchor\": str,\n\
   \"character_sheets\": [{{\"name\": str, \"aliases\": [str], \"role\": str, \"is_object_speaker\": false, \"anchored_scene_name\": \"\", \"appearance\": str, \"wardrobe_default\": str, \"outfit_variants\": [{{\"variant_name\": str, \"outfit_prompt\": str}}]}}],\n\
-  \"scene_sheets\": [{{\"name\": str, \"place_type\": \"内景|外景\", \"time_of_day\": str, \"spatial_notes\": str}}],\n\
+  \"scene_sheets\": [{{\"name\": str, \"place_type\": \"内景|外景\", \"time_of_day\": str, \"parent_scene_name\": \"\", \"parent_scene_relation\": \"adjacent|sub_area\", \"spatial_notes\": str}}],\n\
   \"prop_sheets\": [{{\"name\": str, \"is_weapon\": bool, \"placement\": \"portable|scene_fixture\", \"anchored_scene_name\": \"\", \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}]\n\
 }}"
     );
@@ -279,8 +278,17 @@ pub async fn compile_styled_assets(
     let raw = client.call_json("reasoning", "drama_styled_assets", &sys, &user, Some(5400)).await?;
     let v_style = raw.get("visual_style_anchor").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(style_hint);
 
-    let scene_sheets: Vec<Value> = raw.get("scene_sheets").and_then(Value::as_array).cloned().unwrap_or_default()
-        .iter().enumerate().map(|(i, s)| build_scene_card(&format!("scene-{:03}", i + 1), s, v_style)).collect();
+    let raw_scenes = raw.get("scene_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut scene_sheets: Vec<Value> = raw_scenes.iter().enumerate().map(|(i, s)| build_scene_card(&format!("scene-{:03}", i + 1), s, v_style)).collect();
+    let scene_snapshot = scene_sheets.clone();
+    for (i, raw_sc) in raw_scenes.iter().enumerate() {
+        let sid = format!("scene-{:03}", i + 1);
+        if let Some((pid, rel)) = resolve_parent_scene_link(&scene_snapshot, &sid, raw_sc) {
+            scene_sheets[i]["parent_scene_id"] = json!(pid);
+            scene_sheets[i]["parent_scene_relation"] = json!(rel);
+        }
+    }
+    sanitize_scene_parent_links(&mut scene_sheets);
     let char_sheets: Vec<Value> = raw.get("character_sheets").and_then(Value::as_array).cloned().unwrap_or_default()
         .iter().enumerate().map(|(i, c)| {
             let mut item = c.clone();
@@ -312,12 +320,9 @@ pub async fn compile_styled_assets(
 }
 
 /// 保存用户在「角色·场景·道具台」对 `styled_assets.json` 所做的任意可视化增删改。
-pub fn save_styled_assets_doc(
-    workspace_root: &Path,
-    slug: &str,
-    mut styled_assets: Value,
-) -> AppResult<ProjectDetail> {
+pub fn save_styled_assets_doc(workspace_root: &Path, slug: &str, mut styled_assets: Value) -> AppResult<ProjectDetail> {
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
+    if let Some(arr) = styled_assets.get_mut("scene_sheets").and_then(Value::as_array_mut) { sanitize_scene_parent_links(arr); }
     styled_assets["from_bible_seed"] = json!(false);
     styled_assets["updated_at"] = json!(utc_now_iso());
     atomic_write_json(&proj_dir.join("drama").join("styled_assets.json"), &styled_assets)?;

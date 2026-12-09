@@ -9,25 +9,51 @@ import React from "react";
 
 import { Link2, X } from "lucide-react";
 
-import type { CharacterSheet, PropSheet } from "../../types";
+import type { CharacterSheet, PropSheet, SceneSheet } from "../../types";
 
 const MAX_SCENE_ANCHORS = 4;
 
 interface SceneAnchorBadgesProps {
   sceneId: string;
+  allScenes?: SceneSheet[];
+  parentSceneId?: string;
+  parentSceneRelation?: string;
   characters: CharacterSheet[];
   propsList: PropSheet[];
+  onChangeParentScene?: (parentId: string, relation: "sub_area" | "adjacent") => void;
   onBindCharacter: (assetId: string, sceneId: string) => void;
   onBindProp: (assetId: string, sceneId: string) => void;
 }
 
+function wouldCreateCycle(allScenes: SceneSheet[], selfId: string, candidateParentId: string): boolean {
+  let cur: string | undefined = candidateParentId;
+  const seen = new Set<string>([selfId]);
+  while (cur) {
+    if (seen.has(cur)) return true;
+    seen.add(cur);
+    cur = allScenes.find((s) => s.asset_id === cur)?.parent_scene_id;
+  }
+  return false;
+}
+
 export const SceneAnchorBadges: React.FC<SceneAnchorBadgesProps> = ({
   sceneId,
+  allScenes = [],
+  parentSceneId = "",
+  parentSceneRelation = "adjacent",
   characters,
   propsList,
+  onChangeParentScene,
   onBindCharacter,
   onBindProp,
 }) => {
+  const hasParent = Boolean(parentSceneId && allScenes.some((s) => s.asset_id === parentSceneId));
+  const fixtureQuota = hasParent ? MAX_SCENE_ANCHORS - 1 : MAX_SCENE_ANCHORS;
+  const parentCandidates = allScenes.filter(
+    (s) => s.asset_id !== sceneId && !wouldCreateCycle(allScenes, sceneId, s.asset_id),
+  );
+  const relValue: "sub_area" | "adjacent" = parentSceneRelation === "sub_area" ? "sub_area" : "adjacent";
+
   const boundChars = characters.filter(
     (c) => c.is_object_speaker && c.anchored_scene_id === sceneId,
   );
@@ -43,17 +69,49 @@ export const SceneAnchorBadges: React.FC<SceneAnchorBadgesProps> = ({
     (p) => !(p.placement === "scene_fixture" && p.anchored_scene_id === sceneId),
   );
   const canAddMore =
-    totalBound < MAX_SCENE_ANCHORS && (availableChars.length > 0 || availableProps.length > 0);
+    totalBound < fixtureQuota && (availableChars.length > 0 || availableProps.length > 0);
 
   return (
-    <div className="rounded-md border border-[var(--studio-border)] bg-[var(--studio-elevated)] px-2.5 py-2 space-y-1.5">
+    <div className="rounded-md border border-[var(--studio-border)] bg-[var(--studio-elevated)] px-2.5 py-2 space-y-2">
+      {onChangeParentScene && allScenes.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5 pb-1.5 border-b border-[var(--studio-border)] text-[11px]">
+          <span className="font-semibold text-[var(--studio-text-secondary)] shrink-0">母场景参考:</span>
+          <select
+            value={hasParent ? parentSceneId : ""}
+            onChange={(e) => onChangeParentScene(e.target.value, relValue)}
+            className="ui-select py-0.5 px-2 text-[11px] flex-1 min-w-[140px]"
+            title="指定本场景归属或相邻的母场景，生图时自动参考母场景墙地材质与色温"
+          >
+            <option value="">独立顶层主场景（无母图）</option>
+            {parentCandidates.map((s) => (
+              <option key={s.asset_id} value={s.asset_id}>
+                {s.name}（{s.asset_id}）
+              </option>
+            ))}
+          </select>
+          {hasParent && (
+            <select
+              value={relValue}
+              onChange={(e) =>
+                onChangeParentScene(parentSceneId, e.target.value === "sub_area" ? "sub_area" : "adjacent")
+              }
+              className="ui-select py-0.5 px-2 text-[11px] w-36 shrink-0"
+              title="局部子机位继承建筑结构与材质；同屋相邻只继承年代材质色温不搬家具"
+            >
+              <option value="sub_area">局部子机位</option>
+              <option value="adjacent">同屋相邻房间</option>
+            </select>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <span className="inline-flex items-center gap-1 font-semibold text-[var(--studio-text-primary)]">
           <Link2 className="w-3 h-3 text-[var(--studio-accent)]" />
-          <span>场景已绑定资产（{Math.min(totalBound, MAX_SCENE_ANCHORS)}/{MAX_SCENE_ANCHORS}）</span>
+          <span>场景已绑定器物（{Math.min(totalBound, fixtureQuota)}/{fixtureQuota}）</span>
         </span>
         <span className="text-[10px] text-[var(--studio-text-muted)]">
-          {totalBound > 0 ? "生成本场景母版时自动 @ 复用定妆图" : "纯空场 · 未绑定固定家具或大件"}
+          {totalBound > 0 || hasParent ? "生成本场景母版时自动 @ 复用定妆图" : "纯空场 · 未绑定母场景或固定家具"}
         </span>
       </div>
 

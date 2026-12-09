@@ -165,7 +165,7 @@ pub(super) fn build_v4_project_package(
             "episodeId": setup_ep_id,
             "data": {
                 "storageRootRef": "shared",
-                "outline": "全剧人物定妆/换装、场景四视图/180°反打/状态变化、道具/状态变化与角色音色参考总览",
+                "outline": "全剧人物定妆/换装、场景四视图/状态变化（独立180°反打按需可选）、道具/状态变化与角色音色参考总览",
                 "script": sanitize_for_v4(&json!(setup_text), &valid_assets, &valid_voices, &drama_re),
                 "scriptFile": { "fileName": setup_fname, "relativePath": rel_setup, "digest": sha256_hex(&format!("{setup_text}\n")), "sourceName": setup_fname },
                 "creative": sanitize_for_v4(&setup_creative, &valid_assets, &valid_voices, &drama_re),

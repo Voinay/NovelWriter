@@ -185,7 +185,7 @@ export const ProductionBoardPanel: React.FC = () => {
         {show("scenes") && (
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold m-0">二、场景四视图母版、180°反打与同景变化 ({scenes.length})</h2>
+              <h2 className="text-sm font-bold m-0">二、场景四视图母版与同景变化 ({scenes.length})</h2>
               <button type="button" onClick={() => jumpEdit("scenes_props")} className="ui-btn ui-btn--sm">
                 <Palette className="w-3 h-3" /> 去 ④ 编辑场景
               </button>
@@ -194,10 +194,11 @@ export const ProductionBoardPanel: React.FC = () => {
               {scenes.map((s) => (
                 <div key={s.asset_id} className="ui-card p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 font-bold">
+                    <div className="flex flex-wrap items-center gap-1.5 font-bold">
                       <span className="ui-badge font-mono">{s.asset_id}</span>
                       <span>{s.name}</span>
                       <span className="ui-badge">{s.place_type ?? "内景"} · {s.time_of_day ?? "夜晚"}</span>
+                      {s.parent_scene_id && <span className="ui-badge ui-badge--accent">{s.parent_scene_relation === "sub_area" ? "局部子机位" : "同屋相邻"} ← {scenes.find((p) => p.asset_id === s.parent_scene_id)?.name ?? s.parent_scene_id}</span>}
                     </div>
                     <button
                       type="button"
@@ -209,9 +210,10 @@ export const ProductionBoardPanel: React.FC = () => {
                   </div>
                   <p className="m-0 text-[var(--studio-text-secondary)] line-clamp-3">{s.four_view_prompt}</p>
                   {s.reverse_angle_prompt && (
-                    <p className="m-0 text-[11px] text-[var(--studio-text-muted)] line-clamp-2">
-                      180°反打：{s.reverse_angle_prompt}
-                    </p>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--studio-text-muted)]">
+                      <span className="truncate">可选 180°反打（四视图右下已含，按需单补）：{s.reverse_angle_prompt}</span>
+                      <button type="button" onClick={() => copyPrompt(`${s.name}·可选反打`, s.reverse_angle_prompt!)} className="ui-btn ui-btn--ghost py-0.5 px-1.5 text-[10.5px] shrink-0">复制</button>
+                    </div>
                   )}
                   {(s.state_variants?.length ?? 0) > 0 && (
                     <div className="pt-1.5 border-t border-[var(--studio-border)] flex flex-wrap gap-1.5">

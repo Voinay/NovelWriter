@@ -4,7 +4,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
-use crate::files::archive_scene_anchors::{apply_scene_anchor_mentions, build_outfit_variant_prompt, build_scene_variant_prompt, collect_scene_anchors};
+use crate::files::archive_scene_anchors::{apply_scene_parent_and_anchors, build_outfit_variant_prompt, build_scene_variant_prompt, collect_scene_anchors, scene_tree_depth};
 
 const COLS: i32 = 8;
 
@@ -80,29 +80,28 @@ pub fn build_full_asset_setup_canvas(
         cursor_y += (outfit_idx.div_ceil(COLS as usize) as i32) * 470 + 80;
     }
 
-    // 3. 场景基础四视图母版 + 180° 反打空景（若存在显式空间锚定的固定器物/大件布景，自动注入 @drama 引用）
+    // 3. 场景基础四视图母版（右下角已含 180° 反打立面；独立 180° 反打空镜默认按需可选，仅显式勾选时生成节点）
     let scene_anchors = collect_scene_anchors(styled);
     let mut scene_node_idx = 0usize;
     if let Some(scenes) = styled.get("scene_sheets").and_then(Value::as_array) {
         if !scenes.is_empty() {
-            summary_lines.push(format!("\n二、场景母版与反打空景（{} 处）", scenes.len()));
-            for (idx, sc) in scenes.iter().enumerate() {
+            summary_lines.push(format!("\n二、场景四视图母版（{} 处，含右下 180° 反打立面，按母→子拓扑排序）", scenes.len()));
+            let mut ordered: Vec<(usize, &Value)> = scenes.iter().enumerate().collect();
+            ordered.sort_by_key(|(idx, sc)| (scene_tree_depth(scenes, sc.get("asset_id").and_then(Value::as_str).unwrap_or("")), *idx));
+            for (idx, sc) in ordered {
                 let sid = sc.get("asset_id").and_then(Value::as_str).unwrap_or("scene-001");
                 let sname = sc.get("name").and_then(Value::as_str).unwrap_or("场景");
                 let ratio = sc.get("aspect_ratio").and_then(Value::as_str).unwrap_or("16:9");
                 let raw_four_view = sc.get("four_view_prompt").or_else(|| sc.get("prompt")).and_then(Value::as_str).unwrap_or("").trim();
                 let raw_reverse = sc.get("reverse_angle_prompt").and_then(Value::as_str).unwrap_or("").trim();
-                let four_view = apply_scene_anchor_mentions(raw_four_view, scene_anchors.get(sid));
-                let reverse = if raw_reverse.is_empty() { String::new() } else { apply_scene_anchor_mentions(raw_reverse, scene_anchors.get(sid)) };
+                let include_rev = sc.get("include_reverse_angle_sheet").and_then(Value::as_bool) == Some(true);
+                let four_view = apply_scene_parent_and_anchors(styled, sc, raw_four_view, scene_anchors.get(sid));
+                let reverse = if include_rev && !raw_reverse.is_empty() { apply_scene_parent_and_anchors(styled, sc, raw_reverse, scene_anchors.get(sid)) } else { String::new() };
                 let (col, row) = ((scene_node_idx as i32) % COLS, (scene_node_idx as i32) / COLS);
                 nodes.push(json!({
                     "id": format!("node-setup-scene-{:03}", idx + 1), "type": "ai-image",
                     "position": { "x": 80 + col * 410, "y": cursor_y + row * 320 },
-                    "data": {
-                        "type": "ai-image", "displayId": disp_id, "label": format!("【场景四视图】{sname}"),
-                        "role": "generator", "status": "idle", "dramaAssetId": sid, "dramaAssetKind": "scene",
-                        "aspectRatio": ratio, "imageSize": "2K", "prompt": four_view, "nodeWidth": 360, "nodeHeight": 240
-                    }
+                    "data": { "type": "ai-image", "displayId": disp_id, "label": format!("【场景四视图】{sname}"), "role": "generator", "status": "idle", "dramaAssetId": sid, "dramaAssetKind": "scene", "aspectRatio": ratio, "imageSize": "2K", "prompt": four_view, "nodeWidth": 360, "nodeHeight": 240 }
                 }));
                 summary_lines.push(format!("- {sname} ({sid})：{four_view}"));
                 scene_node_idx += 1;
@@ -112,13 +111,7 @@ pub fn build_full_asset_setup_canvas(
                     nodes.push(json!({
                         "id": format!("node-setup-scene-rev-{:03}", idx + 1), "type": "ai-image",
                         "position": { "x": 80 + rcol * 410, "y": cursor_y + rrow * 320 },
-                        "data": {
-                            "type": "ai-image", "displayId": disp_id, "label": format!("【场景180°反打】{sname}"),
-                            "role": "generator", "status": "idle", "dramaAssetId": sid, "dramaAssetKind": "scene",
-                            "aspectRatio": ratio, "imageSize": "2K",
-                            "prompt": format!("@drama{{{sid}:{sname}}} {reverse}"),
-                            "nodeWidth": 360, "nodeHeight": 240
-                        }
+                        "data": { "type": "ai-image", "displayId": disp_id, "label": format!("【可选·场景180°反打】{sname}"), "role": "generator", "status": "idle", "dramaAssetId": sid, "dramaAssetKind": "scene", "aspectRatio": ratio, "imageSize": "2K", "prompt": format!("@drama{{{sid}:{sname}}} {reverse}"), "nodeWidth": 360, "nodeHeight": 240 }
                     }));
                     scene_node_idx += 1;
                     disp_id += 1;

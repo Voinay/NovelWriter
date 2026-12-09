@@ -4,6 +4,7 @@
 
 use regex::Regex;
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 
 pub use crate::drama::normalizer_audio::{
     normalize_drama_pack, normalize_music_pack, normalize_voice_cast,
@@ -26,6 +27,51 @@ pub fn clean_python_dict_string(raw: &str) -> (String, Option<String>) {
         }
     }
     (trimmed.to_string(), None)
+}
+
+/// 校验并归一化场景树的 `parent_scene_id` 与 `parent_scene_relation`（去自指、去无效目标、去环、限深 ≤ 4）。
+pub fn sanitize_scene_parent_links(scenes: &mut [Value]) {
+    let valid_ids: HashSet<String> = scenes
+        .iter()
+        .filter_map(|s| s.get("asset_id").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty()).map(String::from))
+        .collect();
+    let mut parent_map: HashMap<String, String> = HashMap::new();
+    for s in scenes.iter() {
+        let Some(id) = s.get("asset_id").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty()) else { continue };
+        if let Some(pid) = s.get("parent_scene_id").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty() && *p != id && valid_ids.contains(*p)) {
+            parent_map.insert(id.to_string(), pid.to_string());
+        }
+    }
+    for s in scenes.iter_mut() {
+        let id = s.get("asset_id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let mut valid_parent = parent_map.get(&id).cloned();
+        if let Some(ref start_p) = valid_parent {
+            let mut seen = HashSet::from([id.clone()]);
+            let mut cur = Some(start_p.clone());
+            let mut depth = 0usize;
+            while let Some(node) = cur {
+                depth += 1;
+                if !seen.insert(node.clone()) || depth > 4 {
+                    valid_parent = None;
+                    break;
+                }
+                cur = parent_map.get(&node).cloned();
+            }
+        }
+        if let Some(obj) = s.as_object_mut() {
+            if let Some(pid) = valid_parent {
+                let rel = match obj.get("parent_scene_relation").and_then(Value::as_str).map(str::trim) {
+                    Some("sub_area") => "sub_area",
+                    _ => "adjacent",
+                };
+                obj.insert("parent_scene_id".into(), json!(pid));
+                obj.insert("parent_scene_relation".into(), json!(rel));
+            } else {
+                obj.remove("parent_scene_id");
+                obj.remove("parent_scene_relation");
+            }
+        }
+    }
 }
 
 /// 归一化 `drama/styled_assets.json`（统一输出干净的 `character_sheets`、`scene_sheets`、`prop_sheets`）。
@@ -151,10 +197,14 @@ pub fn normalize_styled_assets(
                 "spatial_notes": s.get("spatial_notes").or_else(|| s.get("environment")).and_then(Value::as_str).unwrap_or(""),
                 "four_view_prompt": s.get("four_view_prompt").or_else(|| s.get("prompt")).and_then(Value::as_str).unwrap_or(""),
                 "reverse_angle_prompt": s.get("reverse_angle_prompt").or_else(|| s.get("reverse_angle_anchor")).and_then(Value::as_str).unwrap_or(""),
+                "reverse_angle_optional": true,
                 "state_variants": s.get("state_variants").cloned().unwrap_or_else(|| json!([])),
                 "aspect_ratio": "16:9"
             })).collect();
         doc["scene_sheets"] = json!(mapped);
+    }
+    if let Some(arr) = doc.get_mut("scene_sheets").and_then(Value::as_array_mut) {
+        sanitize_scene_parent_links(arr);
     }
 
     if doc.get("prop_sheets").is_none() {

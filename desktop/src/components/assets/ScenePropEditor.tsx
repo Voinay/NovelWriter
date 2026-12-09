@@ -153,11 +153,9 @@ export const ScenePropEditor: React.FC = () => {
                 <input value={sc.time_of_day ?? "夜晚"} onChange={(e) => updateScene(idx, { time_of_day: e.target.value })} placeholder="昼 / 夜 / 黄昏" className="ui-input py-1" />
               </div>
               <SceneAnchorBadges
-                sceneId={sc.asset_id}
-                characters={charsList}
-                propsList={propsList}
-                onBindCharacter={bindCharacterToScene}
-                onBindProp={bindPropToScene}
+                sceneId={sc.asset_id} allScenes={scenes} parentSceneId={sc.parent_scene_id} parentSceneRelation={sc.parent_scene_relation}
+                characters={charsList} propsList={propsList} onBindCharacter={bindCharacterToScene} onBindProp={bindPropToScene}
+                onChangeParentScene={(pid, rel) => updateScene(idx, { parent_scene_id: pid || undefined, parent_scene_relation: pid ? rel : undefined })}
               />
               <textarea
                 rows={3}

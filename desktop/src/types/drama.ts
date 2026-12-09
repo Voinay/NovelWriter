@@ -158,17 +158,13 @@ export interface SceneStateVariant {
   referenced_prop_ids?: string[];
 }
 
-/** 16:9 四宫格场景与 180° 反打锚点卡（支持同场景多状态变化）。 */
+/** 16:9 四宫格场景设定卡（支持母场景归属、同场景多状态变化；独立 180° 反打按需可选）。 */
 export interface SceneSheet {
-  asset_id: string;
-  name: string;
-  place_type?: string;
-  time_of_day?: string;
-  spatial_notes?: string;
-  four_view_prompt: string;
-  reverse_angle_prompt?: string;
-  state_variants?: SceneStateVariant[];
-  aspect_ratio?: string;
+  asset_id: string; name: string; place_type?: string; time_of_day?: string; spatial_notes?: string;
+  four_view_prompt: string; reverse_angle_prompt?: string; reverse_angle_optional?: boolean;
+  include_reverse_angle_sheet?: boolean; parent_scene_id?: string;
+  parent_scene_relation?: "sub_area" | "adjacent" | string;
+  state_variants?: SceneStateVariant[]; aspect_ratio?: string;
 }
 
 /** 同道具多状态变化（如未出鞘/激活发光/破损/升级形态，共享母道具主体造型与尺寸）。 */

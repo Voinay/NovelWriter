@@ -191,22 +191,49 @@ pub fn collect_scene_anchors(styled: &Value) -> HashMap<String, Vec<(String, Str
 
 /// 若该场景存在固定锚定物，在提示词前部自动附加标准 `@drama{id:name}` 胶囊引用（无锚定则原样透传）。
 pub fn apply_scene_anchor_mentions(prompt: &str, anchors: Option<&Vec<(String, String)>>) -> String {
-    let Some(list) = anchors.filter(|a| !a.is_empty()) else {
-        return prompt.to_string();
-    };
-    let missing: Vec<String> = list
-        .iter()
-        .filter(|(aid, _)| !prompt.contains(&format!("@drama{{{aid}:")))
-        .map(|(aid, name)| format!("@drama{{{aid}:{name}}}"))
-        .collect();
-    if missing.is_empty() {
-        return prompt.to_string();
+    let Some(list) = anchors.filter(|a| !a.is_empty()) else { return prompt.to_string(); };
+    let missing: Vec<String> = list.iter().filter(|(aid, _)| !prompt.contains(&format!("@drama{{{aid}:"))).map(|(aid, name)| format!("@drama{{{aid}:{name}}}")).collect();
+    if missing.is_empty() { return prompt.to_string(); }
+    format!("【场景内固定器物/大件陈设锚点（请严格对齐以下已定妆造型与材质，仅禁活人与动物）】{}。\n{}", missing.join("、"), prompt)
+}
+
+/// 计算场景在 `parent_scene_id` 树中的深度（顶层主场景为 0，带防环上限 4），用于按主→子顺序排列生成。
+pub fn scene_tree_depth(scenes: &[Value], sid: &str) -> usize {
+    let mut cur = sid;
+    let mut depth = 0usize;
+    let mut seen = Vec::new();
+    while depth < 4 {
+        seen.push(cur);
+        let next = scenes.iter().find(|s| s.get("asset_id").and_then(Value::as_str) == Some(cur))
+            .and_then(|s| s.get("parent_scene_id").and_then(Value::as_str)).map(str::trim).filter(|p| !p.is_empty());
+        match next {
+            Some(p) if !seen.contains(&p) => { cur = p; depth += 1; }
+            _ => break,
+        }
     }
-    format!(
-        "【场景内固定器物/大件陈设锚点（请严格对齐以下已定妆造型与材质，仅禁活人与动物）】{}。\n{}",
-        missing.join("、"),
-        prompt
-    )
+    depth
+}
+
+/// 融合「母场景延续参考（`parent_scene_id` + `sub_area`/`adjacent`）」与「固定器物锚点」（总参考上限 ≤ 4）。
+pub fn apply_scene_parent_and_anchors(styled: &Value, sc: &Value, prompt: &str, anchors: Option<&Vec<(String, String)>>) -> String {
+    let sid = sc.get("asset_id").and_then(Value::as_str).unwrap_or("").trim();
+    let pid = sc.get("parent_scene_id").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty() && *p != sid);
+    let parent_name = pid.and_then(|p| {
+        styled.get("scene_sheets").and_then(Value::as_array)?
+            .iter().find(|s| s.get("asset_id").and_then(Value::as_str) == Some(p))
+            .and_then(|s| s.get("name").and_then(Value::as_str)).map(str::trim).filter(|n| !n.is_empty())
+    });
+    let max_fixtures = if parent_name.is_some() { MAX_ANCHORS_PER_SCENE.saturating_sub(1) } else { MAX_ANCHORS_PER_SCENE };
+    let trimmed_anchors: Option<Vec<(String, String)>> = anchors.map(|v| v.iter().take(max_fixtures).cloned().collect());
+    let with_fixtures = apply_scene_anchor_mentions(prompt, trimmed_anchors.as_ref());
+    let (Some(p_id), Some(p_name)) = (pid, parent_name) else { return with_fixtures; };
+    if with_fixtures.contains(&format!("@drama{{{p_id}:")) { return with_fixtures; }
+    let header = if sc.get("parent_scene_relation").and_then(Value::as_str) == Some("sub_area") {
+        format!("【局部母场景延续参考】继承@drama{{{p_id}:{p_name}}}的建筑结构、墙地材质、门框与主光色调，仅聚焦本局部区域，严禁将其他房间家具搬入，仅禁活人与动物。")
+    } else {
+        format!("【同屋风格材质参考】仅延续@drama{{{p_id}:{p_name}}}的建筑年代、墙面旧痕、地砖质感与冷暖色温以统一整屋美术，严格按本房间独立户型与专属陈设作画，绝不搬入母场景家具，仅禁活人与动物。")
+    };
+    format!("{header}\n{with_fixtures}")
 }
 
 #[cfg(test)]
@@ -257,88 +284,25 @@ mod tests {
             ]
         });
 
-        // 1. 未显式勾选道具时，不自动塞入灰底道具图，且采用纯正向 2×2 满铺约束（无反向触发词）
         let var_default = json!({ "variant_name": "入夜胶带布防态" });
-        let p_def = build_scene_variant_prompt(
-            &styled,
-            "scene-001",
-            "凶宅客厅",
-            "（深夜）",
-            "入夜胶带布防态",
-            &var_default,
-            "仅在入户门框叠加三层黄色警示胶带围挡，沙发前地毯铺开深色薄睡袋。",
-        );
-        assert!(p_def.contains("@drama{scene-001:凶宅客厅}"));
-        assert!(p_def.contains("整幅16:9画布严格仅由2行×2列共4个等大实景房间格子满铺"));
-        assert!(p_def.contains("四个视图必须全部同步"));
-        assert!(!p_def.contains("@drama{prop-"));
-        assert!(!p_def.contains("灰底道具图"));
-        assert!(!p_def.contains("产品特写格"));
-        assert!(!p_def.contains("核心陈设不变"));
+        let p_def = build_scene_variant_prompt(&styled, "scene-001", "凶宅客厅", "（深夜）", "入夜胶带布防态", &var_default, "仅在入户门框叠加三层黄色警示胶带围挡，沙发前地毯铺开深色薄睡袋。");
+        assert!(p_def.contains("@drama{scene-001:凶宅客厅}") && p_def.contains("整幅16:9画布严格仅由2行×2列共4个等大实景房间格子满铺") && p_def.contains("四个视图必须全部同步"));
+        assert!(!p_def.contains("@drama{prop-") && !p_def.contains("灰底道具图") && !p_def.contains("产品特写格") && !p_def.contains("核心陈设不变"));
 
-        // 2. 用户显式勾选道具且正文含全名时，原地替换为 @drama 胶囊，并附加正向融入说明
-        let var_opt_in = json!({
-            "variant_name": "入夜胶带布防态",
-            "referenced_prop_ids": ["prop-002", "prop-015"]
-        });
-        let p_opt = build_scene_variant_prompt(
-            &styled,
-            "scene-001",
-            "凶宅客厅",
-            "（深夜）",
-            "入夜胶带布防态",
-            &var_opt_in,
-            "仅在入户门框叠加三层黄色警示胶带围挡，沙发前地毯铺开深色薄睡袋。",
-        );
-        assert!(p_opt.contains("三层@drama{prop-002:黄色警示胶带}围挡"));
-        assert!(p_opt.contains("深色薄@drama{prop-015:睡袋}"));
-        assert!(p_opt.contains("仅提取主体外观按真实透视自然融入房间实景中"));
-        assert!(!p_opt.contains("灰底道具图"));
+        let var_opt_in = json!({ "variant_name": "入夜胶带布防态", "referenced_prop_ids": ["prop-002", "prop-015"] });
+        let p_opt = build_scene_variant_prompt(&styled, "scene-001", "凶宅客厅", "（深夜）", "入夜胶带布防态", &var_opt_in, "仅在入户门框叠加三层黄色警示胶带围挡，沙发前地毯铺开深色薄睡袋。");
+        assert!(p_opt.contains("三层@drama{prop-002:黄色警示胶带}围挡") && p_opt.contains("深色薄@drama{prop-015:睡袋}") && p_opt.contains("仅提取主体外观按真实透视自然融入房间实景中") && !p_opt.contains("灰底道具图"));
 
-        // 3. 显式勾选了正文未直呼全名的道具时，自动补在头部参考区
-        let var_explicit = json!({
-            "variant_name": "茶歇态",
-            "referenced_prop_ids": ["prop-001"]
-        });
-        let p_exp = build_scene_variant_prompt(
-            &styled,
-            "scene-001",
-            "凶宅客厅",
-            "（午后）",
-            "茶歇态",
-            &var_explicit,
-            "茶几上放着装满热茶的杯子。",
-        );
+        let var_explicit = json!({ "variant_name": "茶歇态", "referenced_prop_ids": ["prop-001"] });
+        let p_exp = build_scene_variant_prompt(&styled, "scene-001", "凶宅客厅", "（午后）", "茶歇态", &var_explicit, "茶几上放着装满热茶的杯子。");
         assert!(p_exp.contains("本状态新增道具参考：@drama{prop-001:超大号保温杯}"));
 
-        // 4. 同人换装支持按需显式绑定穿戴/手持道具（默认不自动塞入，勾选后原地替换或头部补齐）
         let ov_plain = json!({ "variant_name": "试睡全副武装" });
-        let p_ov_plain = build_outfit_variant_prompt(
-            &styled,
-            "char-001",
-            "陆拾",
-            "试睡全副武装",
-            &ov_plain,
-            "冲锋衣外加黄色警示胶带斜挎，怀抱保温杯。",
-        );
-        assert!(p_ov_plain.contains("上二下三共5个独立人物格满铺"));
-        assert!(p_ov_plain.contains("@drama{char-001:陆拾}"));
-        assert!(!p_ov_plain.contains("@drama{prop-"));
+        let p_ov_plain = build_outfit_variant_prompt(&styled, "char-001", "陆拾", "试睡全副武装", &ov_plain, "冲锋衣外加黄色警示胶带斜挎，怀抱保温杯。");
+        assert!(p_ov_plain.contains("上二下三共5个独立人物格满铺") && p_ov_plain.contains("@drama{char-001:陆拾}") && !p_ov_plain.contains("@drama{prop-"));
 
-        let ov_opt = json!({
-            "variant_name": "试睡全副武装",
-            "referenced_prop_ids": ["prop-002", "prop-001"]
-        });
-        let p_ov_opt = build_outfit_variant_prompt(
-            &styled,
-            "char-001",
-            "陆拾",
-            "试睡全副武装",
-            &ov_opt,
-            "冲锋衣外加黄色警示胶带斜挎，怀抱保温杯。",
-        );
-        assert!(p_ov_opt.contains("外加@drama{prop-002:黄色警示胶带}斜挎"));
-        assert!(p_ov_opt.contains("本造型穿戴/手持道具参考：@drama{prop-001:超大号保温杯}"));
-        assert!(p_ov_opt.contains("自然穿戴或手持于人物身上"));
+        let ov_opt = json!({ "variant_name": "试睡全副武装", "referenced_prop_ids": ["prop-002", "prop-001"] });
+        let p_ov_opt = build_outfit_variant_prompt(&styled, "char-001", "陆拾", "试睡全副武装", &ov_opt, "冲锋衣外加黄色警示胶带斜挎，怀抱保温杯。");
+        assert!(p_ov_opt.contains("外加@drama{prop-002:黄色警示胶带}斜挎") && p_ov_opt.contains("本造型穿戴/手持道具参考：@drama{prop-001:超大号保温杯}") && p_ov_opt.contains("自然穿戴或手持于人物身上"));
     }
 }
