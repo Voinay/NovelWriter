@@ -16,9 +16,10 @@ use tauri::AppHandle;
 use crate::drama::archivist::sync_project_archivist;
 use crate::drama::music_director::{build_music_library_brief, compile_music_pack};
 use crate::drama::normalizer::{normalize_drama_pack, normalize_styled_assets, normalize_voice_cast};
+use crate::drama::shotlist_postprocess::{bind_block_voice_tokens, collect_visual_asset_tokens, hydrate_voice_cast_from_disk, sync_episode_derived_fields};
 use crate::drama::video_prompt_adapter::{
     build_episode_pacing_directive, build_neighbor_continuity_hint, build_video_model_prompt_directive,
-    collect_locked_voice_tokens, enforce_video_block_limits, resolve_video_model_spec,
+    collect_locked_voice_tokens, enforce_video_block_limits, resolve_video_model_spec, strip_object_speaker_mouths,
 };
 use crate::drama::voice_catalog::compile_voice_cast;
 use crate::novel::detail::{get_project_detail, ProjectDetail};
@@ -102,58 +103,24 @@ fn build_voice_accent_guide(voice_cast: &Value) -> String {
 }
 
 async fn compile_episode_from_chapter(
-    client: &LLMClient,
-    ep_num: u32,
-    title: &str,
-    chapter_text: &str,
-    bible: &Value,
-    profile_directives: &str,
-    styled_assets: &Value,
-    voice_cast: &Value,
-    chapter_appearance: Option<&Value>,
-    neighbor_hint: &str,
-    music_brief: &str,
-    cfg: &ScriptCompileConfig,
+    client: &LLMClient, ep_num: u32, title: &str, chapter_text: &str, bible: &Value,
+    profile_directives: &str, styled_assets: &Value, voice_cast: &Value,
+    chapter_appearance: Option<&Value>, neighbor_hint: &str, music_brief: &str, cfg: &ScriptCompileConfig,
 ) -> AppResult<Value> {
     let model_spec = resolve_video_model_spec(&cfg.target_video_model);
     let blk_sec = cfg.block_duration_sec.clamp(model_spec.min_sec, model_spec.max_sec);
     let pacing_desc = build_episode_pacing_directive(cfg.target_episode_sec, blk_sec, &cfg.aspect_ratio, chapter_text.chars().count());
     let max_chars = cfg.max_line_chars.clamp(10, 40);
-
-    let asset_tokens: Vec<String> = ["character_sheets", "scene_sheets", "prop_sheets"]
-        .iter()
-        .flat_map(|k| styled_assets.get(*k).and_then(Value::as_array).cloned().unwrap_or_default())
-        .filter_map(|it| Some(format!("@drama{{{}:{}}}", it.get("asset_id")?.as_str()?, it.get("name")?.as_str()?)))
-        .collect();
+    let asset_tokens = collect_visual_asset_tokens(styled_assets);
     let voice_tokens = collect_locked_voice_tokens(voice_cast);
-    let model_directive = build_video_model_prompt_directive(model_spec, blk_sec, cfg.no_sub_no_bgm_lock, &cfg.dialogue_mode);
+    let model_directive = build_video_model_prompt_directive(model_spec, blk_sec, &cfg.aspect_ratio, cfg.no_sub_no_bgm_lock, &cfg.dialogue_mode);
 
-    let lock_rule = if cfg.no_sub_no_bgm_lock {
-        "每个视频块末尾【声音】段必须固定落句：`无配乐、无旁白、无字幕、无水印。`（严禁在视频提示词中混入配乐，BGM 全部走后期独立建议单！）"
-    } else {
-        "末尾【声音】段仅允许台词间隙铺垫极克制氛围配乐、人声开口自动压低，并保持无旁白、无字幕、无水印"
-    };
-    let mode_rule = if cfg.dialogue_mode == "silent_post_dub" {
-        "【纯画面+后期配音模式】：时间轴只写角色神态微动作与现场物理声，不写同期开口音频；台词单独记录在 `dialogue_lines`。"
-    } else {
-        "【同期音画直出模式】：说话镜头必须写清人物“嘴部清楚”，把台词与简短自然的语气/方言提示只写一次在开口那一拍（严禁冗长发声解剖括号与重复抄写台词），末尾【声音】段统一写明同期开口、口型同步、声线清楚可辨；同时在 `dialogue_lines` 结构化保留对应台词。"
-    };
-    let silence_rule = if cfg.silence_lock {
-        "无说话人拍段只写物理动作与真实环境声，不出现多余嘴动或抢话"
-    } else {
-        "自然融入现场动作声与环境底噪"
-    };
+    let lock_rule = if cfg.no_sub_no_bgm_lock { "每个视频块末尾【声音】段必须固定落句：`无配乐、无旁白、无字幕、无水印。`（严禁在视频提示词中混入配乐，BGM 全部走后期独立建议单！）" } else { "末尾【声音】段仅允许台词间隙铺垫极克制氛围配乐、人声开口自动压低，并保持无旁白、无字幕、无水印" };
+    let mode_rule = if cfg.dialogue_mode == "silent_post_dub" { "【纯画面+后期配音模式】：时间轴只写角色神态微动作与现场物理声，不写同期开口音频；台词单独记录在 `dialogue_lines`。" } else { "【同期音画直出模式】：活人说话镜头才写“嘴部清楚”与口型同步；家具/器物角色（`is_object_speaker`）发声严禁写嘴部或口型，只写原物外观不变、本体微震传声；台词与自然语气/方言提示只写一次在开口那一拍，并保留在 `dialogue_lines`。" };
+    let silence_rule = if cfg.silence_lock { "无说话人拍段只写物理动作与真实环境声，不出现多余嘴动或抢话" } else { "自然融入现场动作声与环境底噪" };
     let visual_anchor = styled_assets.get("visual_style_anchor").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or("实拍35mm电影写实质感");
     let accent_guide = build_voice_accent_guide(voice_cast);
-    let appearance_hint = chapter_appearance
-        .filter(|v| {
-            ["present_character_names", "present_scene_names", "present_prop_names"]
-                .iter()
-                .any(|k| v.get(*k).and_then(Value::as_array).is_some_and(|a| !a.is_empty()))
-        })
-        .and_then(|v| serde_json::to_string(v).ok())
-        .map(|s| format!("\n【本章专职场记核准出场清单（严禁跨章串戏）】：{s}"))
-        .unwrap_or_default();
+    let appearance_hint = chapter_appearance.filter(|v| ["present_character_names", "present_scene_names", "present_prop_names"].iter().any(|k| v.get(*k).and_then(Value::as_array).is_some_and(|a| !a.is_empty()))).and_then(|v| serde_json::to_string(v).ok()).map(|s| format!("\n【本章专职场记核准出场清单（严禁跨章串戏）】：{s}")).unwrap_or_default();
 
     let sys = format!(
         "你是顶级 AI 短剧/漫剧编导与后期混音指导。请将本章改编为分集剧本、电影小说化分镜与《后期独立 BGM 情绪分段建议单》（{pacing_desc}）：\n\
@@ -176,19 +143,28 @@ async fn compile_episode_from_chapter(
         cfg.aspect_ratio, cfg.silence_lock
     );
 
+    let obj_speakers: Vec<String> = styled_assets.get("character_sheets").and_then(Value::as_array)
+        .map(|a| a.iter().filter(|c| c.get("is_object_speaker").and_then(Value::as_bool) == Some(true)).filter_map(|c| c.get("name").and_then(Value::as_str).map(String::from)).collect()).unwrap_or_default();
+    let obj_hint = if obj_speakers.is_empty() { String::new() } else { format!("\n【器物发声角色（严禁写“嘴部清楚/口型同步”，保持原物外观绝不长嘴，仅本体震动传声）】：{}", obj_speakers.join("、")) };
     let voice_token_section = if voice_tokens.is_empty() { "（当前尚无已锁定本地参考声纹，按自然语气/方言提示书写即可）".to_string() } else { voice_tokens.join(", ") };
     let user = format!(
-        "【本项目视觉画风锚点】：{visual_anchor}\n\n【角色语种/方言声线硬锁表】：\n{accent_guide}{appearance_hint}{neighbor_hint}{music_brief}\n\n【可用 `@drama` 视觉资产胶囊】：\n{}\n\n【可用 `@drama` 角色音色胶囊（有说话人时可挂入，单段 ≤ {}）】：\n{voice_token_section}\n\n【最新设定圣经】：\n{}\n\n【第 {ep_num} 章原文《{title}》】：\n{chapter_text}",
+        "【本项目视觉画风锚点】：{visual_anchor}\n\n【角色语种/方言声线硬锁表】：\n{accent_guide}{obj_hint}{appearance_hint}{neighbor_hint}{music_brief}\n\n【可用 `@drama` 视觉资产胶囊】：\n{}\n\n【可用 `@drama` 角色音色胶囊（有说话人时可挂入，单段 ≤ {}）】：\n{voice_token_section}\n\n【最新设定圣经】：\n{}\n\n【第 {ep_num} 章原文《{title}》】：\n{chapter_text}",
         asset_tokens.join(", "), model_spec.max_audios, serde_json::to_string_pretty(bible).unwrap_or_default()
     );
     let mut ep = client.call_json("reasoning", &format!("drama_ep{ep_num:02}"), &sys, &user, Some(16384)).await?;
     let mut actual_dur_sec = 0u32;
     if let Some(blks) = ep.get_mut("video_15s_blocks").and_then(Value::as_array_mut) {
         for (idx, blk) in blks.iter_mut().enumerate() {
+            bind_block_voice_tokens(blk, voice_cast, model_spec);
             enforce_video_block_limits(blk, model_spec);
+            strip_object_speaker_mouths(blk, &obj_speakers);
             let d = blk.get("duration_sec").and_then(Value::as_u64).unwrap_or(blk_sec as u64) as u32;
             blk["block_index"] = json!(idx + 1);
             blk["time_range"] = json!(format!("{actual_dur_sec}-{}s", actual_dur_sec + d));
+            blk["prompt_dialect"] = json!(model_spec.id);
+            if let Some(p) = blk.get("prompt").and_then(Value::as_str).map(String::from) {
+                blk["prompt_variants"] = json!({ model_spec.id: p });
+            }
             actual_dur_sec += d;
         }
     }
@@ -203,6 +179,7 @@ async fn compile_episode_from_chapter(
     ep["episode_id"] = json!(format!("ep-{ep_num:03}")); ep["target_duration_sec"] = json!(actual_dur_sec);
     ep["aspect_ratio"] = json!(cfg.aspect_ratio); ep["dialogue_mode"] = json!(cfg.dialogue_mode);
     ep["target_video_model"] = json!(model_spec.id);
+    ep["available_prompt_dialects"] = json!([model_spec.id]);
     ep["episode_script"] = json!(script);
     ep["script_fingerprint"] = json!(aicanvas_episode_script_fingerprint(&script));
     ep["script_sha256"] = json!(sha256_hex(&script));
@@ -226,37 +203,32 @@ pub async fn compile_full_drama_pack(
     let directives = format!("{}{}", build_profile_prompt_directives(&profile), build_active_skills_prompt_block(workspace_root, &proj_dir, &["storyboard"], hints));
 
     let all_nums = list_chapter_numbers(&proj_dir);
-    if all_nums.is_empty() {
-        return Err(AppError::invalid("当前项目尚无章节，无法编译剧本与分镜"));
-    }
-    let target_eps: Vec<u32> = if cfg.chapter_nums.is_empty() {
-        all_nums.iter().copied().take(24).collect()
-    } else {
-        cfg.chapter_nums.iter().copied().filter(|n| all_nums.contains(n)).collect()
-    };
-    if target_eps.is_empty() {
-        return Err(AppError::invalid("所选章节范围为空"));
-    }
+    if all_nums.is_empty() { return Err(AppError::invalid("当前项目尚无章节，无法编译剧本与分镜")); }
+    let target_eps: Vec<u32> = if cfg.chapter_nums.is_empty() { all_nums.iter().copied().take(24).collect() } else { cfg.chapter_nums.iter().copied().filter(|n| all_nums.contains(n)).collect() };
+    if target_eps.is_empty() { return Err(AppError::invalid("所选章节范围为空")); }
 
     // 1. 先由专职场记 Agent 逐章无截断同步人物、换装、独立道具与单章出场表
     let _ = sync_project_archivist(app, workspace_root, slug, false).await?;
     let styled_assets = normalize_styled_assets(read_json_opt(&proj_dir.join("drama").join("styled_assets.json")), &bible, None);
     let archivist_ledger = read_json_opt(&proj_dir.join("drama").join("archivist_ledger.json"));
 
-    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
+    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, slug, "drama_shotlist", 55);
     emit_progress(app, slug, "drama_voice", "正在对齐全角色多语种/方言音色选角与捏音色提示词...", 28);
     let vc_raw = read_json_opt(&proj_dir.join("drama").join("voice_casting.json"));
-    let voice_cast = if vc_raw.as_ref().and_then(|v| v.get("generated_at")).is_some() {
-        let merged = normalize_voice_cast(vc_raw, &bible, Some(&styled_assets));
-        atomic_write_json(&proj_dir.join("drama").join("voice_casting.json"), &merged)?;
-        merged
+    let has_vc = vc_raw.as_ref().and_then(|v| v.get("generated_at")).is_some();
+    let mut voice_cast = if has_vc {
+        normalize_voice_cast(vc_raw, &bible, Some(&styled_assets))
     } else {
         compile_voice_cast(&client, &proj_dir, &bible, Some(&styled_assets)).await?
     };
+    if hydrate_voice_cast_from_disk(&proj_dir, &mut voice_cast) || has_vc {
+        atomic_write_json(&proj_dir.join("drama").join("voice_casting.json"), &voice_cast)?;
+    }
 
     let titles = collect_chapter_titles(&proj_dir);
     let pack_path = proj_dir.join("drama").join("drama_pack.json");
-    let music_brief = build_music_library_brief(read_json_opt(&proj_dir.join("drama").join("music_pack.json")).as_ref());
+    let music_doc = read_json_opt(&proj_dir.join("drama").join("music_pack.json"));
+    let music_brief = build_music_library_brief(music_doc.as_ref());
     let prev_eps = read_json_opt(&pack_path).and_then(|p| p.get("episodes").and_then(Value::as_array).cloned()).unwrap_or_default();
     let mut episodes = Vec::new();
     for (idx, ch_num) in target_eps.iter().enumerate() {
@@ -271,7 +243,9 @@ pub async fn compile_full_drama_pack(
         let ch_app = archivist_ledger.as_ref().and_then(|l| l.pointer(&format!("/chapter_appearances/{ch_num}")));
         let prev_tail = episodes.last().and_then(|p| p.get("video_15s_blocks")).and_then(Value::as_array).and_then(|a| a.last()).and_then(|b| b.get("prompt")).and_then(Value::as_str);
         let neighbor_hint = build_neighbor_continuity_hint(&proj_dir, *ch_num, prev_tail);
-        episodes.push(compile_episode_from_chapter(&client, *ch_num, &t, &ch_txt, &bible, &directives, &styled_assets, &voice_cast, ch_app, &neighbor_hint, &music_brief, &cfg).await?);
+        let mut ep_doc = compile_episode_from_chapter(&client, *ch_num, &t, &ch_txt, &bible, &directives, &styled_assets, &voice_cast, ch_app, &neighbor_hint, &music_brief, &cfg).await?;
+        sync_episode_derived_fields(&mut ep_doc, &styled_assets, &voice_cast, music_doc.as_ref());
+        episodes.push(ep_doc);
         let ckpt = normalize_drama_pack(Some(json!({"schema_version": "nw-drama-pack/2.0", "generated_at": utc_now_iso(), "compile_config": &cfg, "episode_count": episodes.len(), "episodes": &episodes}))).unwrap_or_else(|| json!({}));
         atomic_write_json(&pack_path, &ckpt)?;
     }
@@ -296,7 +270,10 @@ pub async fn recompile_single_episode(app: Option<&AppHandle>, workspace_root: &
     let hints: &[&str] = if cfg.target_video_model.contains("h3") { &["h3", "minimax", "storyboard"] } else if cfg.target_video_model.contains("happywan") { &["happywan", "wan", "storyboard"] } else { &["seedance", "storyboard"] };
     let directives = format!("{}{}", build_profile_prompt_directives(&profile), build_active_skills_prompt_block(workspace_root, &proj_dir, &["storyboard"], hints));
     let styled = normalize_styled_assets(read_json_opt(&proj_dir.join("drama").join("styled_assets.json")), &bible, None);
-    let voice_cast = normalize_voice_cast(read_json_opt(&proj_dir.join("drama").join("voice_casting.json")), &bible, Some(&styled));
+    let mut voice_cast = normalize_voice_cast(read_json_opt(&proj_dir.join("drama").join("voice_casting.json")), &bible, Some(&styled));
+    if hydrate_voice_cast_from_disk(&proj_dir, &mut voice_cast) {
+        let _ = atomic_write_json(&proj_dir.join("drama").join("voice_casting.json"), &voice_cast);
+    }
     let archivist_ledger = read_json_opt(&proj_dir.join("drama").join("archivist_ledger.json"));
     let ch_app = archivist_ledger.as_ref().and_then(|l| l.pointer(&format!("/chapter_appearances/{episode_num}")));
     let ch_txt = fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{episode_num:03}.md"))).map_err(|_| AppError::not_found(format!("找不到第 {episode_num} 章原稿")))?;
@@ -305,10 +282,12 @@ pub async fn recompile_single_episode(app: Option<&AppHandle>, workspace_root: &
     let mut pack = read_json_opt(&pack_path).unwrap_or_else(|| json!({"schema_version": "nw-drama-pack/2.0", "episodes": []}));
     let prev_tail = pack.get("episodes").and_then(Value::as_array).and_then(|eps| eps.iter().find(|e| e.get("episode_num").and_then(Value::as_u64) == Some(episode_num.saturating_sub(1) as u64))).and_then(|p| p.get("video_15s_blocks")).and_then(Value::as_array).and_then(|a| a.last()).and_then(|b| b.get("prompt")).and_then(Value::as_str).map(str::to_string);
     let neighbor_hint = build_neighbor_continuity_hint(&proj_dir, episode_num, prev_tail.as_deref());
-    let music_brief = build_music_library_brief(read_json_opt(&proj_dir.join("drama").join("music_pack.json")).as_ref());
-    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
+    let music_doc = read_json_opt(&proj_dir.join("drama").join("music_pack.json"));
+    let music_brief = build_music_library_brief(music_doc.as_ref());
+    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, slug, "drama_shotlist", 55);
     emit_progress(app, slug, "drama_shotlist", &format!("正在按最新设定重编 EP{episode_num:03}《{title}》..."), 55);
-    let new_ep = compile_episode_from_chapter(&client, episode_num, &title, &ch_txt, &bible, &directives, &styled, &voice_cast, ch_app, &neighbor_hint, &music_brief, &cfg).await?;
+    let mut new_ep = compile_episode_from_chapter(&client, episode_num, &title, &ch_txt, &bible, &directives, &styled, &voice_cast, ch_app, &neighbor_hint, &music_brief, &cfg).await?;
+    sync_episode_derived_fields(&mut new_ep, &styled, &voice_cast, music_doc.as_ref());
     pack["compile_config"] = json!(&cfg);
     if let Some(eps) = pack.get_mut("episodes").and_then(Value::as_array_mut) {
         if let Some(existing) = eps.iter_mut().find(|e| e.get("episode_num").and_then(Value::as_u64) == Some(episode_num as u64)) {
@@ -327,6 +306,11 @@ pub async fn recompile_single_episode(app: Option<&AppHandle>, workspace_root: &
 /// 保存用户在「剧本与分镜台」修改的分集剧本、分镜块与 BGM 卡点单（自动重算 UTF-16 指纹）。
 pub fn save_drama_pack_doc(workspace_root: &Path, slug: &str, mut drama_pack: Value) -> AppResult<ProjectDetail> {
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
+    let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
+    let styled = normalize_styled_assets(read_json_opt(&proj_dir.join("drama").join("styled_assets.json")), &bible, None);
+    let mut vc = normalize_voice_cast(read_json_opt(&proj_dir.join("drama").join("voice_casting.json")), &bible, Some(&styled));
+    hydrate_voice_cast_from_disk(&proj_dir, &mut vc);
+    let music_doc = read_json_opt(&proj_dir.join("drama").join("music_pack.json"));
     if let Some(eps) = drama_pack.get_mut("episodes").and_then(Value::as_array_mut) {
         for ep in eps.iter_mut() {
             let script = ep.get("episode_script").and_then(Value::as_str).unwrap_or("").replace("\r\n", "\n");
@@ -335,6 +319,7 @@ pub fn save_drama_pack_doc(workspace_root: &Path, slug: &str, mut drama_pack: Va
             ep["script_fingerprint"] = json!(aicanvas_episode_script_fingerprint(&script));
             ep["script_sha256"] = json!(sha256_hex(&script));
             ep["story_event_evidence"] = json!({"start": ev_s, "end": ev_e, "quote": ev_q});
+            sync_episode_derived_fields(ep, &styled, &vc, music_doc.as_ref());
         }
     }
     drama_pack["updated_at"] = json!(utc_now_iso());

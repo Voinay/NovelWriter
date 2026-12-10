@@ -6,7 +6,7 @@
 
 import type { StateCreator } from "zustand";
 
-import type { StudioStage, ThemeMode, UILanguage } from "../types";
+import type { StudioLogEvent, StudioStage, ThemeMode, UILanguage } from "../types";
 
 const THEME_STORAGE_KEY = "nw-studio-theme";
 const UI_LANG_STORAGE_KEY = "nw-studio-ui-lang";
@@ -54,6 +54,9 @@ export interface UISlice {
   settingsModalOpen: boolean;
   skillsModalOpen: boolean;
   forkModalOpen: boolean;
+  logDrawerOpen: boolean;
+  runtimeLogs: StudioLogEvent[];
+  unreadLogErrors: number;
   setActiveStage: (stage: StudioStage) => void;
   setAssetsTab: (tab: AssetsSubTab) => void;
   openVoiceStudio: () => void;
@@ -70,6 +73,10 @@ export interface UISlice {
   setSettingsModalOpen: (open: boolean) => void;
   setSkillsModalOpen: (open: boolean) => void;
   setForkModalOpen: (open: boolean) => void;
+  setLogDrawerOpen: (open: boolean) => void;
+  appendRuntimeLog: (entry: StudioLogEvent) => void;
+  setRuntimeLogs: (entries: StudioLogEvent[]) => void;
+  clearRuntimeLogsState: () => void;
 }
 
 export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set) => ({
@@ -86,6 +93,9 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set) => ({
   settingsModalOpen: false,
   skillsModalOpen: false,
   forkModalOpen: false,
+  logDrawerOpen: false,
+  runtimeLogs: [],
+  unreadLogErrors: 0,
 
   setActiveStage: (activeStage) => set({ activeStage }),
   setAssetsTab: (assetsTab) => set({ assetsTab }),
@@ -149,4 +159,18 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set) => ({
   setSettingsModalOpen: (settingsModalOpen) => set({ settingsModalOpen }),
   setSkillsModalOpen: (skillsModalOpen) => set({ skillsModalOpen }),
   setForkModalOpen: (forkModalOpen) => set({ forkModalOpen }),
+  setLogDrawerOpen: (logDrawerOpen) =>
+    set((state) => ({ logDrawerOpen, unreadLogErrors: logDrawerOpen ? 0 : state.unreadLogErrors })),
+  appendRuntimeLog: (entry) =>
+    set((state) => {
+      const next = [...state.runtimeLogs, entry];
+      const capped = next.length > 400 ? next.slice(next.length - 400) : next;
+      const isAlert = entry.level === "error" || entry.level === "warn";
+      return {
+        runtimeLogs: capped,
+        unreadLogErrors: !state.logDrawerOpen && isAlert ? state.unreadLogErrors + 1 : state.unreadLogErrors,
+      };
+    }),
+  setRuntimeLogs: (runtimeLogs) => set({ runtimeLogs }),
+  clearRuntimeLogsState: () => set({ runtimeLogs: [], unreadLogErrors: 0 }),
 });

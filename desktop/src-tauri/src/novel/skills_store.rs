@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub use crate::novel::skills_parser::{SaveSkillInput, SkillDetail, SkillSummary};
+use crate::novel::llm_log::emit_runtime_log;
 use crate::novel::skills_parser::{
     collect_all_skills, compose_skill_markdown, parse_loaded_skill, sanitize_skill_id,
     user_skills_dir, LoadedSkill,
@@ -205,9 +206,10 @@ pub fn delete_user_skill(workspace_root: &Path, skill_id: &str) -> AppResult<boo
     Ok(true)
 }
 
-/// 保存指定项目的已启用 Skill ID 列表。
+/// 保存指定项目的已启用 Skill ID 列表（支持新书尚未落盘前预先保存）。
 pub fn set_project_enabled_skills(workspace_root: &Path, slug: &str, skill_ids: &[String]) -> AppResult<Vec<SkillSummary>> {
-    let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
+    let proj_dir = resolve_project_dir(workspace_root, slug, false)?;
+    fs::create_dir_all(&proj_dir).map_err(|e| AppError::io(e.to_string()))?;
     let cfg = ProjectSkillsConfig { enabled_skill_ids: skill_ids.to_vec() };
     let text = serde_json::to_string_pretty(&cfg).map_err(|e| AppError::io(e.to_string()))?;
     fs::write(proj_dir.join("skills_config.json"), text).map_err(|e| AppError::io(e.to_string()))?;
@@ -243,6 +245,7 @@ pub fn build_active_skills_prompt_block(
         return String::new();
     }
     let per_skill_budget = (MAX_INJECT_CHARS / matched.len()).clamp(1200, 3600);
+    let matched_names: Vec<String> = matched.iter().map(|s| s.name.clone()).collect();
     let mut chunks = Vec::new();
     for sk in matched {
         let mut section = format!("### Skill：{}\n{}", sk.name, sk.body.chars().take(per_skill_budget).collect::<String>());
@@ -263,6 +266,21 @@ pub fn build_active_skills_prompt_block(
         chunks.push(section);
     }
     let combined: String = chunks.join("\n\n").chars().take(MAX_INJECT_CHARS).collect();
+    let log_dir = proj_dir.join("logs");
+    emit_runtime_log(
+        None,
+        Some(&log_dir),
+        "",
+        "skills",
+        "info",
+        &format!(
+            "✨ 已注入 {} 个创作 Skills [{}]：{}（共 {} 字）",
+            matched_names.len(),
+            scopes.join("/"),
+            matched_names.join("、"),
+            combined.chars().count()
+        ),
+    );
     format!("\n\n【用户已启用的创作 Skills（必须严格参考并执行以下规范）】：\n{combined}\n")
 }
 

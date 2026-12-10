@@ -6,6 +6,7 @@ export * from "./ipc";
 export * from "./novel";
 export * from "./drama";
 export * from "./audiobook";
+export * from "./modelRegistry";
 export * from "./music";
 export * from "./skills";
 export * from "./polish";

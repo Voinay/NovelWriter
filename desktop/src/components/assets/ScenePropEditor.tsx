@@ -8,6 +8,7 @@ import { Copy, Plus, Save, Trash2 } from "lucide-react";
 
 import { AssetVariantsList } from "./AssetVariantsList";
 import { SceneAnchorBadges } from "./SceneAnchorBadges";
+import { PretextTextArea } from "../ui/PretextTextArea";
 
 import { saveStyledAssets } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
@@ -157,11 +158,12 @@ export const ScenePropEditor: React.FC = () => {
                 characters={charsList} propsList={propsList} onBindCharacter={bindCharacterToScene} onBindProp={bindPropToScene}
                 onChangeParentScene={(pid, rel) => updateScene(idx, { parent_scene_id: pid || undefined, parent_scene_relation: pid ? rel : undefined })}
               />
-              <textarea
-                rows={3}
+              <PretextTextArea
+                minRows={3}
+                maxRows={14}
                 value={sc.four_view_prompt}
                 onChange={(e) => updateScene(idx, { four_view_prompt: e.target.value })}
-                className="ui-textarea text-xs"
+                className="ui-textarea text-xs leading-relaxed"
               />
               <AssetVariantsList
                 title="同场景多状态变化 · 共享空间格局"
@@ -309,11 +311,12 @@ export const ScenePropEditor: React.FC = () => {
                 />
               </div>
 
-              <textarea
-                rows={3}
+              <PretextTextArea
+                minRows={3}
+                maxRows={14}
                 value={pr.image_generation_prompt}
                 onChange={(e) => updateProp(idx, { image_generation_prompt: e.target.value })}
-                className="ui-textarea text-xs"
+                className="ui-textarea text-xs leading-relaxed"
               />
               <AssetVariantsList
                 title="同道具多状态变化 · 共享造型与尺寸"

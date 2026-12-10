@@ -10,6 +10,7 @@ import { Copy, Link2, Plus, Save, Trash2, X } from "lucide-react";
 
 import { saveStyledAssets } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
+import { PretextTextArea } from "../ui/PretextTextArea";
 
 import type { CharacterSheet, StyledAssetsPack } from "../../types";
 
@@ -189,8 +190,9 @@ export const CharacterSheetEditor: React.FC = () => {
               <label className="block font-semibold mb-1 text-[var(--studio-text-secondary)]">
                 4:5 定妆生图完整提示词（可直接修改）
               </label>
-              <textarea
-                rows={4}
+              <PretextTextArea
+                minRows={3}
+                maxRows={14}
                 value={ch.primary_sheet_prompt}
                 onChange={(e) => updateChar(idx, { primary_sheet_prompt: e.target.value })}
                 className="ui-textarea text-xs leading-relaxed"

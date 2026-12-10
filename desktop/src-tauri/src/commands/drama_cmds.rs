@@ -13,6 +13,7 @@ use crate::drama::music_director::save_music_pack_doc;
 use crate::drama::shotlist_compiler::{
     compile_full_drama_pack, recompile_single_episode, save_drama_pack_doc, ScriptCompileConfig,
 };
+use crate::drama::video_prompt_dialects::adapt_episode_prompt_dialects;
 use crate::drama::voice_actions::{
     design_voice_with_prompt, preview_character_voice, save_voice_cast_doc,
     upload_local_reference_audio, VoicePreviewResult,
@@ -68,6 +69,17 @@ pub async fn recompile_episode_cmd(
     }
     let root = state.root();
     Ok(IpcResponse::from_result(recompile_single_episode(Some(&app), &root, &slug, episode_num, config).await))
+}
+
+/// 为已定稿单集一键补齐/适配全部 4 套视频模型原生方言并合并落盘 `prompt_variants`。
+#[tauri::command]
+pub async fn adapt_episode_prompt_dialects_cmd(
+    app: AppHandle, window: WebviewWindow, state: State<'_, StudioAppState>,
+    slug: String, episode_num: u32, target_dialects: Option<Vec<String>>, force_all: Option<bool>,
+) -> Result<IpcResponse<ProjectDetail>, String> {
+    if let Err(e) = ensure_trusted_window(&window) { return Ok(IpcResponse::err(e)); }
+    let root = state.root();
+    Ok(IpcResponse::from_result(adapt_episode_prompt_dialects(Some(&app), &root, &slug, episode_num, target_dialects, force_all.unwrap_or(false)).await))
 }
 
 /// 保存用户在界面修改的分集剧本与分镜块。

@@ -18,12 +18,11 @@ import { fetchProviderModels, saveStudioSettings } from "../../services/studioSe
 import { useStudioStore } from "../../store/useStudioStore";
 
 import { AudioTtsSettingsSection } from "./AudioTtsSettingsSection";
-import { ModelRolesSettingsTab } from "./ModelRolesSettingsTab";
+import { ModelCenterTab } from "./ModelCenterTab";
 import { NetworkAndDefaultsTab } from "./NetworkAndDefaultsTab";
 
 import type {
   ApiProtocol,
-  MaskedRoleSlotView,
   ModelRoleId,
   RoleSlotInput,
   ThinkingMode,
@@ -52,12 +51,10 @@ export const SettingsModal: React.FC = () => {
   const [savingProjectsDir, setSavingProjectsDir] = useState(false);
   const [savingAiCanvasPath, setSavingAiCanvasPath] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
-  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
 
   const [globalProxy, setGlobalProxy] = useState("");
   const [bypassDomestic, setBypassDomestic] = useState(true);
   const [rolesDraft, setRolesDraft] = useState<Record<string, RoleSlotInput>>(DEFAULT_ROLES);
-  const [maskedRoles, setMaskedRoles] = useState<Record<string, MaskedRoleSlotView>>({});
 
   const [llmBaseUrl, setLlmBaseUrl] = useState("");
   const [llmApiKey, setLlmApiKey] = useState("");
@@ -78,7 +75,6 @@ export const SettingsModal: React.FC = () => {
         if (!alive) return;
         setGlobalProxy(data.globalProxy);
         setBypassDomestic(data.bypassDomesticProxy);
-        setMaskedRoles(data.roles);
         const next: Record<string, RoleSlotInput> = { ...DEFAULT_ROLES };
         for (const [k, v] of Object.entries(data.roles)) {
           next[k] = {
@@ -116,8 +112,7 @@ export const SettingsModal: React.FC = () => {
     setFetchingModels(true);
     try {
       const { data } = await fetchProviderModels(llmBaseUrl, llmApiKey);
-      setDiscoveredModels(data);
-      pushToast("success", data.length > 0 ? `已拉取 ${data.length} 个模型，可在「写作与审计模型」页直接下拉选择` : "连接成功，但网关未返回模型列表");
+      pushToast("success", data.length > 0 ? `已拉取 ${data.length} 个模型，推荐在「模型中心」按接入源管理与复用` : "连接成功，但网关未返回模型列表");
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {
@@ -179,12 +174,11 @@ export const SettingsModal: React.FC = () => {
         minimaxBaseUrl: settings?.minimaxBaseUrl ?? "",
         minimaxApiKey: "",
       });
-      const rpRes = await saveRoleAndProxySettings({
+      await saveRoleAndProxySettings({
         globalProxy,
         bypassDomesticProxy: bypassDomestic,
         roles: rolesDraft,
       });
-      setMaskedRoles(rpRes.data.roles);
       setSettingsState(stRes.data);
       setLlmApiKey("");
       pushToast("success", "全局代理与各职能模型配置已安全保存（0600 隔离）");
@@ -212,7 +206,7 @@ export const SettingsModal: React.FC = () => {
           <div className="ui-tabs" role="tablist">
             <button type="button" role="tab" aria-selected={tab === "roles"} onClick={() => setTab("roles")} className="ui-tab">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>写作与审计模型</span>
+              <span>模型中心（接入源与复用）</span>
             </button>
             <button type="button" role="tab" aria-selected={tab === "audio"} onClick={() => setTab("audio")} className="ui-tab">
               <Headphones className="w-3.5 h-3.5" />
@@ -226,16 +220,7 @@ export const SettingsModal: React.FC = () => {
         </div>
 
         <div className="ui-scroll flex-1 p-5">
-          {tab === "roles" && (
-            <ModelRolesSettingsTab
-              rolesDraft={rolesDraft}
-              maskedRoles={maskedRoles}
-              discoveredModels={discoveredModels}
-              saving={saving}
-              onUpdateRole={updateRole}
-              onSaveRoles={() => void handleSaveRoleAndNetwork()}
-            />
-          )}
+          {tab === "roles" && <ModelCenterTab modalOpen={open} />}
 
           {tab === "audio" && <AudioTtsSettingsSection modalOpen={open} />}
 

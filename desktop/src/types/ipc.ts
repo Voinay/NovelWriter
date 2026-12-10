@@ -26,6 +26,15 @@ export interface StudioProgressEvent {
   percent: number;
 }
 
+/** Rust 后端推送并持久化到 `logs/runtime.log` 的实时运行日志条目。 */
+export interface StudioLogEvent {
+  ts: string;
+  project: string;
+  stage: string;
+  level: "info" | "warn" | "error" | "success" | string;
+  message: string;
+}
+
 /** 供前端安全展示的脱敏设置快照（仅包含密钥是否已配置的布尔位）。 */
 export interface MaskedSettingsView {
   workspaceRoot: string;

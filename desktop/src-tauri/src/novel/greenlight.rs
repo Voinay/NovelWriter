@@ -13,6 +13,7 @@ use crate::novel::llm::{emit_progress, LLMClient};
 use crate::novel::presets::{
     build_profile_prompt_directives, load_creation_profile, CreationProfile,
 };
+use crate::novel::skills_store::build_active_skills_prompt_block;
 use crate::novel::storage::{
     atomic_write_json, atomic_write_text, init_project_dir, list_chapter_numbers, read_json_opt,
     utc_now_iso,
@@ -42,7 +43,11 @@ pub async fn compile_user_intent(
         .and_then(Value::as_f64)
         .unwrap_or(if raw_idea.chars().count() < 400 { 0.85 } else { 0.35 });
 
-    let directives = build_profile_prompt_directives(profile);
+    let directives = format!(
+        "{}{}",
+        build_profile_prompt_directives(profile),
+        build_active_skills_prompt_block(&client.workspace_root, proj_dir, &["premise"], &[])
+    );
     if expand_prob < 0.28 && raw_idea.chars().count() > 650 {
         let pass_sheet = format!("## 创作者详尽原案直通执行单\n\n{directives}\n\n{}", raw_idea.trim());
         atomic_write_text(&proj_dir.join(format!("compiled_execution_sheet_{mode}.md")), &pass_sheet)?;
@@ -104,7 +109,7 @@ pub async fn diagnose_idea(
     atomic_write_json(&proj_dir.join("project.json"), &meta)?;
     atomic_write_text(&proj_dir.join("raw_input.txt"), &format!("{}\n", raw_idea.trim()))?;
 
-    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
+    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, slug, "diagnose", 65);
     emit_progress(app, slug, "diagnose", "正在结合所选题材与导向执行双轨风险探针...", 25);
     let probe_q = json!({
         "novel_world_tax_prob": {"type": "noul", "instructions": "这套设定是否有阅读门槛过高、生造词过多的风险？"},
@@ -114,7 +119,11 @@ pub async fn diagnose_idea(
     let dec = client.decide("gl_probes", raw_idea, &probe_q).await;
 
     emit_progress(app, slug, "diagnose", "正在推演第 4~8 集续航力与首轮 A/B/C 拍板卡...", 65);
-    let directives = build_profile_prompt_directives(&profile);
+    let directives = format!(
+        "{}{}",
+        build_profile_prompt_directives(&profile),
+        build_active_skills_prompt_block(workspace_root, &proj_dir, &["premise"], &[])
+    );
     let sys = format!(
         "你是顶级主编兼影视漫剧总制片人。请基于用户选定的创作基线执行双轨体检并生成第 1 轮单题选择题（A/B/C 三选一，A 为最契合当前导向的推荐项）。\n\
 {directives}\n\
@@ -174,7 +183,7 @@ pub async fn answer_greenlight_and_maybe_write(
         .ok_or_else(|| AppError::not_found("该项目尚未运行双轨体检"))?;
     let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
     let profile = load_creation_profile(&proj_dir, &bible);
-    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
+    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, slug, "diagnose", 50);
 
     let cur_round = session.get("current_round").and_then(Value::as_u64).unwrap_or(1);
     let max_rounds = session.get("max_rounds").and_then(Value::as_u64).unwrap_or(2);
@@ -190,10 +199,14 @@ pub async fn answer_greenlight_and_maybe_write(
 
     if cur_round < max_rounds {
         emit_progress(app, slug, "diagnose", "正在根据你的拍板生成最后一轮定调卡...", 50);
+        let q_directives = format!(
+            "{}{}",
+            build_profile_prompt_directives(&profile),
+            build_active_skills_prompt_block(workspace_root, &proj_dir, &["premise"], &[])
+        );
         let q_sys = format!(
-            "你是双栖总编。请按以下基线生成最后一轮单题选择题（A/B/C 三选一，敲定开篇切入场面与核心规则）：\n{}\n\
-严格输出 JSON Object：{{\"round\": 2, \"total_planned_rounds\": 2, \"focus_gap\": str, \"question_to_user\": str, \"options\": [{{\"key\":\"A\",\"recommended\":true,\"title\":str,\"concrete_detail\":str,\"tradeoff_note\":str}},{{\"key\":\"B\",\"recommended\":false,\"title\":str,\"concrete_detail\":str,\"tradeoff_note\":str}},{{\"key\":\"C\",\"recommended\":false,\"title\":str,\"concrete_detail\":str,\"tradeoff_note\":str}}]}}",
-            build_profile_prompt_directives(&profile)
+            "你是双栖总编。请按以下基线生成最后一轮单题选择题（A/B/C 三选一，敲定开篇切入场面与核心规则）：\n{q_directives}\n\
+严格输出 JSON Object：{{\"round\": 2, \"total_planned_rounds\": 2, \"focus_gap\": str, \"question_to_user\": str, \"options\": [{{\"key\":\"A\",\"recommended\":true,\"title\":str,\"concrete_detail\":str,\"tradeoff_note\":str}},{{\"key\":\"B\",\"recommended\":false,\"title\":str,\"concrete_detail\":str,\"tradeoff_note\":str}},{{\"key\":\"C\",\"recommended\":false,\"title\":str,\"concrete_detail\":str,\"tradeoff_note\":str}}]}}"
         );
         let q_user = format!(
             "【原始创意】：{}\n【已拍板记录】：{}",

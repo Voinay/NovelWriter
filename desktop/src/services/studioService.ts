@@ -156,6 +156,15 @@ export function recompileSingleEpisode(
   return callIpc<ProjectDetail>("recompile_episode_cmd", { slug, episodeNum, config });
 }
 
+export function adaptEpisodePromptDialects(
+  slug: string,
+  episodeNum: number,
+  targetDialects?: string[],
+  forceAll = false,
+) {
+  return callIpc<ProjectDetail>("adapt_episode_prompt_dialects_cmd", { slug, episodeNum, targetDialects, forceAll });
+}
+
 export function saveDramaPack(slug: string, dramaPack: DramaPack) {
   return callIpc<ProjectDetail>("save_drama_pack_cmd", { slug, dramaPack });
 }

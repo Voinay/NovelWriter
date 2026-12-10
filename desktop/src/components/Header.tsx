@@ -21,6 +21,7 @@ import {
   Pencil,
   Sparkles,
   Sun,
+  Terminal,
   Wand2,
   X,
 } from "lucide-react";
@@ -61,6 +62,9 @@ export const Header: React.FC = () => {
   const setBibleDrawerOpen = useStudioStore((s) => s.setBibleDrawerOpen);
   const setSkillsModalOpen = useStudioStore((s) => s.setSkillsModalOpen);
   const setSettingsModalOpen = useStudioStore((s) => s.setSettingsModalOpen);
+  const logDrawerOpen = useStudioStore((s) => s.logDrawerOpen);
+  const setLogDrawerOpen = useStudioStore((s) => s.setLogDrawerOpen);
+  const unreadLogErrors = useStudioStore((s) => s.unreadLogErrors);
   const showBookshelf = useStudioStore((s) => s.showBookshelf);
   const toggleBookshelf = useStudioStore((s) => s.toggleBookshelf);
   const renameProject = useStudioStore((s) => s.renameProject);
@@ -240,6 +244,23 @@ export const Header: React.FC = () => {
             title={theme === "light" ? t("切换深色模式", "Dark Mode") : t("切换浅色模式", "Light Mode")}
           >
             {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setLogDrawerOpen(!logDrawerOpen)}
+            className={`ui-btn ui-tip px-2 py-1.5 text-xs ${logDrawerOpen ? "ui-btn--primary" : ""}`}
+            aria-label={t("实时运行日志", "Runtime Logs")}
+            data-tip={t("打开/收起模型调用与重试实时日志", "Toggle Live Model & Retry Logs")}
+            title={t("打开/收起实时运行日志", "Toggle live runtime log drawer")}
+          >
+            <Terminal className="w-3.5 h-3.5 shrink-0" />
+            <span className={headerLabelClass}>{t("日志", "Logs")}</span>
+            {unreadLogErrors > 0 && (
+              <span className="px-1 rounded-full bg-rose-500 text-white text-[10px] leading-tight">
+                {unreadLogErrors > 9 ? "9+" : unreadLogErrors}
+              </span>
+            )}
           </button>
 
           <button

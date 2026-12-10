@@ -28,121 +28,35 @@ pub struct VideoModelSpec {
 pub fn resolve_video_model_spec(raw: &str) -> VideoModelSpec {
     match raw.trim().to_ascii_lowercase().as_str() {
         "seedance_2_0" | "seedance-2.0" | "seedance20" => VideoModelSpec {
-            id: "seedance_2_0",
-            display_name: "Seedance 2.0",
-            min_sec: 4,
-            max_sec: 15,
-            max_images: 9,
-            max_audios: 3,
-            max_total_refs: 12,
-            max_prompt_chars: 7000,
-            default_resolution: "1080p",
+            id: "seedance_2_0", display_name: "Seedance 2.0", min_sec: 4, max_sec: 15,
+            max_images: 9, max_audios: 3, max_total_refs: 12, max_prompt_chars: 7000, default_resolution: "1080p",
         },
         "seedance_2_5" | "seedance-2.5" | "seedance25" => VideoModelSpec {
-            id: "seedance_2_5",
-            display_name: "Seedance 2.5",
-            min_sec: 4,
-            max_sec: 30,
-            max_images: 30,
-            max_audios: 10,
-            max_total_refs: 30,
-            max_prompt_chars: 16000,
-            default_resolution: "1080p",
+            id: "seedance_2_5", display_name: "Seedance 2.5", min_sec: 4, max_sec: 30,
+            max_images: 30, max_audios: 10, max_total_refs: 30, max_prompt_chars: 16000, default_resolution: "1080p",
         },
         "happywan" | "happy-wan" | "alibaba/happy-wan" | "happywan-prime" => VideoModelSpec {
             id: "happywan", display_name: "Alibaba HappyWan", min_sec: 2, max_sec: 45,
             max_images: 50, max_audios: 10, max_total_refs: 70, max_prompt_chars: 20000, default_resolution: "1080p",
         },
         _ => VideoModelSpec {
-            id: "minimax_h3",
-            display_name: "MiniMax H3",
-            min_sec: 4,
-            max_sec: 15,
-            max_images: 9,
-            max_audios: 3,
-            max_total_refs: 12,
-            max_prompt_chars: 6800,
-            default_resolution: "2K",
+            id: "minimax_h3", display_name: "MiniMax H3", min_sec: 4, max_sec: 15,
+            max_images: 9, max_audios: 3, max_total_refs: 12, max_prompt_chars: 6800, default_resolution: "2K",
         },
     }
 }
 
-fn format_tenths(tenths: u32) -> String {
-    format!("{:02}.{}", tenths / 10, tenths % 10)
-}
+use crate::drama::video_prompt_dialects::{build_dialect_prompt_directive, sanitize_dialect_prompt};
 
-fn build_timeline_slots(blk_sec: u32, numbered_shots: bool) -> String {
-    let beats: u32 = if blk_sec <= 7 { 2 } else if blk_sec <= 12 { 4 } else if blk_sec <= 18 { 5 } else if blk_sec <= 32 { 6 } else { 9 };
-    let total_tenths = blk_sec * 10;
-    let labels = [
-        "首帧抓眼起手与空间建立（承接上段或直接入戏）",
-        "核心动作推进与物理因果四环（发力→接触→受力反馈→余韵）",
-        "情绪转折、生理微表情或同期开口对白（开口必写“嘴部清楚”）",
-        "对手反应或局势反制，顺接上一拍的人、物与光影余势",
-        "留在人物脸上或关键物证上收尾，按本段情绪自然给镜头收束节奏（如缓推稳停、轻拉留白或由急转缓定格，各段按戏变化不重复同一套话术）",
-    ];
-    (0..beats)
-        .map(|i| {
-            let s = (i * total_tenths) / beats;
-            let e = ((i + 1) * total_tenths) / beats;
-            let lbl = if i + 1 == beats { labels[4] } else { labels[(i as usize) % 4] };
-            let prefix = if numbered_shots { format!("第{}镜 ", i + 1) } else { String::new() };
-            format!("{prefix}[{}-{}s] {lbl}", format_tenths(s), format_tenths(e))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// 生成注入给编译 LLM 的目标视频模型「电影小说化」格式指令（融合 `@drama` 锚点与 Realman 6 支柱）。
+/// 生成注入给编译 LLM 的目标视频模型原生方言指令（融合 `@drama` 多模态锚点与 9:16/16:9 导演调度）。
 pub fn build_video_model_prompt_directive(
     spec: VideoModelSpec,
     blk_sec: u32,
+    aspect_ratio: &str,
     no_sub_no_bgm_lock: bool,
     dialogue_mode: &str,
 ) -> String {
-    let slot_rule = format!(
-        "目标视频模型为 **{}**（单段时长 {}~{} 秒，当前按 {} 秒切块）：单块 `referenced_assets` 视觉参考严禁超过 **{}** 个 `@drama{{id:名称}}`，音频参考严禁超过 **{}** 个 `@drama{{cid#voice/clip-cid-ref:角色名}}`，混合总数严禁超过 **{}** 个；每个素材只声明单一职责（外观/场景/道具/音色），首次在「人物与空间」自然引入后，正文只写角色名不再反复堆 `@`；严禁首尾帧与参考图混写；纯净 `prompt` 严禁出现 `9:16`、`15秒`、`1080p`、`接下一段`、`未启用` 等平台参数与管理话术。",
-        spec.display_name, spec.min_sec, spec.max_sec, blk_sec, spec.max_images, spec.max_audios, spec.max_total_refs
-    );
-    let sound_tail = if no_sub_no_bgm_lock {
-        "无配乐、无旁白、无字幕、无水印。"
-    } else {
-        "仅在台词间隙低声铺垫贴合氛围的克制配乐，人声开口时自动压低；无旁白、无字幕、无水印。"
-    };
-    let voice_sync_line = if dialogue_mode == "silent_post_dub" {
-        "本段纯画面演绎，不写同期开口音频，只写开场近景物理声、动作接触声与结尾放开的环境底噪；"
-    } else {
-        "开场先给近景物理声，开口时环境声退成薄底，全部对白由本人同期开口说出、口型与台词同步、声线清楚可辨、不抢话（有方言/外语角色顺手点明语种口音），结尾环境声再自然放开；"
-    };
-    let is_happywan = spec.id == "happywan";
-    let length_hint = match spec.id {
-        "happywan" if blk_sec > 20 => "480~960 字",
-        "seedance_2_5" | "happywan" => "320~620 字",
-        "minimax_h3" => "280~520 字",
-        _ => "260~500 字",
-    };
-    let extra_model_note = if is_happywan {
-        "\n★ HappyWan 专项适配：支持 2~45s 单次连贯多镜直出与最多 50 图/10 音参考；每拍带“第N镜 [起-止s]”以便后期按时间戳局部精编单镜（无需整段重抽）；严禁将首尾帧与全模态参考图/参考视频混用。"
-    } else {
-        ""
-    };
-    let timeline_slots = build_timeline_slots(blk_sec, is_happywan);
-
-    format!(
-        "{slot_rule}{extra_model_note}\n\
-【电影小说化分镜规范（每个视频块 `prompt` 必须 100% 是摄像机拍得到、麦克风录得到的连贯自然短句，总长 {length_hint}，严禁写成“施工单”或“剧情简介”！）】：\n\
-★ 绝对禁令：\n\
-- 严禁以 `故事围绕……展开：`、`本段讲述……` 等抽象总结/剧透句开头（段意摘要只写进 JSON 的 `beat_summary`，绝不塞进视频 `prompt` 浪费首句权重）；\n\
-- 严禁出现 `【特写，固定】`、`（伴随音效：……）`、`段末衔接锚点：`、冗长发声解剖括号以及空洞品质词（`电影级/4K/8K/极致画质/高级感/氛围感`）；\n\
-- 各段收尾运镜必须随情绪变化（如缓推定格、轻拉留白、跟移急停），严禁每段机械复制同一句模板话术！\n\
-请严格按以下四段纯视听结构输出 `prompt`：\n\
-1. 整体画面（开篇直接进入影像，1~2 句）：写具体可拍的成像质感与不完美真实细节——实拍/写实题材写如 35mm 胶片轻微颗粒、柔和不过曝高光、手持轻呼吸感，以及皮肤毛孔、碎发、衣物褶皱、墙面旧痕与器物磨损包浆；若项目视觉风格为二次元/国漫/水墨/科幻，则严格遵循项目风格同时落到具体线条、材质与冷暖光影。\n\
-2. 人物与空间（2~3 句自然段）：在此首次嵌入 `@drama{{...}}` 锚定本段角色外观、场景空间、单实例关键道具及（有锁定参考音且本段开口时的）`@drama{{cid#voice/clip-cid-ref:角色名}}`；用自然短句锁死谁在画左、谁在画右、各自朝向、相距约几米、主光源方向，明确写出“中间没有别人或障碍”（公共空间按需写前景/中景/远景动态路人且不看镜头），并交代道具当前位置（单实例防重影）。\n\
-3. 【镜头与时间轴】（按 0.1s 精度推进，每拍第一句自然承接上一拍结尾的人、物与光影余势）：\n\
-{timeline_slots}\n\
-（注：说话拍必须写明人物“嘴部清楚”并把该句台词连同简短自然语气/方言提示只写一次在开口那一拍；动作写清发力→接触→受力反馈→余韵；内心戏全部翻译成喉结滑动、眼神轻漂、指节发白等生理微表情。）\n\
-4. 【声音】（末尾唯一一段动态声景自然段）：{voice_sync_line}{sound_tail}"
-    )
+    build_dialect_prompt_directive(spec, blk_sec, aspect_ratio, no_sub_no_bgm_lock, dialogue_mode)
 }
 
 /// 按本章字数与时长模式生成弹性/固定分块指导（`target_episode_sec == 0` 表示按戏量弹性出块）。
@@ -237,39 +151,61 @@ pub fn sanitize_film_novel_prompt(raw: &str) -> String {
     cleaned
 }
 
-/// 按目标视频模型硬上限裁剪单块 `referenced_assets`（分别限制视觉图数、音色数与混合总数）。
+/// 确定性清除器物发声角色被误写的“嘴部清楚/口型同步”字样，防止视频模型给家具长嘴。
+pub fn strip_object_speaker_mouths(block: &mut Value, object_names: &[String]) {
+    let Some(raw) = block.get("prompt").and_then(Value::as_str) else { return };
+    if object_names.is_empty() || raw.is_empty() { return; }
+    let mut out = raw.to_string();
+    for nm in object_names {
+        if nm.trim().is_empty() { continue; }
+        for bad in [format!("{nm}嘴部清楚（"), format!("{nm}嘴部清楚，"), format!("{nm}嘴部清楚")] {
+            if out.contains(&bad) {
+                let rep = if bad.ends_with('（') { format!("{nm}保持原物外观不长嘴（") } else { format!("{nm}保持原物外观不长嘴、本体微震传声，") };
+                out = out.replace(&bad, &rep);
+            }
+        }
+    }
+    if out != raw { block["prompt"] = serde_json::json!(out); }
+}
+
+/// 按目标视频模型硬上限裁剪单块 `referenced_assets`（并在正文漏写 `@drama` 时于时间轴前确定性补齐）。
 pub fn enforce_video_block_limits(block: &mut Value, spec: VideoModelSpec) {
     if let Some(dur) = block.get("duration_sec").and_then(Value::as_u64) {
-        let clamped = (dur as u32).clamp(spec.min_sec, spec.max_sec);
-        block["duration_sec"] = serde_json::json!(clamped);
+        block["duration_sec"] = serde_json::json!((dur as u32).clamp(spec.min_sec, spec.max_sec));
+    }
+    if let Some(refs) = block.get_mut("referenced_assets").and_then(Value::as_array_mut) {
+        let (mut kept, mut visual_n, mut audio_n) = (Vec::new(), 0usize, 0usize);
+        for item in refs.iter() {
+            if kept.len() >= spec.max_total_refs { break; }
+            let s = item.as_str().unwrap_or("");
+            if s.contains("#voice/") {
+                if audio_n < spec.max_audios { audio_n += 1; kept.push(item.clone()); }
+            } else if visual_n < spec.max_images { visual_n += 1; kept.push(item.clone()); }
+        }
+        *refs = kept;
     }
     if let Some(prompt) = block.get("prompt").and_then(Value::as_str) {
-        let mut normalized = sanitize_film_novel_prompt(prompt);
+        let mut normalized = sanitize_dialect_prompt(prompt, spec);
+        if !normalized.contains("@drama{") {
+            let ref_tokens: Vec<&str> = block.get("referenced_assets").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).filter(|s| s.starts_with("@drama{")).collect()).unwrap_or_default();
+            if !ref_tokens.is_empty() {
+                let anchor_line = if spec.id == "minimax_h3" {
+                    format!("References: {}.", ref_tokens.join(", "))
+                } else {
+                    format!("参考锚定：{}。", ref_tokens.join("、"))
+                };
+                normalized = if let Some(idx) = normalized.find("【镜头与时间轴】") {
+                    format!("{}\n{anchor_line}\n{}", normalized[..idx].trim_end(), &normalized[idx..])
+                } else {
+                    format!("{anchor_line}\n{normalized}")
+                };
+            }
+        }
         if normalized.chars().count() > spec.max_prompt_chars {
             normalized = normalized.chars().take(spec.max_prompt_chars).collect();
         }
         block["prompt"] = serde_json::json!(normalized);
-    }
-    if let Some(refs) = block.get_mut("referenced_assets").and_then(Value::as_array_mut) {
-        let mut kept = Vec::new();
-        let mut visual_n = 0usize;
-        let mut audio_n = 0usize;
-        for item in refs.iter() {
-            if kept.len() >= spec.max_total_refs {
-                break;
-            }
-            let s = item.as_str().unwrap_or("");
-            if s.contains("#voice/") {
-                if audio_n < spec.max_audios {
-                    audio_n += 1;
-                    kept.push(item.clone());
-                }
-            } else if visual_n < spec.max_images {
-                visual_n += 1;
-                kept.push(item.clone());
-            }
-        }
-        *refs = kept;
     }
 }
 
@@ -308,36 +244,57 @@ mod tests {
 
     #[test]
     fn test_film_novel_directive_structure_and_bgm_lock() {
-        let spec = resolve_video_model_spec("seedance_2_0");
-        let locked = build_video_model_prompt_directive(spec, 15, true, "audio_video_sync");
-        assert!(locked.contains("【镜头与时间轴】"));
-        assert!(locked.contains("[00.0-03.0s]"));
-        assert!(locked.contains("[12.0-15.0s]"));
-        assert!(locked.contains("嘴部清楚"));
-        assert!(locked.contains("【声音】"));
-        assert!(locked.contains("无配乐、无旁白、无字幕、无水印。"));
+        let s20 = resolve_video_model_spec("seedance_2_0");
+        let s20_locked = build_video_model_prompt_directive(s20, 15, "9:16", true, "audio_video_sync");
+        assert!(s20_locked.contains("9:16 竖屏专属构图"));
+        assert!(s20_locked.contains("严禁出现 `【` 或 `】`"));
+        assert!(s20_locked.contains("镜头1："));
+        assert!(s20_locked.contains("无背景音乐，无字幕叠加"));
 
-        let unlocked = build_video_model_prompt_directive(spec, 15, false, "audio_video_sync");
-        assert!(unlocked.contains("贴合氛围的克制配乐"));
-        assert!(!unlocked.contains("无配乐、无旁白"));
-        assert!(locked.contains("严禁以 `故事围绕……展开：`"));
-        assert!(!locked.contains("1. 故事主线"));
+        let s25 = resolve_video_model_spec("seedance_2_5");
+        let s25_dir = build_video_model_prompt_directive(s25, 15, "9:16", true, "audio_video_sync");
+        assert!(s25_dir.contains("半空不出现悬浮弹窗"));
+        assert!(s25_dir.contains("镜头 1 [0:00-0:04]："));
+
+        let h3 = resolve_video_model_spec("minimax_h3");
+        let h3_dir = build_video_model_prompt_directive(h3, 15, "9:16", true, "audio_video_sync");
+        assert!(h3_dir.contains("subject_definitions:") && h3_dir.contains("retention_analysis:"));
+        assert!(h3_dir.contains("<d>[Chinese]") && h3_dir.contains("non_diegetic_music: N/A"));
+
+        let hw = resolve_video_model_spec("happywan");
+        let hw_dir = build_video_model_prompt_directive(hw, 15, "9:16", false, "audio_video_sync");
+        assert!(hw_dir.contains("说道：「逐字台词」") && hw_dir.contains("克制配乐"));
+
+        let mut s20_blk = json!({
+            "referenced_assets": ["@drama{char-001:陆拾}"],
+            "prompt": "【镜头与时间轴】\n[00.0-03.0s] @drama{char-001:陆拾}低头看手机。\n【声音】无背景音乐。"
+        });
+        enforce_video_block_limits(&mut s20_blk, s20);
+        let cleaned = s20_blk["prompt"].as_str().unwrap();
+        assert!(!cleaned.contains('【') && !cleaned.contains('】') && !cleaned.contains("[00.0-03.0s]"));
     }
 
     #[test]
     fn test_adaptive_pacing_scales_with_chapter_length() {
         let rich = build_episode_pacing_directive(0, 15, "9:16", 3100);
-        assert!(rich.contains("按戏量弹性分段模式"));
-        assert!(rich.contains("9~15 个"));
+        assert!(rich.contains("按戏量弹性分段模式") && rich.contains("9~15 个"));
         let short = build_episode_pacing_directive(0, 15, "9:16", 1100);
         assert!(short.contains("4~8 个"));
         let fixed = build_episode_pacing_directive(120, 15, "9:16", 3100);
         assert!(fixed.contains("共 8 个"));
         let hw = resolve_video_model_spec("happywan");
         assert_eq!((hw.max_sec, hw.max_images, hw.max_audios, hw.max_total_refs), (45, 50, 10, 70));
-        let hw_dir = build_video_model_prompt_directive(hw, 45, true, "audio_video_sync");
-        assert!(hw_dir.contains("第1镜 [00.0-05.0s]") && hw_dir.contains("第9镜 [40.0-45.0s]"));
         let hw_pace = build_episode_pacing_directive(0, 45, "9:16", 3100);
         assert!(hw_pace.contains("3~5 个"));
+
+        let mut obj_blk = json!({
+            "referenced_assets": ["@drama{char-003:座钟}", "@drama{scene-001:凶宅客厅}"],
+            "prompt": "室内冷灰调。\n【镜头与时间轴】\n[00.0-03.0s] 座钟嘴部清楚（钟腔震动），冷评一句。"
+        });
+        enforce_video_block_limits(&mut obj_blk, hw);
+        strip_object_speaker_mouths(&mut obj_blk, &["座钟".to_string()]);
+        let fp = obj_blk["prompt"].as_str().unwrap();
+        assert!(fp.contains("参考锚定：@drama{char-003:座钟}、@drama{scene-001:凶宅客厅}。"));
+        assert!(!fp.contains("座钟嘴部清楚") && fp.contains("座钟保持原物外观不长嘴"));
     }
 }

@@ -244,6 +244,8 @@ export interface VideoShotBlock {
   silence_lock?: boolean;
   prompt?: string;
   video_prompt_15s?: string;
+  prompt_dialect?: string;
+  prompt_variants?: Record<string, string>;
 }
 
 /** 单集脱水剧本与分镜包。 */
@@ -256,6 +258,7 @@ export interface DramaEpisode {
   aspect_ratio?: string;
   dialogue_mode?: "audio_video_sync" | "silent_post_dub" | string;
   target_video_model?: string;
+  available_prompt_dialects?: string[];
   episode_outline: string;
   episode_script: string;
   script_fingerprint?: string;
@@ -339,6 +342,7 @@ export interface AiCanvasExportOptions {
   videoAspectRatio: "9:16" | "16:9";
   includeLocalVoiceClips: boolean;
   includeIllustratedAudiobook?: boolean;
+  targetVideoPromptDialect?: string;
 }
 
 export interface ExportBundleReceipt {

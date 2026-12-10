@@ -7,6 +7,7 @@ pub mod archive_nodes;
 pub mod archive_ref_images;
 pub mod archive_scene_anchors;
 pub mod archive_setup_canvas;
+pub mod archive_shotlist;
 pub mod archive_v4;
 pub mod archive_v4_canonical;
 pub mod archive_v4_refs;

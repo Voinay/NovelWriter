@@ -180,8 +180,10 @@ pub fn build_routed_http_client(
     explicit_proxy_override: Option<&str>,
 ) -> AppResult<Client> {
     let mut builder = Client::builder()
-        .connect_timeout(Duration::from_secs(12))
-        .timeout(Duration::from_secs(timeout_sec));
+        .connect_timeout(Duration::from_secs(15))
+        // 使用空闲读超时（仅连续无字节返回达 timeout_sec 才中止），流式持续吐字时绝不中途硬截断；总时长仅做 15 分钟兜底。
+        .read_timeout(Duration::from_secs(timeout_sec))
+        .timeout(Duration::from_secs((timeout_sec.saturating_mul(6)).max(900)));
     if let Some(p) = effective_proxy_for_url(workspace_root, target_url, explicit_proxy_override) {
         let proxy = reqwest::Proxy::all(&p)
             .map_err(|e| AppError::invalid(format!("全局代理地址 '{p}' 格式无效: {e}")))?;

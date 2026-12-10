@@ -18,6 +18,7 @@ use crate::files::archive_ref_images::{
 use crate::files::archive_setup_canvas::{
     build_full_asset_setup_canvas, collect_valid_voice_clips, sanitize_for_v4,
 };
+use crate::files::archive_shotlist::collect_episode_explicit_asset_ids;
 use crate::files::archive_v4_canonical::{build_exchange_bundle_v2, V4FileEntry};
 use crate::files::story_graph::{build_episode_roster_and_creative, build_valid_story_graph};
 use crate::response::{AppError, AppResult};
@@ -26,6 +27,8 @@ use crate::response::{AppError, AppResult};
 pub(super) mod history;
 #[path = "archive_v4_projection.rs"]
 mod projection;
+#[path = "archive_v4_roster.rs"]
+mod roster;
 pub(super) use projection::V4ExportContext;
 
 /// 单个待写入 `tar.gz` 的顶层 JSON 条目与预计算摘要。
@@ -146,9 +149,10 @@ pub(super) fn build_v4_project_package(
         let setup_fname = "SETUP_ASSETS.txt";
         let rel_setup = format!("manuscripts/{setup_fname}");
         register_file(&rel_setup, format!("{setup_text}\n").into_bytes(), "txt", "file");
-        let (setup_roster, setup_creative) = build_episode_roster_and_creative(
-            1, "全剧资产定妆与音色总览", "人物/换装 · 场景四视图/反打/变化 · 道具/变化 · 角色音色总览", &setup_text, 60, &clean_lib, context.content_time,
+        let (mut setup_roster, setup_creative) = build_episode_roster_and_creative(
+            1, "全剧资产定妆与音色总览", "人物/换装 · 场景四视图/反打/变化 · 道具/变化 · 角色音色总览", &setup_text, 60, &clean_lib, context.content_time, None,
         );
+        context.stabilize_episode_asset_roster(&setup_ep_id, &mut setup_roster);
         v4_episodes.push(json!({
             "id": setup_ep_id, "projectId": series_id, "canvasId": setup_canvas_id,
             "name": "00 · 全剧资产定妆与音色总览", "orderRank": 0,
@@ -194,9 +198,11 @@ pub(super) fn build_v4_project_package(
         register_file(&rel_script, file_bytes, "txt", "file");
         combined_scripts.push(script.clone());
 
-        let (raw_roster, creative) = build_episode_roster_and_creative(
-            ep_num, &ep_title, &ep_outline, &script, target_dur, &clean_lib, context.content_time,
+        let ep_explicit_ids = collect_episode_explicit_asset_ids(ep, &drama_re);
+        let (mut raw_roster, creative) = build_episode_roster_and_creative(
+            ep_num, &ep_title, &ep_outline, &script, target_dur, &clean_lib, context.content_time, Some(&ep_explicit_ids),
         );
+        context.stabilize_episode_asset_roster(&ep_id, &mut raw_roster);
         let roster = sanitize_for_v4(&raw_roster, &valid_assets, &valid_voices, &drama_re);
         let (mut ep_nodes, ep_edges, ep_groups) = build_episode_canvas(ep, &ep_id, music_pack, &clean_lib, styled, ep_num, opts);
         if ep_id == "ep-001" {
@@ -262,9 +268,10 @@ pub(super) fn build_v4_project_package(
         let ab_fname = format!("AB_CH{:03}.txt", ab.chapter_num);
         let rel_script = format!("manuscripts/{ab_fname}");
         register_file(&rel_script, format!("{ab_text}\n").into_bytes(), "txt", "file");
-        let (raw_roster, creative) = build_episode_roster_and_creative(
-            display_no, &ab.title, "带图有声读物章节（与短剧共享角色/场景/音色）", &ab_text, 180, &clean_lib, context.content_time,
+        let (mut raw_roster, creative) = build_episode_roster_and_creative(
+            display_no, &ab.title, "带图有声读物章节（与短剧共享角色/场景/音色）", &ab_text, 180, &clean_lib, context.content_time, None,
         );
+        context.stabilize_episode_asset_roster(&ep_id, &mut raw_roster);
         v4_episodes.push(json!({
             "id": ep_id, "projectId": series_id, "canvasId": canvas_id,
             "name": format!("带图有声·第{}章 {}", ab.chapter_num, ab.title),

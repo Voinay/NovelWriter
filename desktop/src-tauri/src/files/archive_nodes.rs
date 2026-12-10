@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::drama::video_prompt_adapter::resolve_video_model_spec;
+use crate::files::archive_shotlist::{build_ai_canvas_shotlist_row, resolve_block_prompt_for_export};
 use crate::files::archive_video_refs::enrich_video_block_prompt;
 
 fn default_true() -> bool { true }
@@ -22,6 +22,9 @@ pub struct AiCanvasExportOptions {
     pub include_local_voice_clips: bool,
     #[serde(default = "default_true")]
     pub include_illustrated_audiobook: bool,
+    /// 可选：指定导出给 AI-Canvas 视频节点的提示词模型版本（空/`active` 沿用默认主稿，或 `happywan` / `minimax_h3` / `seedance_2_0` / `seedance_2_5`）。
+    #[serde(default)]
+    pub target_video_prompt_dialect: String,
 }
 
 impl Default for AiCanvasExportOptions {
@@ -31,6 +34,7 @@ impl Default for AiCanvasExportOptions {
             video_aspect_ratio: "9:16".into(),
             include_local_voice_clips: true,
             include_illustrated_audiobook: true,
+            target_video_prompt_dialect: String::new(),
         }
     }
 }
@@ -127,52 +131,20 @@ pub fn build_episode_canvas(
         }
     }));
 
-    let model_spec = resolve_video_model_spec(
-        ep.get("target_video_model").and_then(Value::as_str).unwrap_or("minimax_h3"),
-    );
+    let ep_model = ep.get("target_video_model").and_then(Value::as_str).unwrap_or("minimax_h3");
     let blocks = ep.get("video_15s_blocks").and_then(Value::as_array).cloned().unwrap_or_default();
+    let resolved_blocks: Vec<(String, crate::drama::video_prompt_adapter::VideoModelSpec)> = blocks
+        .iter()
+        .map(|b| {
+            let (raw_p, spec) = resolve_block_prompt_for_export(b, ep_model, &opts.target_video_prompt_dialect);
+            let enriched = enrich_video_block_prompt(&raw_p, b, drama_lib, styled, spec);
+            (enriched, spec)
+        })
+        .collect();
     let shot_rows: Vec<Value> = blocks
         .iter()
         .enumerate()
-        .map(|(i, b)| {
-            let row_id = format!("shot-ep{ep_num:02}-{:02}", i + 1);
-            let dur = b.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
-            let summary = b.get("beat_summary").or_else(|| b.get("summary")).and_then(Value::as_str).unwrap_or("");
-            let prompt = b.get("prompt").or_else(|| b.get("video_prompt_15s")).and_then(Value::as_str).unwrap_or("");
-            let dlg = b
-                .get("dialogue_lines")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|d| {
-                            let spk = d.get("speaker")?.as_str()?;
-                            let ln = d.get("line")?.as_str()?;
-                            Some(format!("{spk}：{ln}"))
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "（本段按分镜提示词发声）".into());
-            let audio_label = if prompt.contains("无配乐") || prompt.contains("无BGM") {
-                "无配乐；同期人声与真实环境声"
-            } else {
-                "同期人声、真实环境声与克制配乐"
-            };
-            json!({
-                "id": row_id,
-                "shotNo": (i + 1).to_string(),
-                "frame": Value::Null,
-                "shotSize": "中景",
-                "camera": "运动跟拍",
-                "content": if summary.is_empty() { prompt } else { summary },
-                "dialogue": dlg,
-                "audio": audio_label,
-                "transition": "切",
-                "duration": dur,
-                "note": format!("{}（≤{}图/≤{}音）", model_spec.display_name, model_spec.max_images, model_spec.max_audios)
-            })
-        })
+        .map(|(i, b)| build_ai_canvas_shotlist_row(ep_num, i, b, &resolved_blocks[i].0, resolved_blocks[i].1))
         .collect();
 
     nodes.push(json!({
@@ -213,8 +185,7 @@ pub fn build_episode_canvas(
         let row_id = format!("shot-ep{ep_num:02}-{shot_no:02}");
         let dur = b.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
         let ratio = b.get("aspect_ratio").and_then(Value::as_str).unwrap_or(&opts.video_aspect_ratio);
-        let raw_v_prompt = b.get("prompt").or_else(|| b.get("video_prompt_15s")).and_then(Value::as_str).unwrap_or("");
-        let v_prompt = enrich_video_block_prompt(raw_v_prompt, b, drama_lib, styled, model_spec);
+        let (ref v_prompt, model_spec) = resolved_blocks[idx];
         // xyflow 要求 group 节点必须排在子节点之前；标准 SHxx 分组框可让 AI Canvas 逐镜工作台开箱即亮
         nodes.push(json!({
             "id": grp_id,

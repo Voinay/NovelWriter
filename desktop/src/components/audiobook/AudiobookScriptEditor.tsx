@@ -2,12 +2,14 @@
  * AudiobookScriptEditor.tsx —— 有声读物配音表、音效全透明总览与逐句精修器（支持光标拆分/插行/合并/删除与双语情绪）。
  */
 
-import React, { useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 
 import { ChevronDown, ChevronRight, Gauge, Maximize2, Minimize2, Save, ShieldCheck } from "lucide-react";
 
+import { measureTextHeight } from "../../lib/pretextLayout";
 import { previewAudiobookSfx } from "../../services/audiobookService";
 import { useStudioStore } from "../../store/useStudioStore";
+import { PretextVirtualList, type VirtualScrollTarget } from "../ui/PretextVirtualList";
 
 import { AudiobookCastBar } from "./AudiobookCastBar";
 import { AudiobookLineRow } from "./AudiobookLineRow";
@@ -38,12 +40,9 @@ interface AudiobookScriptEditorProps {
 }
 
 const SPEED_OPTIONS = [
-  { value: 0.85, label: "0.85x 慢" },
-  { value: 0.92, label: "0.92x 舒缓" },
-  { value: 1.0, label: "1.0x 原速" },
-  { value: 1.08, label: "1.08x 略快" },
-  { value: 1.15, label: "1.15x 紧凑" },
-  { value: 1.25, label: "1.25x 快" },
+  { value: 0.85, label: "0.85x 慢" }, { value: 0.92, label: "0.92x 舒缓" },
+  { value: 1.0, label: "1.0x 原速" }, { value: 1.08, label: "1.08x 略快" },
+  { value: 1.15, label: "1.15x 紧凑" }, { value: 1.25, label: "1.25x 快" },
 ];
 
 function reindexLines(lines: AudiobookLine[]): AudiobookLine[] {
@@ -80,17 +79,19 @@ export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
   });
   const sfxNames = catalog?.sfxNames ?? [];
   const speakerNames = Array.from(new Set(["旁白", ...script.characters.map((c) => c.name)]));
-  const rowRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const sfxAudioRef = useRef<HTMLAudioElement | null>(null);
   const [highlightIdx, setHighlightIdx] = useState<number | null>(null);
+  const [scrollTarget, setScrollTarget] = useState<VirtualScrollTarget | null>(null);
   const [castCollapsed, setCastCollapsed] = useState(false);
 
-  const commitLines = (nextLines: AudiobookLine[]) => {
-    onChangeWorkspace({
-      ...workspace,
-      script: { ...script, lines: reindexLines(nextLines) },
-    });
-  };
+  const estimateLineHeight = useCallback((ln: AudiobookLine, containerW: number) => {
+    const textColW = Math.max(160, containerW * (5 / 12) - 24);
+    const { height } = measureTextHeight(ln.text || "", "400 12px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif", textColW, 19.5, "pre-wrap");
+    return Math.max(118, Math.ceil(height) + 64);
+  }, []);
+
+  const commitLines = (nextLines: AudiobookLine[]) =>
+    onChangeWorkspace({ ...workspace, script: { ...script, lines: reindexLines(nextLines) } });
 
   const updateCastVoice = (speaker: string, voiceId: string, voiceName: string) => {
     const nextCast: Record<string, VoiceCastEntry> = {
@@ -184,7 +185,7 @@ export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
   };
 
   const handleJumpToLine = (idx: number) => {
-    rowRefs.current[idx]?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setScrollTarget({ index: idx, nonce: Date.now() });
     setHighlightIdx(idx);
     window.setTimeout(() => setHighlightIdx((cur) => (cur === idx ? null : cur)), 2000);
   };
@@ -314,10 +315,16 @@ export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
         onCatalogUpdated={onCatalogUpdated}
       />
 
-      <div className={`space-y-2 overflow-y-auto pr-1 border-t border-[var(--studio-border)] pt-3 ${upperCollapsed ? "max-h-[76vh]" : "max-h-[58vh]"}`}>
-        {script.lines.map((ln, idx) => (
+      <PretextVirtualList
+        items={script.lines}
+        gap={8}
+        overscanPx={480}
+        scrollToTarget={scrollTarget}
+        getKey={(_, idx) => idx}
+        estimateHeight={estimateLineHeight}
+        className={`overflow-y-auto pr-1 border-t border-[var(--studio-border)] pt-3 ${upperCollapsed ? "max-h-[76vh]" : "max-h-[58vh]"}`}
+        renderItem={(ln, idx) => (
           <AudiobookLineRow
-            key={idx}
             idx={idx}
             total={script.lines.length}
             line={ln}
@@ -328,7 +335,7 @@ export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
             isRerollingLine={lineAud.rerollingIdx === idx}
             isRemixingLine={lineAud.remixingIdx === idx}
             hasPendingRemix={lineAud.pendingRemixSet.has(idx)}
-            rowRef={(el) => { rowRefs.current[idx] = el; }}
+            rowRef={() => {}}
             onUpdate={(patch) => updateLine(idx, patch)}
             onSplitAt={(pos) => splitLineAt(idx, pos)}
             onInsertBelow={() => insertLineBelow(idx)}
@@ -339,8 +346,8 @@ export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
             onRerollLine={() => void lineAud.rerollLine(idx, ln)}
             onApplyRemixLine={() => void lineAud.applyRemixLine(idx, ln)}
           />
-        ))}
-      </div>
+        )}
+      />
     </section>
   );
 };

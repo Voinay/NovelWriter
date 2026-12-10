@@ -4,6 +4,7 @@ pub mod audiobook_assets_cmds;
 pub mod audiobook_cmds;
 pub mod breeze_cmds;
 pub mod drama_cmds;
+pub mod model_registry_cmds;
 pub mod music_cmds;
 pub mod novel_cmds;
 pub mod premise_cmds;

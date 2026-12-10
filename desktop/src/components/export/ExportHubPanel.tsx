@@ -196,7 +196,7 @@ export const ExportHubPanel: React.FC = () => {
             )}
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div>
               <label className="block font-semibold mb-1">预置进画布的配乐方案</label>
               <select
@@ -229,6 +229,22 @@ export const ExportHubPanel: React.FC = () => {
               >
                 <option value="9:16">9:16 竖屏短剧</option>
                 <option value="16:9">16:9 横屏漫剧/番剧</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">视频节点提示词版本</label>
+              <select
+                value={aiOpts.targetVideoPromptDialect ?? ""}
+                onChange={(e) => setAiOpts({ ...aiOpts, targetVideoPromptDialect: e.target.value })}
+                className="ui-select text-xs"
+                title="若已在分镜台点过「补齐4模型提示词」，可按 AI Canvas 准备使用的视频模型切换对应专属语法；未补齐时自动回退默认主稿"
+              >
+                <option value="">跟随分镜默认主稿</option>
+                <option value="happywan">Alibaba HappyWan（中文四层）</option>
+                <option value="minimax_h3">MiniMax H3（英文六段式）</option>
+                <option value="seedance_2_0">Seedance 2.0（中文精简流）</option>
+                <option value="seedance_2_5">Seedance 2.5（中文时间轴）</option>
               </select>
             </div>
 

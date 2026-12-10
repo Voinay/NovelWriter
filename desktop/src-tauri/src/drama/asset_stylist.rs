@@ -103,33 +103,12 @@ pub fn build_prop_card(asset_id: &str, raw: &Value, v_style: &str) -> Value {
     let name = raw.get("name").and_then(Value::as_str).unwrap_or("道具");
     let desc = raw.get("description").and_then(Value::as_str).unwrap_or("");
     let owner = raw.get("owner_name").and_then(Value::as_str).unwrap_or("");
-    let scale = raw
-        .get("scale_cm_note")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("长/高约 20 厘米，成年人单手可稳固抓握");
-    let gray = raw
-        .get("neutral_gray_808080_required")
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| needs_gray_808080(name, desc) || true);
-    let is_w = raw
-        .get("is_weapon")
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| detect_weapon(name, desc));
-    let bg = if gray {
-        "#808080 中性中灰无缝摄影棚背景（保留透明折射高光与浅色轮廓，严禁纯白底）"
-    } else {
-        "#E6E6E6 浅中性灰纯净摄影棚背景"
-    };
-    let placement = match raw.get("placement").and_then(Value::as_str) {
-        Some("scene_fixture") => "scene_fixture",
-        _ => "portable",
-    };
-    let anchored = if placement == "scene_fixture" {
-        raw.get("anchored_scene_id").and_then(Value::as_str).unwrap_or("").trim()
-    } else {
-        ""
-    };
+    let scale = raw.get("scale_cm_note").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or("长/高约 20 厘米，成年人单手可稳固抓握");
+    let gray = raw.get("neutral_gray_808080_required").and_then(Value::as_bool).unwrap_or_else(|| needs_gray_808080(name, desc) || true);
+    let is_w = raw.get("is_weapon").and_then(Value::as_bool).unwrap_or_else(|| detect_weapon(name, desc));
+    let bg = if gray { "#808080 中性中灰无缝摄影棚背景（保留透明折射高光与浅色轮廓，严禁纯白底）" } else { "#E6E6E6 浅中性灰纯净摄影棚背景" };
+    let placement = if raw.get("placement").and_then(Value::as_str) == Some("scene_fixture") { "scene_fixture" } else { "portable" };
+    let anchored = if placement == "scene_fixture" { raw.get("anchored_scene_id").and_then(Value::as_str).unwrap_or("").trim() } else { "" };
     let prop_tex = if !is_stylized_non_live_action(v_style) { REALMAN_PROP_TEXTURE } else { "" };
     let mut card = json!({
         "asset_id": asset_id, "name": name, "is_weapon": is_w, "placement": placement, "owner_name": owner,
@@ -317,6 +296,21 @@ pub async fn compile_styled_assets(
     });
     atomic_write_json(&proj_dir.join("drama").join("styled_assets.json"), &doc)?;
     Ok(doc)
+}
+
+/// 若项目尚未生成美术总监正式定妆卡（无文件或仅由圣经种子生成），则先跑 `compile_styled_assets` 补齐核心主角造型。
+pub async fn ensure_initial_styled_assets(client: &LLMClient, proj_dir: &Path, chapter_nums: &[u32]) {
+    let assets_path = proj_dir.join("drama").join("styled_assets.json");
+    let existing = crate::novel::storage::read_json_opt(&assets_path);
+    let need = existing.is_none() || existing.as_ref().and_then(|d| d.get("from_bible_seed")).and_then(Value::as_bool) == Some(true);
+    if !need { return; }
+    let bible = crate::novel::storage::read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
+    let profile = crate::novel::presets::load_creation_profile(proj_dir, &bible);
+    let digest = chapter_nums.iter().take(3).filter_map(|n| {
+        let clip: String = std::fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{n:03}.md"))).ok()?.chars().take(1800).collect();
+        Some(format!("### 第 {n} 章\n{clip}"))
+    }).collect::<Vec<_>>().join("\n\n");
+    let _ = compile_styled_assets(client, proj_dir, &bible, &profile, &digest).await;
 }
 
 /// 保存用户在「角色·场景·道具台」对 `styled_assets.json` 所做的任意可视化增删改。

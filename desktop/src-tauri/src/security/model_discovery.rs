@@ -1,26 +1,96 @@
-//! 统一 OpenAI 兼容端点 `/models` 模型列表探测 —— API Key 仅驻留 Rust 侧不回传前端。
+//! 多协议模型列表探测（OpenAI Chat/Responses、Gemini 原生、Anthropic）—— API Key 仅驻留 Rust 侧不回传前端。
 //!
 //! 关键安全边界：
 //! 1. 仅允许 `http://` 或 `https://` 协议；
-//! 2. 优先使用用户在设置框中刚输入的临时密钥，留空时回退读取本地 `0600` 凭据仓中的 `LLM_API_KEY`。
+//! 2. 优先使用用户在输入框刚填写的临时密钥，留空/掩码时按 `provider_id` 从 `0600` 模型注册表或默认 `LLM_API_KEY` 读取。
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
+use std::time::Instant;
 
 use crate::response::{AppError, AppResult};
 use crate::security::config::resolve_primary_llm_creds;
-use crate::security::role_config::build_routed_http_client;
+use crate::security::model_registry::resolve_provider_creds_by_id;
+use crate::security::role_config::{build_routed_http_client, default_base_for_protocol, normalize_protocol};
 
-/// 调用兼容网关的 `GET {base_url}/models`（自动遵循全局网络代理）并返回排序去重后的模型 ID 列表。
+/// 单次接口连通性测试回执。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionTestResult {
+    pub ok: bool,
+    pub status_code: u16,
+    pub elapsed_ms: u64,
+    pub model_count: usize,
+    pub message: String,
+}
+
+/// 轻量测试接入源连通性（不消耗生成额度，自动按 4 种协议鉴权并统计耗时与模型数）。
+pub async fn test_connection_endpoint(
+    workspace_root: &Path,
+    protocol: &str,
+    base_url: &str,
+    api_key_override: Option<&str>,
+    provider_id: Option<&str>,
+) -> AppResult<ConnectionTestResult> {
+    let t0 = Instant::now();
+    match fetch_models_for_connection(workspace_root, protocol, base_url, api_key_override, provider_id).await {
+        Ok(models) => Ok(ConnectionTestResult {
+            ok: true,
+            status_code: 200,
+            elapsed_ms: t0.elapsed().as_millis() as u64,
+            model_count: models.len(),
+            message: if models.is_empty() {
+                "连接成功（该网关未返回模型列表，可手动填写 Model ID）".into()
+            } else {
+                format!("连接成功，检测到 {} 个可用模型", models.len())
+            },
+        }),
+        Err(e) => Ok(ConnectionTestResult {
+            ok: false,
+            status_code: 0,
+            elapsed_ms: t0.elapsed().as_millis() as u64,
+            model_count: 0,
+            message: e.message,
+        }),
+    }
+}
+
+/// 调用默认 OpenAI 兼容网关的 `GET {base_url}/models`（保留向后兼容入口）。
 pub async fn fetch_provider_models(
     workspace_root: &Path,
     base_url: &str,
     api_key_override: Option<&str>,
 ) -> AppResult<Vec<String>> {
-    let (saved_url, saved_key) = resolve_primary_llm_creds(workspace_root);
+    fetch_models_for_connection(workspace_root, "openai_chat", base_url, api_key_override, None).await
+}
+
+/// 按指定接口协议探测模型列表（支持 OpenAI Chat/Responses、Gemini 原生、Anthropic）。
+pub async fn fetch_models_for_connection(
+    workspace_root: &Path,
+    protocol: &str,
+    base_url: &str,
+    api_key_override: Option<&str>,
+    provider_id: Option<&str>,
+) -> AppResult<Vec<String>> {
+    let saved_prov = provider_id.map(str::trim).filter(|s| !s.is_empty()).and_then(|id| resolve_provider_creds_by_id(workspace_root, id));
+    let proto = if protocol.trim().is_empty() {
+        saved_prov.as_ref().map(|(p, _, _)| p.clone()).unwrap_or_else(|| "openai_chat".into())
+    } else {
+        normalize_protocol(protocol)
+    };
+    let (primary_url, primary_key) = resolve_primary_llm_creds(workspace_root);
     let url_clean = {
         let t = base_url.trim().trim_end_matches('/');
-        if t.is_empty() { saved_url } else { t.to_string() }
+        if !t.is_empty() {
+            t.to_string()
+        } else if let Some((_, ref su, _)) = saved_prov {
+            su.clone()
+        } else if !primary_url.is_empty() {
+            primary_url
+        } else {
+            default_base_for_protocol(&proto).to_string()
+        }
     };
     if !url_clean.starts_with("http://") && !url_clean.starts_with("https://") {
         return Err(AppError::invalid("Base URL 必须以 http:// 或 https:// 开头"));
@@ -29,35 +99,39 @@ pub async fn fetch_provider_models(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.starts_with("••••"))
         .map(String::from)
-        .unwrap_or(saved_key);
+        .or_else(|| saved_prov.map(|(_, _, k)| k).filter(|k| !k.is_empty()))
+        .unwrap_or(primary_key);
 
-    let endpoint = format!("{url_clean}/models");
+    let endpoint = if proto == "gemini" {
+        if key.is_empty() { format!("{url_clean}/models") } else { format!("{url_clean}/models?key={key}") }
+    } else {
+        format!("{url_clean}/models")
+    };
     let client = build_routed_http_client(workspace_root, &endpoint, 20, None)?;
     let mut req = client.get(&endpoint);
-    if !key.is_empty() {
+    if proto == "anthropic" {
+        req = req.header("anthropic-version", "2023-06-01");
+        if !key.is_empty() { req = req.header("x-api-key", &key); }
+    } else if proto != "gemini" && !key.is_empty() {
         req = req.bearer_auth(&key);
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| AppError::llm(format!("连接模型列表接口失败: {e}")))?;
+
+    let resp = req.send().await.map_err(|e| AppError::llm(format!("连接模型列表接口失败: {e}")))?;
     if !resp.status().is_success() {
         return Err(AppError::llm(format!("拉取模型列表失败: HTTP {}", resp.status().as_u16())));
     }
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| AppError::llm(format!("解析模型列表 JSON 失败: {e}")))?;
-    let mut ids: Vec<String> = body
-        .get("data")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| item.get("id").and_then(Value::as_str).map(|s| s.trim().to_string()))
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    let body: Value = resp.json().await.map_err(|e| AppError::llm(format!("解析模型列表 JSON 失败: {e}")))?;
+
+    let mut ids: Vec<String> = if let Some(arr) = body.get("data").and_then(Value::as_array) {
+        arr.iter().filter_map(|it| it.get("id").and_then(Value::as_str).map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect()
+    } else if let Some(arr) = body.get("models").and_then(Value::as_array) {
+        arr.iter().filter_map(|it| {
+            let raw = it.get("name").or_else(|| it.get("id")).and_then(Value::as_str)?.trim();
+            Some(raw.strip_prefix("models/").unwrap_or(raw).to_string())
+        }).filter(|s| !s.is_empty()).collect()
+    } else {
+        Vec::new()
+    };
     ids.sort();
     ids.dedup();
     Ok(ids)

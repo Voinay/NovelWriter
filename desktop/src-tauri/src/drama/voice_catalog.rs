@@ -167,16 +167,17 @@ pub async fn compile_voice_cast(
         .and_then(|s| s.get("character_sheets"))
         .unwrap_or_else(|| bible.get("characters").unwrap_or(&Value::Null));
 
-    let sys = "你是资深多语种与全方言影视声音设计师。请为每位角色完成稳定、可直接用于 Voice Design 捏音色的声音设定：\n\
-1. 准确标注该角色的 `gender_age`（如“23岁女”“26岁男”“60岁老年男”）与口音/语种 `language_or_dialect`（如“中文·普通话”“中文·东北话”“中文·四川话”“中文·粤语”“英语 (English)”）；\n\
+    let sys = "你是资深多语种与全方言影视声音设计师。请为【本书专属旁白（`char-narrator`）】及每位角色完成稳定、可直接用于 Voice Design 捏音色的声音设定：\n\
+0. **数组第 1 条必须输出 `character_id: \"char-narrator\"`, `name: \"旁白\"`, `role: \"旁白 / 讲述人\"`, `is_narrator: true`**：必须根据本书的题材类型（`genre_and_tone`）、叙事腔调（`narrative_voice_guide`）与主角视角量身定制旁白的性别、年龄段、音色质感与语速节奏（严禁套用千篇一律的万能模板！例如：西幻/悬疑/权谋宜用沉稳克制带电影讲述感的男声或清冷知性女声，民俗恐怖宜用低沉微哑、缓缓道来的讲书人，女频情感宜用细腻温润或清冷克制女声，市井轻喜剧才用松弛风趣的讲书人）；其 `primary_timbre_line` 须贴合本书的文风与氛围（25~40字，自然讲述句）；\n\
+1. 准确标注每位角色的 `gender_age`（如“23岁女”“26岁男”“60岁老年男”）与口音/语种 `language_or_dialect`（如“中文·普通话”“中文·东北话”“中文·四川话”“中文·粤语”“英语 (English)”）；\n\
 2. 严格按【Breeze-TTS-2 官方选角笔记风格】撰写 `voice_design_prompt`（20~42 字自然完整句）：\n\
    公式：`一位[声音质感词]的[年龄段+性别(年轻女性/年轻女孩/中年男性/中老年女性/年迈老年男性)]，[使用标准普通话/带有XX方言口音]，声音[2个直白听感词]，语速[偏快/适中/偏慢]，语气[2个性格态度词]。`\n\
    【五项严禁】：①严禁写否定词（如“无混响”“不发虚”“不刺耳”“不喊叫”）；②严禁写录音棚工程黑话（如“近场棚录纯干声”“胸腔共鸣”“头腔共鸣”）；③严禁写剧情梗、职业职能、引号示范台词或外貌材质；④严禁写两种互相冲突的双重情绪；⑤提示词语言须与台词语言一致。\n\
    正确示例：“一位声音清脆明亮的年轻女性，使用标准普通话，语速轻快，语气礼貌自然、带着亲和力。” / “一位声音低沉粗犷的中老年男性，带点沙哑质感，中气十足，说话干脆直爽、语速偏快有力。”。\n\
 3. 从给定音色库挑选与性别严格一致的 `doubao_voice_id` 与 `minimax_voice_id`；\n\
-4. 设计 1 句纯口语试音台词 `primary_timbre_line`（20~35字，必须是角色直接开口说出的自然原话，严禁写文学旁白、话术总结或括号动作说明）。\n\
+4. 为角色设计 1 句纯口语试音台词 `primary_timbre_line`（20~35字，必须是角色直接开口说出的自然原话，严禁写文学旁白、话术总结或括号动作说明）。\n\
 严格输出单个 JSON Object：\n\
-{\"characters\": [{\"character_id\": \"char-001\", \"name\": str, \"role\": str, \"gender_age\": str, \"language_or_dialect\": str, \"voice_design_prompt\": str, \"singing_vocal_tags\": str, \"doubao_voice_id\": str, \"minimax_voice_id\": str, \"speed\": 1.0, \"primary_timbre_line\": str}]}";
+{\"characters\": [{\"character_id\": \"char-narrator\", \"name\": \"旁白\", \"role\": \"旁白 / 讲述人\", \"is_narrator\": true, \"gender_age\": str, \"language_or_dialect\": str, \"voice_design_prompt\": str, \"singing_vocal_tags\": str, \"doubao_voice_id\": str, \"minimax_voice_id\": str, \"speed\": 1.0, \"primary_timbre_line\": str}]}";
 
     let user = format!(
         "【全剧角色名册】：\n{}\n\n【故事圣经补充】：\n{}\n\n【可用双平台音色目录】：\n{}",
@@ -192,10 +193,14 @@ pub async fn compile_voice_cast(
             let lang = c.get("language_or_dialect").and_then(Value::as_str).unwrap_or("中文·普通话");
             let primary = c.get("primary_timbre_line").and_then(Value::as_str).unwrap_or("先把规矩摆在桌面上讲清楚。");
             let speed = c.get("speed").and_then(Value::as_f64).unwrap_or(1.0);
+            let is_narr = cid == "char-narrator"
+                || c.get("is_narrator").and_then(Value::as_bool).unwrap_or(false)
+                || matches!(c.get("name").and_then(Value::as_str).unwrap_or("").trim(), "旁白" | "叙述" | "叙述者" | "Narrator");
             out_chars.push(json!({
-                "character_id": cid,
-                "name": c.get("name").and_then(Value::as_str).unwrap_or("角色"),
-                "role": c.get("role").and_then(Value::as_str).unwrap_or(""),
+                "character_id": if is_narr { "char-narrator".to_string() } else { cid.clone() },
+                "name": if is_narr { "旁白" } else { c.get("name").and_then(Value::as_str).unwrap_or("角色") },
+                "role": c.get("role").and_then(Value::as_str).unwrap_or(if is_narr { "旁白 / 讲述人" } else { "" }),
+                "is_narrator": is_narr,
                 "gender_age": c.get("gender_age").and_then(Value::as_str).unwrap_or(""),
                 "dialect_tag": lang,
                 "language_or_dialect": lang,

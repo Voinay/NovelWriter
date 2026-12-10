@@ -11,8 +11,10 @@ import { ImportManuscriptTab } from "./ImportManuscriptTab";
 import { LaunchActionsBar } from "./LaunchActionsBar";
 import { PremiseCardDeck } from "./PremiseCardDeck";
 import { PremiseStudioBar } from "./PremiseStudioBar";
+import { SetupSkillsPicker } from "./SetupSkillsPicker";
 
 import { useI18n } from "../../i18n";
+import { skillsService } from "../../services/skillsService";
 import {
   confirmPremiseAndWrite,
   diagnosePremiseCards,
@@ -60,6 +62,7 @@ export const SetupPanel: React.FC = () => {
   const [refTitle, setRefTitle] = useState("");
   const [expressCount, setExpressCount] = useState(3);
   const [profile, setProfile] = useState<CreationProfile>(DEFAULT_PROFILE);
+  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
 
   const activeSlug = activeDetail?.overview.slug ?? "";
   const savedPremise = activeDetail?.premiseSession;
@@ -90,19 +93,9 @@ export const SetupPanel: React.FC = () => {
   const premiseSession = activeDetail?.premiseSession;
 
   const handleToggleFlavor = (id: string, genreId?: string) => {
-    setFlavorIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
-    if (genreId) {
-      const matched = genrePresets.find((g) => g.id === genreId);
-      if (matched) {
-        setProfile((p) => ({
-          ...p,
-          genreId: matched.id,
-          genreLabel: matched.label,
-        }));
-      }
-    }
+    setFlavorIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    const matched = genreId ? genrePresets.find((g) => g.id === genreId) : undefined;
+    if (matched) setProfile((p) => ({ ...p, genreId: matched.id, genreLabel: matched.label }));
   };
 
   const runStudioTask = async (
@@ -126,21 +119,28 @@ export const SetupPanel: React.FC = () => {
     }
   };
 
+  const syncSelectedSkillsBeforeLaunch = async (cleanSlug: string) => {
+    if (cleanSlug) await skillsService.setProjectEnabledSkills(cleanSlug, selectedSkillIds).catch(() => {});
+  };
+
   const handlePremiseStudio = (refreshCards: boolean, refreshFeedback = "") =>
     runStudioTask(
       refreshCards
         ? t("正在保留原设定并按意见换一批全新故事方案...", "Refreshing 3 story plans with your feedback...")
         : t("正在分析你的点子并生成 3 套带试读的故事方案...", "Analyzing idea & generating 3 story plans..."),
-      () =>
-        diagnosePremiseCards({
-          slug: targetSlug.trim(),
+      async () => {
+        const cleanSlug = targetSlug.trim();
+        await syncSelectedSkillsBeforeLaunch(cleanSlug);
+        return diagnosePremiseCards({
+          slug: cleanSlug,
           rawIdea,
           profile,
           flavorIds,
           refTitle,
           refreshCards,
           refreshFeedback,
-        }),
+        });
+      },
       () => pushToast("success", t("3 套故事方案与开篇试读已生成！", "3 story plans ready!")),
     );
 
@@ -157,7 +157,11 @@ export const SetupPanel: React.FC = () => {
   const handleExpress = () =>
     runStudioTask(
       t("正在按目标创作语种与导向一键开篇...", "Generating pilot chapters in target language..."),
-      () => runExpressCreate(targetSlug.trim(), rawIdea, expressCount, profile),
+      async () => {
+        const cleanSlug = targetSlug.trim();
+        await syncSelectedSkillsBeforeLaunch(cleanSlug);
+        return runExpressCreate(cleanSlug, rawIdea, expressCount, profile);
+      },
       (data) => {
         setActiveStage("novel");
         pushToast("success", t(`《${data.overview.seriesTitle}》开篇已生成！`, `Pilot chapters created for ${data.overview.seriesTitle}!`));
@@ -167,14 +171,20 @@ export const SetupPanel: React.FC = () => {
   const handleDiagnose = () =>
     runStudioTask(
       t("正在运行双轨立项体检...", "Running dual-track greenlight diagnosis..."),
-      () => runIdeaDiagnosis(targetSlug.trim(), rawIdea, profile),
+      async () => {
+        const cleanSlug = targetSlug.trim();
+        await syncSelectedSkillsBeforeLaunch(cleanSlug);
+        return runIdeaDiagnosis(cleanSlug, rawIdea, profile);
+      },
       () => pushToast("success", t("双轨体检与首轮拍板卡已生成！", "Diagnosis & choice cards ready!")),
     );
 
   const handleConfirmImport = async () => {
     try {
+      const cleanSlug = targetSlug.trim();
+      await syncSelectedSkillsBeforeLaunch(cleanSlug);
       const { data } = await importExternalNovel({
-        slug: targetSlug.trim(),
+        slug: cleanSlug,
         seriesTitle: importTitle.trim() || targetSlug.trim(),
         rawManuscript: rawIdea,
         profile,
@@ -242,6 +252,13 @@ export const SetupPanel: React.FC = () => {
           </div>
 
           <GenreOrientationPicker genres={genrePresets} profile={profile} onChange={setProfile} />
+
+          <SetupSkillsPicker
+            activeSlug={activeSlug || undefined}
+            selectedIds={selectedSkillIds}
+            onChange={setSelectedSkillIds}
+            disabled={Boolean(busyLabel)}
+          />
 
           {createMode === "spark" ? (
             <>

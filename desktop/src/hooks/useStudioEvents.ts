@@ -11,13 +11,14 @@ import { listen } from "@tauri-apps/api/event";
 import { isTauriEnv } from "../services/ipcService";
 import { useStudioStore } from "../store/useStudioStore";
 
-import type { StudioProgressEvent } from "../types";
+import type { StudioLogEvent, StudioProgressEvent } from "../types";
 
 export function useStudioEvents(): void {
   const theme = useStudioStore((s) => s.theme);
   const bootstrapStudio = useStudioStore((s) => s.bootstrapStudio);
   const refreshProjects = useStudioStore((s) => s.refreshProjects);
   const setProgressEvent = useStudioStore((s) => s.setProgressEvent);
+  const appendRuntimeLog = useStudioStore((s) => s.appendRuntimeLog);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -40,7 +41,8 @@ export function useStudioEvents(): void {
   useEffect(() => {
     if (!isTauriEnv()) return;
     let disposed = false;
-    let unlistenFn: (() => void) | undefined;
+    let unlistenProgress: (() => void) | undefined;
+    let unlistenLog: (() => void) | undefined;
 
     void listen<StudioProgressEvent>("studio-progress", (ev) => {
       if (disposed) return;
@@ -50,16 +52,22 @@ export function useStudioEvents(): void {
         setProgressEvent(ev.payload);
       }
     }).then((fn) => {
-      if (disposed) {
-        fn();
-      } else {
-        unlistenFn = fn;
-      }
+      if (disposed) fn();
+      else unlistenProgress = fn;
+    });
+
+    void listen<StudioLogEvent>("studio-log", (ev) => {
+      if (disposed) return;
+      appendRuntimeLog(ev.payload);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenLog = fn;
     });
 
     return () => {
       disposed = true;
-      unlistenFn?.();
+      unlistenProgress?.();
+      unlistenLog?.();
     };
-  }, [setProgressEvent]);
+  }, [setProgressEvent, appendRuntimeLog]);
 }

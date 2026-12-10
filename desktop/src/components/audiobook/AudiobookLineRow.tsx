@@ -2,6 +2,7 @@
 import React, { useRef } from "react";
 import { ArrowUpToLine, Check, Loader2, Play, Plus, RotateCcw, Scissors, Square, Trash2, X } from "lucide-react";
 import { EmotionTagPicker } from "./EmotionTagPicker";
+import { PretextTextArea } from "../ui/PretextTextArea";
 import type { AudiobookLine } from "../../types/audiobook";
 
 const CUE_OPTIONS = [
@@ -60,7 +61,6 @@ export const AudiobookLineRow: React.FC<AudiobookLineRowProps> = ({
     : line.sfxPosition === "start" || line.sfxPosition === "middle" || line.sfxPosition === "end"
       ? line.sfxPosition
       : "auto";
-  const textRows = Math.min(5, Math.max(2, Math.ceil((line.text.length || 1) / 26)));
 
   const handleSplitClick = () => {
     const pos = inputRef.current?.selectionStart ?? null;
@@ -195,13 +195,14 @@ export const AudiobookLineRow: React.FC<AudiobookLineRowProps> = ({
 
       {/* 第 2 列：多行自适应台词正文（完整显示长句不截断）+ 中英双语情绪模糊搜索多选 */}
       <div className="col-span-5 space-y-1.5">
-        <textarea
+        <PretextTextArea
           ref={inputRef}
-          rows={textRows}
+          minRows={2}
+          maxRows={8}
           value={line.text}
           onChange={(e) => onUpdate({ text: e.target.value })}
           placeholder={line.sfxOnly ? "纯音效行说明（如 咚。）" : "输入台词内容，鼠标点在任意字中间再点左侧「拆分」"}
-          className="ui-input text-xs py-1.5 px-2 w-full leading-relaxed resize-y"
+          className="ui-input text-xs py-1.5 px-2 w-full leading-relaxed"
         />
         {!isNarr && !line.sfxOnly ? (
           <EmotionTagPicker tags={line.tags} onChange={(nextTags) => onUpdate({ tags: nextTags })} />

@@ -7,7 +7,7 @@
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
@@ -57,6 +57,63 @@ pub fn load_project_reference_images(proj_dir: &Path) -> HashMap<String, (String
         }
     }
     out
+}
+
+/// 将磁盘已锁定的场景状态变体图（`<sid>__state-XX.png`）与角色换装图（`<cid>__outfit-XX.png`）注册为正式资产卡，供 AI-Canvas `@drama` 直接引用。
+pub fn append_locked_variant_cards(
+    proj_dir: &Path,
+    styled_assets: &Value,
+    chars_out: &mut Vec<Value>,
+    scenes_out: &mut Vec<Value>,
+    ts: u64,
+) {
+    let ref_images = load_project_reference_images(proj_dir);
+    if ref_images.is_empty() {
+        return;
+    }
+    let mut existing_scenes: HashSet<String> = scenes_out.iter().filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from)).collect();
+    for sc in styled_assets.get("scene_sheets").and_then(Value::as_array).into_iter().flatten() {
+        let sid = sc.get("asset_id").and_then(Value::as_str).unwrap_or("");
+        let sname = sc.get("name").and_then(Value::as_str).unwrap_or("场景");
+        let ptype = sc.get("place_type").and_then(Value::as_str).unwrap_or("内景");
+        for (vidx, var) in sc.get("state_variants").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            let vid = var.get("asset_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("{sid}__state-{:02}", vidx + 1));
+            if sid.is_empty() || !ref_images.contains_key(&vid) || !existing_scenes.insert(vid.clone()) { continue; }
+            let vname = var.get("variant_name").or_else(|| var.get("label")).and_then(Value::as_str).unwrap_or("状态变体");
+            let tod = var.get("time_of_day").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or_else(|| sc.get("time_of_day").and_then(Value::as_str).unwrap_or("夜晚"));
+            let sp = var.get("state_prompt").and_then(Value::as_str).unwrap_or("");
+            let full_name = format!("{sname}·{vname}");
+            scenes_out.push(json!({
+                "id": vid, "kind": "scene", "name": full_name, "key": format!("scene_var_{:03}", scenes_out.len() + 1),
+                "summary": format!("{full_name}（{ptype}·{tod}）"), "visualNotes": sp, "importance": "supporting",
+                "confirmed": true, "createdAt": ts, "updatedAt": ts, "source": "ai",
+                "placeType": ptype, "timeOfDay": tod, "atmosphere": "延续母场景建筑结构的状态变体",
+                "spatialNotes": sp, "referenceImages": []
+            }));
+        }
+    }
+    let mut existing_chars: HashSet<String> = chars_out.iter().filter_map(|c| c.get("id").and_then(Value::as_str).map(String::from)).collect();
+    for ch in styled_assets.get("character_sheets").and_then(Value::as_array).into_iter().flatten() {
+        let cid = ch.get("asset_id").and_then(Value::as_str).unwrap_or("");
+        let cname = ch.get("name").and_then(Value::as_str).unwrap_or("角色");
+        let role = ch.get("role").and_then(Value::as_str).unwrap_or("角色造型变体");
+        for (vidx, var) in ch.get("outfit_variants").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            let vid = var.get("asset_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("{cid}__outfit-{:02}", vidx + 1));
+            if cid.is_empty() || !ref_images.contains_key(&vid) || !existing_chars.insert(vid.clone()) { continue; }
+            let vname = var.get("variant_name").or_else(|| var.get("label")).and_then(Value::as_str).unwrap_or("换装造型");
+            let desc = var.get("outfit_prompt").or_else(|| var.get("wardrobe_desc")).and_then(Value::as_str).unwrap_or("");
+            let full_name = format!("{cname}·{vname}");
+            chars_out.push(json!({
+                "id": vid, "libraryOrder": chars_out.len(), "kind": "character", "name": full_name,
+                "key": format!("char_var_{:03}", chars_out.len() + 1), "aliases": [],
+                "summary": format!("{full_name}。{desc}"), "visualNotes": desc, "storyRole": role,
+                "importance": "supporting", "confirmed": true, "createdAt": ts, "updatedAt": ts, "source": "ai",
+                "identity": role, "ageBand": "青年", "gender": "男", "personality": desc,
+                "wardrobeDefault": desc, "voiceNotes": "", "relationships": [],
+                "referenceImages": [], "voiceClips": [], "refmods": [], "actions": []
+            }));
+        }
+    }
 }
 
 /// 将本地定妆参考图绑定到 `characters` / `scenes` / `props` 资产卡，并登记归档媒体块。
@@ -150,14 +207,20 @@ pub fn hydrate_setup_nodes_with_images(setup_nodes: &mut [Value], clean_lib: &Va
     }
     for node in setup_nodes.iter_mut() {
         let nid = node.get("id").and_then(Value::as_str).unwrap_or("");
-        let is_base_setup = nid.starts_with("node-setup-char-")
+        let lookup_aid: Option<String> = if let Some(rest) = nid.strip_prefix("node-setup-scenevar-") {
+            rest.rsplit_once('-').map(|(sid, idx)| format!("{sid}__state-{idx}"))
+        } else if let Some(rest) = nid.strip_prefix("node-setup-outfit-") {
+            rest.rsplit_once('-').map(|(cid, idx)| format!("{cid}__outfit-{idx}"))
+        } else if nid.starts_with("node-setup-char-")
             || (nid.starts_with("node-setup-scene-") && !nid.starts_with("node-setup-scene-rev-"))
-            || nid.starts_with("node-setup-prop-");
-        if !is_base_setup {
-            continue;
-        }
-        let Some(aid) = node.pointer("/data/dramaAssetId").and_then(Value::as_str) else { continue };
-        let Some(&rel) = img_by_asset.get(aid) else { continue };
+            || nid.starts_with("node-setup-prop-")
+        {
+            node.pointer("/data/dramaAssetId").and_then(Value::as_str).map(String::from)
+        } else {
+            None
+        };
+        let Some(aid) = lookup_aid else { continue };
+        let Some(&rel) = img_by_asset.get(aid.as_str()) else { continue };
         if let Some(data) = node.get_mut("data").and_then(Value::as_object_mut) {
             data.insert("status".into(), json!("success"));
             data.insert("storageRootRef".into(), json!("shared"));

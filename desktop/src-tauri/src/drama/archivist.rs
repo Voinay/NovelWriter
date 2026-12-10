@@ -13,7 +13,8 @@ use tauri::AppHandle;
 
 use crate::drama::asset_stylist::{
     build_character_card, build_prop_card, build_scene_card, default_visual_style,
-    merge_scene_and_prop_variants, resolve_parent_scene_link, resolve_scene_anchor_id,
+    ensure_initial_styled_assets, merge_scene_and_prop_variants, resolve_parent_scene_link,
+    resolve_scene_anchor_id,
 };
 use crate::drama::normalizer::{normalize_styled_assets, normalize_voice_cast, sanitize_scene_parent_links};
 use crate::novel::chapter_index::upsert_chapter_synopsis_record;
@@ -322,13 +323,9 @@ pub async fn sync_project_archivist(
     }
 
     let ledger_path = proj_dir.join("drama").join("archivist_ledger.json");
-    let already_synced: Vec<u32> = if force_rescan {
-        Vec::new()
-    } else {
-        read_json_opt(&ledger_path)
-            .and_then(|d| d.get("synced_chapters").and_then(Value::as_array).cloned())
-            .map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as u32).collect())
-            .unwrap_or_default()
+    let already_synced: Vec<u32> = if force_rescan { Vec::new() } else {
+        read_json_opt(&ledger_path).and_then(|d| d.get("synced_chapters").and_then(Value::as_array).cloned())
+            .map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as u32).collect()).unwrap_or_default()
     };
 
     let todo: Vec<u32> = all_nums.into_iter().filter(|n| !already_synced.contains(n)).collect();
@@ -337,7 +334,8 @@ pub async fn sync_project_archivist(
     }
 
     let titles = collect_chapter_titles(&proj_dir);
-    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
+    let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, slug, "archivist", 15);
+    ensure_initial_styled_assets(&client, &proj_dir, &todo).await;
     for (idx, ch_num) in todo.iter().enumerate() {
         let pct = 10 + (((idx + 1) * 85) / todo.len()) as u8;
         let t = titles.get(ch_num).cloned().unwrap_or_else(|| format!("第{ch_num}章"));

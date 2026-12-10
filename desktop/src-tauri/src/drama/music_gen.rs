@@ -112,14 +112,51 @@ fn load_ref_audio_wav_base64(proj_dir: &Path, rel_path: &str) -> Option<String> 
     None
 }
 
-/// 调用 Apple Silicon 本地 `mlx-serve` 原生 MLX 音乐接口（`POST /v1/audio/music-generations`，503 自动 `/v1/load-model`）。
+/// 查询本地 `mlx-serve` 的 `/v1/models`，把简称或空模型名解析为精确已注册 ID（如 `ddalcu/ACE-Step-1.5-XL-Turbo-MLX-Serve-8bit`）。
+async fn resolve_mlx_music_model(
+    client: &reqwest::Client,
+    origin: &str,
+    api_key: &str,
+    requested: &str,
+) -> Option<(String, bool)> {
+    let mut req = client.get(format!("{origin}/v1/models"));
+    if !api_key.is_empty() { req = req.bearer_auth(api_key); }
+    let val: Value = req.send().await.ok()?.json().await.ok()?;
+    let items = val.get("data").and_then(Value::as_array)?;
+    let req_low = requested.trim().to_ascii_lowercase();
+    let is_music = |m: &Value| -> bool {
+        m.get("modality").and_then(Value::as_str) == Some("music")
+            || m.get("capabilities").and_then(Value::as_array).is_some_and(|c| c.iter().any(|x| x.as_str() == Some("music")))
+            || m.get("id").and_then(Value::as_str).is_some_and(|id| id.to_ascii_lowercase().contains("ace-step"))
+    };
+    let pick = items.iter().find(|m| {
+        let id = m.get("id").and_then(Value::as_str).unwrap_or("");
+        !req_low.is_empty() && (id.eq_ignore_ascii_case(requested.trim()) || id.to_ascii_lowercase().ends_with(&format!("/{req_low}")))
+    })
+    .or_else(|| items.iter().find(|m| is_music(m) && m.get("loaded").and_then(Value::as_bool) == Some(true)))
+    .or_else(|| items.iter().find(|m| is_music(m)))?;
+    let id = pick.get("id").and_then(Value::as_str)?.to_string();
+    let loaded = pick.get("loaded").and_then(Value::as_bool).unwrap_or(false);
+    Some((id, loaded))
+}
+
+/// 调用 Apple Silicon 本地 `mlx-serve` 原生 MLX 音乐接口（自动匹配 `/v1/models` 精确 ID 与 503 自动加载）。
 async fn call_mlx_serve_music(
     root: &Path, proj_dir: &Path, base_url: &str, api_key: &str, model: &str, intent: &MusicPromptIntent, compiled: &CompiledMusicPrompt,
 ) -> AppResult<Vec<u8>> {
     let origin = base_url.trim_end_matches('/').trim_end_matches("/v1/audio/music-generations").trim_end_matches("/v1");
     let ep = format!("{origin}/v1/audio/music-generations");
     let client = build_routed_http_client(root, &ep, 300, None)?;
-    let model_id = if model.trim().is_empty() { "ACE-Step-1.5-XL-Turbo-MLX-Serve-8bit" } else { model.trim() };
+    let raw_model = if model.trim().is_empty() { "ACE-Step-1.5-XL-Turbo-MLX-Serve-8bit" } else { model.trim() };
+    let mut model_id = raw_model.to_string();
+    if let Some((exact_id, loaded)) = resolve_mlx_music_model(&client, origin, api_key, raw_model).await {
+        model_id = exact_id;
+        if !loaded {
+            let mut lreq = client.post(format!("{origin}/v1/load-model")).json(&json!({ "model": &model_id }));
+            if !api_key.is_empty() { lreq = lreq.bearer_auth(api_key); }
+            let _ = lreq.send().await;
+        }
+    }
     let mut body = json!({
         "model": model_id,
         "prompt": compiled.style_prompt,
@@ -141,19 +178,21 @@ async fn call_mlx_serve_music(
     if resp.status().as_u16() == 503 {
         if let Some(home) = std::env::var_os("HOME") {
             let mdir = PathBuf::from(home).join(".mlx-serve").join("models");
-            let mut found = None;
+            let mut found: Option<(String, String)> = None;
             for org in fs::read_dir(&mdir).into_iter().flatten().flatten() {
+                let on = org.file_name().to_string_lossy().to_string();
                 for repo in fs::read_dir(org.path()).into_iter().flatten().flatten() {
                     let rn = repo.file_name().to_string_lossy().to_string();
                     if repo.path().is_dir() && (rn == model_id || model_id.ends_with(&rn) || rn.to_ascii_lowercase().contains("ace-step")) {
-                        found = Some(repo.path().to_string_lossy().to_string());
+                        found = Some((format!("{on}/{rn}"), repo.path().to_string_lossy().to_string()));
                         break;
                     }
                 }
                 if found.is_some() { break; }
             }
-            if let Some(lp) = found {
-                let _ = client.post(format!("{origin}/v1/load-model")).json(&json!({ "model": lp })).send().await;
+            if let Some((org_repo, full_path)) = found {
+                let _ = client.post(format!("{origin}/v1/load-model")).json(&json!({ "model": full_path })).send().await;
+                body["model"] = json!(org_repo);
                 let mut retry = client.post(&ep).json(&body);
                 if !api_key.is_empty() { retry = retry.bearer_auth(api_key); }
                 resp = retry.send().await.map_err(|e| AppError::llm(format!("重试 mlx-serve 失败: {e}")))?;

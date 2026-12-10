@@ -95,6 +95,7 @@ pub fn run() {
             commands::drama_cmds::preview_custom_voice_cmd,
             commands::drama_cmds::compile_drama_pack_cmd,
             commands::drama_cmds::recompile_episode_cmd,
+            commands::drama_cmds::adapt_episode_prompt_dialects_cmd,
             commands::drama_cmds::save_drama_pack_cmd,
             commands::drama_cmds::save_styled_assets_cmd,
             commands::drama_cmds::save_music_pack_cmd,
@@ -132,6 +133,15 @@ pub fn run() {
             commands::skills_cmds::distill_skill_from_novel_cmd,
             commands::audiobook_cmds::get_role_proxy_settings_cmd,
             commands::audiobook_cmds::save_role_proxy_settings_cmd,
+            commands::model_registry_cmds::get_model_registry_cmd,
+            commands::model_registry_cmds::save_model_registry_cmd,
+            commands::model_registry_cmds::import_env_to_registry_cmd,
+            commands::model_registry_cmds::sync_registry_to_env_cmd,
+            commands::model_registry_cmds::fetch_connection_models_cmd,
+            commands::model_registry_cmds::test_connection_cmd,
+            commands::model_registry_cmds::open_workspace_env_cmd,
+            commands::model_registry_cmds::read_runtime_log_cmd,
+            commands::model_registry_cmds::clear_runtime_log_cmd,
             commands::audiobook_cmds::get_audio_settings_cmd,
             commands::audiobook_cmds::save_audio_settings_cmd,
             commands::audiobook_cmds::get_audiobook_catalog_cmd,
@@ -162,6 +172,10 @@ pub fn run() {
             commands::breeze_cmds::breeze_clear_reference_audio_cmd,
             commands::breeze_cmds::breeze_preview_character_voice_cmd,
         ])
+        .setup(|app| {
+            novel::llm_log::register_log_app_handle(app.handle().clone());
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("启动 NovelWriter Studio 桌面端失败");
 }

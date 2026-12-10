@@ -168,6 +168,11 @@ impl V4ExportContext<'_> {
             }
         }
     }
+
+    /// 稳定分集 `assetRoster` 列表项 ID 与历史条目，避免触发 AI-Canvas 本机列表丢失拦截。
+    pub(super) fn stabilize_episode_asset_roster(&self, episode_id: &str, roster: &mut Value) {
+        super::roster::stabilize_episode_asset_roster(self.previous_exchange, episode_id, roster);
+    }
 }
 
 fn stabilize_object_times(

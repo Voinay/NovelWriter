@@ -2,6 +2,7 @@
 
 use flate2::read::GzDecoder;
 use novelwriter_studio_lib::files::archive_nodes::AiCanvasExportOptions;
+use novelwriter_studio_lib::files::general_export::{export_general_standard_pack, GeneralExportOptions};
 use novelwriter_studio_lib::files::project_archive::export_ai_canvas_bundle;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -218,4 +219,81 @@ fn aicanvas_reference_image_export_hydrates_library_and_setup_canvas() {
     if let Some(directory) = std::env::var_os("NOVELWRITER_VOICE_INTEROP_OUT").map(PathBuf::from) {
         fs::copy(&receipt.aicanvas_path, directory.join("rust-refimg.aicanvas")).unwrap();
     }
+}
+
+#[test]
+fn aicanvas_variant_cards_fallback_and_general_export_media() {
+    let workspace = Workspace::new();
+    let project = workspace.0.join("projects/variant-test");
+    fs::create_dir_all(project.join("chapters")).unwrap();
+    fs::create_dir_all(project.join("drama/reference_images")).unwrap();
+    fs::create_dir_all(project.join("drama/voices")).unwrap();
+    fs::create_dir_all(project.join("drama/music")).unwrap();
+    fs::write(project.join("chapters/ch_001.md"), "第一章原文。\n").unwrap();
+    let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 6];
+    let audio = wav("VAR");
+    fs::write(project.join("drama/reference_images/scene-001.png"), &png).unwrap();
+    fs::write(project.join("drama/reference_images/scene-001__state-01.png"), &png).unwrap();
+    fs::write(project.join("drama/reference_images/char-001.png"), &png).unwrap();
+    fs::write(project.join("drama/reference_images/char-001__outfit-01.png"), &png).unwrap();
+    fs::write(project.join("drama/voices/char-001_breeze_ref.wav"), &audio).unwrap();
+    fs::write(project.join("drama/music/bgm-dira-bed-01.wav"), &audio).unwrap();
+
+    write_json(&project.join("story_bible.json"), &json!({ "series_title": "变体导出验收" }));
+    write_json(&project.join("drama/styled_assets.json"), &json!({
+        "character_sheets": [{
+            "asset_id": "char-001", "name": "陆拾", "primary_sheet_prompt": "主设定",
+            "outfit_variants": [{ "label": "全副武装", "wardrobe_desc": "挂胶带" }]
+        }],
+        "scene_sheets": [{
+            "asset_id": "scene-001", "name": "凶宅客厅", "four_view_prompt": "四视图",
+            "state_variants": [
+                { "asset_id": "scene-001__state-01", "variant_name": "入夜胶带布防态", "state_prompt": "贴满黄胶带" },
+                { "asset_id": "scene-001__state-02", "variant_name": "家具搬空态", "state_prompt": "全清空" }
+            ]
+        }]
+    }));
+    write_json(&project.join("drama/voice_casting.json"), &json!({
+        "characters": [{ "character_id": "char-001", "name": "陆拾" }]
+    }));
+    write_json(&project.join("drama/drama_pack.json"), &json!({
+        "episodes": [{
+            "episode_num": 1, "title": "测试集", "episode_script": "测试剧本内容超过八个字。",
+            "video_15s_blocks": [
+                { "block_index": 1, "duration_sec": 15, "prompt": "@drama{char-001:陆拾}在@drama{scene-001__state-01:凶宅客厅·入夜胶带布防态}。" },
+                { "block_index": 2, "duration_sec": 15, "prompt": "@drama{char-001:陆拾}在@drama{scene-001__state-02:凶宅客厅·家具搬空态}。" }
+            ]
+        }]
+    }));
+
+    // 1. AI-Canvas 导出：已锁变体建正式卡+回填总览节点，未锁变体安全回落母场景
+    let receipt = export_ai_canvas_bundle(&workspace.0, "variant-test", None).unwrap();
+    let members = archive_members(Path::new(&receipt.aicanvas_path));
+    let contents = package_member(&members, "contents.json");
+    let scenes = contents.pointer("/project/data/dramaAssets/scenes").and_then(Value::as_array).unwrap();
+    assert!(scenes.iter().any(|s| s["id"] == "scene-001__state-01" && s["referenceImages"][0]["relativePath"] == "media/media-img-scene-001__state-01.png"));
+    assert!(!scenes.iter().any(|s| s["id"] == "scene-001__state-02"));
+    let chars = contents.pointer("/project/data/dramaAssets/characters").and_then(Value::as_array).unwrap();
+    assert!(chars.iter().any(|c| c["id"] == "char-001__outfit-01" && c["referenceImages"][0]["relativePath"] == "media/media-img-char-001__outfit-01.png"));
+
+    let canvases = package_member(&members, "canvases.json");
+    let setup = canvases.as_array().unwrap().iter().find(|c| c["id"] == "canvas-setup-000").unwrap();
+    let snodes = setup["nodes"].as_array().unwrap();
+    assert_eq!(snodes.iter().find(|n| n["id"] == "node-setup-scenevar-scene-001-01").unwrap()["data"]["status"], "success");
+    assert_eq!(snodes.iter().find(|n| n["id"] == "node-setup-scenevar-scene-001-02").unwrap()["data"]["status"], "idle");
+    assert_eq!(snodes.iter().find(|n| n["id"] == "node-setup-outfit-char-001-01").unwrap()["data"]["status"], "success");
+
+    let ep_canvas = canvases.as_array().unwrap().iter().find(|c| c["id"] == "canvas-ep-001").unwrap();
+    let vnodes = ep_canvas["nodes"].as_array().unwrap();
+    let p1 = vnodes.iter().find(|n| n["id"] == "node-ep-001-video-01").unwrap()["data"]["prompt"].as_str().unwrap();
+    let p2 = vnodes.iter().find(|n| n["id"] == "node-ep-001-video-02").unwrap()["data"]["prompt"].as_str().unwrap();
+    assert!(p1.contains("@drama{scene-001__state-01:凶宅客厅·入夜胶带布防态}"));
+    assert!(p2.contains("@drama{scene-001:凶宅客厅·家具搬空态}"));
+
+    // 2. 通用导出：同步拷出声纹、定妆参考图与本地 BGM
+    let gen = export_general_standard_pack(&workspace.0, "variant-test", GeneralExportOptions::default()).unwrap();
+    let out = PathBuf::from(&gen.output_dir);
+    assert_eq!(gen.copied_voice_files_count, 1);
+    assert!(out.join("03_设定与角色参考声纹库/reference_images/scene-001__state-01.png").is_file());
+    assert!(out.join("04_后期BGM与剪映卡点时间建议单/music/bgm-dira-bed-01.wav").is_file());
 }

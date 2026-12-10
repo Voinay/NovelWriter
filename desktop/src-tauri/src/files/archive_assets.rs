@@ -21,7 +21,7 @@ use crate::files::archive_assets_ext::{
     append_extra_voice_cards, build_voice_notes, extract_voice_transcript, find_matching_voice,
     format_char_visual_notes, format_prop_visual_notes, format_scene_visual_notes,
 };
-use crate::files::archive_ref_images::{bind_reference_images_to_assets, media_kind_for_path};
+use crate::files::archive_ref_images::{append_locked_variant_cards, bind_reference_images_to_assets, media_kind_for_path};
 use crate::response::{AppError, AppResult};
 
 /// 待封入归档 `assets/media/` 的角色参考音频二进制块。
@@ -253,6 +253,7 @@ pub fn build_whitelisted_assets_and_media(
         proj_dir, &voice_chars, &exported_ids, &exported_names, include_voice_media, ts,
         &mut chars_out, &mut media_blobs, read_bound_voice, voice_text, trunc,
     );
+    append_locked_variant_cards(proj_dir, styled_assets, &mut chars_out, &mut scenes_out, ts);
     bind_reference_images_to_assets(proj_dir, &mut chars_out, &mut scenes_out, &mut props_out, &mut media_blobs, ts);
 
     let mut flat_transfer_assets = Vec::with_capacity(props_out.len() + scenes_out.len() + chars_out.len());

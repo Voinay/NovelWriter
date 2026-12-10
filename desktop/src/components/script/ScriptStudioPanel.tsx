@@ -10,14 +10,14 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
-import { ChevronLeft, ChevronRight, Clapperboard, FileText, RefreshCw, Save } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clapperboard, FileText, Layers, RefreshCw, Save } from "lucide-react";
 
 import { EpisodeBgmCueCard } from "./EpisodeBgmCueCard";
 import { EpisodeScriptCard } from "./EpisodeScriptCard";
 import { EpisodeShotlistColumn } from "./EpisodeShotlistColumn";
 import { ScriptConfigBar } from "./ScriptConfigBar";
 
-import { fetchChapterFull, recompileSingleEpisode, saveDramaPack } from "../../services/studioService";
+import { adaptEpisodePromptDialects, fetchChapterFull, recompileSingleEpisode, saveDramaPack } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
 
 import type { ChapterFull, DramaPack, ScriptCompileConfig } from "../../types";
@@ -140,6 +140,21 @@ export const ScriptStudioPanel: React.FC = () => {
     }
   };
 
+  const handleAdaptAllDialects = async () => {
+    if (!currentEp || busyLabel) return;
+    setBusyLabel(`正在为 EP${String(currentEp.episode_num).padStart(3, "0")} 生成 4 套视频模型专属提示词...`);
+    try {
+      const { data, timestamp } = await adaptEpisodePromptDialects(activeDetail.overview.slug, currentEp.episode_num);
+      applyUpdatedDetail(data, timestamp);
+      pushToast("success", `EP${String(currentEp.episode_num).padStart(3, "0")} 已生成 HappyWan / H3 / Seedance 2.0 / 2.5 四套模型专属提示词！`);
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyLabel(null);
+      setProgressEvent(null);
+    }
+  };
+
   const jumpToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -234,6 +249,16 @@ export const ScriptStudioPanel: React.FC = () => {
               <button type="button" disabled={Boolean(busyLabel)} onClick={() => void handleRecompileEpisode()} className="ui-btn py-1 px-2.5 text-xs">
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>仅重编本集</span>
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyLabel)}
+                onClick={() => void handleAdaptAllDialects()}
+                className="ui-btn py-1 px-2.5 text-xs"
+                title="保留当前剧情与 @drama 资产不变，一次性生成 HappyWan / MiniMax H3 / Seedance 2.0 / 2.5 四套视频模型专属提示词"
+              >
+                <Layers className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
+                <span>补齐4模型提示词</span>
               </button>
               <button type="button" disabled={Boolean(busyLabel)} onClick={() => void handleSaveEdits()} className="ui-btn ui-btn--primary py-1 px-3 text-xs">
                 <Save className="w-3.5 h-3.5" />

@@ -134,6 +134,9 @@ pub fn enrich_video_block_prompt(
         } else {
             let base = raw_id.split('#').next().unwrap_or(raw_id);
             existing_visuals.insert(base.to_string());
+            if let Some(root_id) = base.split("__").next() {
+                existing_visuals.insert(root_id.to_string());
+            }
         }
     }
 
@@ -279,6 +282,21 @@ pub fn enrich_video_block_prompt(
     if added_visuals.is_empty() && added_voices.is_empty() {
         return raw_prompt.to_string();
     }
+    let clean_raw = raw_prompt.trim();
+    if spec.id == "minimax_h3" && (clean_raw.contains("subject_definitions:") || clean_raw.contains("detailed_description:")) {
+        let mut en_parts: Vec<String> = Vec::new();
+        if !added_visuals.is_empty() {
+            en_parts.push(format!("Additional visual references: {}.", added_visuals.join(", ")));
+        }
+        for v in &added_voices {
+            en_parts.push(format!("{v}: reference - voice timbre only, spoken words follow script."));
+        }
+        let ref_line = en_parts.join(" ");
+        if let Some(idx) = clean_raw.find("detailed_description:") {
+            return format!("{}\n{ref_line}\n{}", clean_raw[..idx].trim_end(), &clean_raw[idx..]);
+        }
+        return format!("{ref_line}\n{clean_raw}");
+    }
     let mut parts: Vec<String> = Vec::new();
     if !added_visuals.is_empty() {
         parts.push(format!("补充外观参考：{}", added_visuals.join("、")));
@@ -287,7 +305,6 @@ pub fn enrich_video_block_prompt(
         parts.push(format!("角色音色参考：{}", added_voices.join("、")));
     }
     let ref_line = format!("{}。", parts.join("；"));
-    let clean_raw = raw_prompt.trim();
     if let Some(idx) = clean_raw.find("【镜头与时间轴】") {
         let head = clean_raw[..idx].trim_end();
         return format!("{head}\n{ref_line}\n{}", &clean_raw[idx..]);

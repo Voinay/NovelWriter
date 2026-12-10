@@ -15,6 +15,7 @@ use crate::drama::custom_voices::list_custom_voices;
 use crate::drama::normalizer::{
     normalize_drama_pack, normalize_music_pack, normalize_styled_assets, normalize_voice_cast,
 };
+use crate::drama::shotlist_postprocess::hydrate_voice_cast_from_disk;
 use crate::novel::chapter_index::build_chapter_index;
 use crate::novel::storage::{
     atomic_write_json, atomic_write_text, collect_chapter_titles, list_chapter_numbers,
@@ -180,7 +181,8 @@ pub fn export_general_standard_pack(
         fs::create_dir_all(&bgm_dir).map_err(|e| AppError::io(e.to_string()))?;
 
         let styled = normalize_styled_assets(read_json_opt(&drama_dir.join("styled_assets.json")), &bible, None);
-        let voice_cast = normalize_voice_cast(read_json_opt(&drama_dir.join("voice_casting.json")), &bible, Some(&styled));
+        let mut voice_cast = normalize_voice_cast(read_json_opt(&drama_dir.join("voice_casting.json")), &bible, Some(&styled));
+        hydrate_voice_cast_from_disk(&proj_dir, &mut voice_cast);
         let music_pack = normalize_music_pack(read_json_opt(&drama_dir.join("music_pack.json")));
         let custom_voices = list_custom_voices(workspace_root).unwrap_or_default();
 
@@ -221,6 +223,44 @@ pub fn export_general_standard_pack(
                                     voice_count += 1;
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 拷贝已锁定的角色/场景/道具定妆参考图与变体图
+        let ref_img_src = drama_dir.join("reference_images");
+        if ref_img_src.is_dir() {
+            let ref_img_out = asset_dir.join("reference_images");
+            let mut created = false;
+            if let Ok(entries) = fs::read_dir(&ref_img_src) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    let ext = p.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+                    if p.is_file() && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+                        if !created { let _ = fs::create_dir_all(&ref_img_out); created = true; }
+                        if let Some(fname) = p.file_name() {
+                            if fs::copy(&p, ref_img_out.join(fname)).is_ok() { files_count += 1; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 拷贝已生成的本地 BGM / 主题曲音频文件
+        let music_src = drama_dir.join("music");
+        if music_src.is_dir() {
+            let music_out = bgm_dir.join("music");
+            let mut created = false;
+            if let Ok(entries) = fs::read_dir(&music_src) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    let ext = p.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+                    if p.is_file() && matches!(ext.as_str(), "wav" | "mp3" | "m4a" | "flac") {
+                        if !created { let _ = fs::create_dir_all(&music_out); created = true; }
+                        if let Some(fname) = p.file_name() {
+                            if fs::copy(&p, music_out.join(fname)).is_ok() { files_count += 1; }
                         }
                     }
                 }

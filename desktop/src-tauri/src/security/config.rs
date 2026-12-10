@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::novel::writing_rules::check_slot_quality_warnings;
 use crate::response::{AppError, AppResult};
+use crate::security::model_registry::resolve_registry_chain_for_role;
 use crate::security::path_policy::SECRET_SETTINGS_FILE;
 use crate::security::role_config::{
     default_base_for_protocol, default_thinking_for_role, infer_provider_from_model,
@@ -23,15 +24,9 @@ use crate::security::role_config::{
 /// 单个上游模型端点的完整调用参数（仅在 Rust 内部流转，禁止序列化到前端）。
 #[derive(Debug, Clone)]
 pub struct EndpointSpec {
-    pub provider: String,
-    pub protocol: String,
-    pub model: String,
-    pub base_url: String,
-    pub api_key: String,
-    pub thinking: String,
-    pub temperature: f64,
-    pub timeout_sec: u64,
-    pub extra_body: HashMap<String, Value>,
+    pub provider: String, pub protocol: String, pub model: String, pub display_label: String,
+    pub base_url: String, pub api_key: String, pub thinking: String, pub temperature: f64,
+    pub max_tokens_override: Option<u32>, pub timeout_sec: u64, pub extra_body: HashMap<String, Value>,
 }
 
 /// 前端提交保存的设置载荷（空字符串或掩码前缀保持既有密钥不变）。
@@ -104,7 +99,7 @@ pub fn discover_workspace_root() -> PathBuf {
     env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-fn load_env_map(workspace_root: &Path) -> HashMap<String, String> {
+pub(crate) fn load_env_map(workspace_root: &Path) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for candidate in [workspace_root.join("prototype").join(".env"), workspace_root.join(".env")] {
         if candidate.is_file() {
@@ -294,17 +289,19 @@ pub fn resolve_slot_chain(workspace_root: &Path, slot: &str) -> AppResult<Vec<En
     let uni_url = map.get("LLM_BASE_URL").or_else(|| map.get("LLM_BASEURL")).map(|s| s.trim().trim_end_matches('/').to_string()).unwrap_or_default();
     let uni_key = map.get("LLM_API_KEY").map(|s| s.trim().to_string()).unwrap_or_default();
 
-    let mut chain = Vec::new();
+    let mut chain = resolve_registry_chain_for_role(workspace_root, &slot_l, temperature, timeout_sec);
     let role_override = resolve_role_override(workspace_root, &slot_l);
     let effective_thinking = role_override.as_ref().map(|o| o.thinking.clone()).unwrap_or_else(|| default_thinking_for_role(&slot_l).to_string());
 
-    if let Some(ov) = role_override.as_ref().filter(|o| !o.model.is_empty()) {
-        let prov = infer_provider_from_model(&ov.model).to_string();
-        let (v_url, v_key) = vendor_creds(&map, &prov);
-        let base_url = if !ov.base_url.is_empty() { ov.base_url.clone() } else if !v_url.is_empty() && !v_key.is_empty() { v_url } else if !uni_url.is_empty() { uni_url.clone() } else { default_base_for_protocol(&ov.protocol).to_string() };
-        let api_key = if !ov.api_key.is_empty() { ov.api_key.clone() } else if !v_key.is_empty() { v_key } else { uni_key.clone() };
-        if !base_url.is_empty() && !api_key.is_empty() {
-            chain.push(EndpointSpec { provider: prov, protocol: ov.protocol.clone(), model: ov.model.clone(), base_url, api_key, thinking: ov.thinking.clone(), temperature, timeout_sec, extra_body: extra_body.clone() });
+    if chain.is_empty() {
+        if let Some(ov) = role_override.as_ref().filter(|o| !o.model.is_empty()) {
+            let prov = infer_provider_from_model(&ov.model).to_string();
+            let (v_url, v_key) = vendor_creds(&map, &prov);
+            let base_url = if !ov.base_url.is_empty() { ov.base_url.clone() } else if !v_url.is_empty() && !v_key.is_empty() { v_url } else if !uni_url.is_empty() { uni_url.clone() } else { default_base_for_protocol(&ov.protocol).to_string() };
+            let api_key = if !ov.api_key.is_empty() { ov.api_key.clone() } else if !v_key.is_empty() { v_key } else { uni_key.clone() };
+            if !base_url.is_empty() && !api_key.is_empty() {
+                chain.push(EndpointSpec { provider: prov, protocol: ov.protocol.clone(), model: ov.model.clone(), display_label: ov.model.clone(), base_url, api_key, thinking: ov.thinking.clone(), temperature, max_tokens_override: None, timeout_sec, extra_body: extra_body.clone() });
+            }
         }
     }
 
@@ -312,42 +309,35 @@ pub fn resolve_slot_chain(workspace_root: &Path, slot: &str) -> AppResult<Vec<En
     let default_spec = match fb { "PROSE" | "REASONING" => "gpt-4.1", "FAST" => "gpt-4.1-mini", "DECISION" => "", _ => "gpt-4.1" };
     let raw_spec = map.get(&format!("SLOT_{fb}")).or_else(|| map.get(&format!("SLOT_{fb}_MODEL"))).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| default_spec.to_string());
 
-    for item in raw_spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let (has_prefix, prov, model) = if let Some((p, m)) = item.split_once(':') { (true, p.trim().to_ascii_lowercase(), m.trim().to_string()) } else { (false, infer_provider_from_model(item).to_string(), item.to_string()) };
-        let (v_url, v_key) = vendor_creds(&map, &prov);
-        let (mut base_url, mut api_key) = if !has_prefix && !uni_url.is_empty() && !uni_key.is_empty() { (uni_url.clone(), uni_key.clone()) } else { (v_url, v_key) };
-        if base_url.is_empty() { base_url = map.get(&format!("SLOT_{fb}_BASE_URL")).or_else(|| map.get("SLOT_DEFAULT_BASE_URL")).map(|s| s.trim().trim_end_matches('/').to_string()).unwrap_or_else(|| uni_url.clone()); }
-        if api_key.is_empty() { api_key = map.get(&format!("SLOT_{fb}_API_KEY")).or_else(|| map.get("SLOT_DEFAULT_API_KEY")).map(|s| s.trim().to_string()).unwrap_or_else(|| uni_key.clone()); }
-        let protocol = role_override.as_ref().filter(|o| o.model.is_empty()).map(|o| o.protocol.clone()).unwrap_or_else(|| "openai_chat".to_string());
-        if !base_url.is_empty() && !api_key.is_empty() && !model.is_empty() && !chain.iter().any(|c| c.model == model && c.base_url == base_url) {
-            chain.push(EndpointSpec { provider: prov, protocol, model, base_url, api_key, thinking: effective_thinking.clone(), temperature, timeout_sec, extra_body: extra_body.clone() });
+    if chain.is_empty() {
+        for item in raw_spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let (has_prefix, prov, model) = if let Some((p, m)) = item.split_once(':') { (true, p.trim().to_ascii_lowercase(), m.trim().to_string()) } else { (false, infer_provider_from_model(item).to_string(), item.to_string()) };
+            let (v_url, v_key) = vendor_creds(&map, &prov);
+            let (mut base_url, mut api_key) = if !has_prefix && !uni_url.is_empty() && !uni_key.is_empty() { (uni_url.clone(), uni_key.clone()) } else { (v_url, v_key) };
+            if base_url.is_empty() { base_url = map.get(&format!("SLOT_{fb}_BASE_URL")).or_else(|| map.get("SLOT_DEFAULT_BASE_URL")).map(|s| s.trim().trim_end_matches('/').to_string()).unwrap_or_else(|| uni_url.clone()); }
+            if api_key.is_empty() { api_key = map.get(&format!("SLOT_{fb}_API_KEY")).or_else(|| map.get("SLOT_DEFAULT_API_KEY")).map(|s| s.trim().to_string()).unwrap_or_else(|| uni_key.clone()); }
+            let protocol = role_override.as_ref().filter(|o| o.model.is_empty()).map(|o| o.protocol.clone()).unwrap_or_else(|| "openai_chat".to_string());
+            if !base_url.is_empty() && !api_key.is_empty() && !model.is_empty() && !chain.iter().any(|c| c.model == model && c.base_url == base_url) {
+                chain.push(EndpointSpec { provider: prov, protocol, display_label: model.clone(), model, base_url, api_key, thinking: effective_thinking.clone(), temperature, max_tokens_override: None, timeout_sec, extra_body: extra_body.clone() });
+            }
         }
     }
     if chain.is_empty() {
-        return Err(AppError::creds(format!("槽位 [{slot_u}] 未检测到可用 API 密钥（spec={raw_spec}），请在右上角「模型密钥」或 .env 中配置。")));
+        return Err(AppError::creds(format!("槽位 [{slot_u}] 未检测到可用 API 密钥（spec={raw_spec}），请在右上角「设置 → 模型中心」或 .env 中配置。")));
     }
     Ok(chain)
 }
 
-/// 解析某职能当前实际生效的模型链摘要、来源、首跳网关与密钥状态（供设置面板直连展示 `.env` 实况）。
+/// 解析某职能当前实际生效的模型链摘要、来源、首跳网关与密钥状态（供设置面板直连展示实况）。
 pub fn describe_effective_role(workspace_root: &Path, role: &str) -> (String, String, String, bool) {
     let key = role.trim().to_ascii_lowercase();
+    let has_registry = !resolve_registry_chain_for_role(workspace_root, &key, 0.7, 180).is_empty();
     let has_ui_override = resolve_role_override(workspace_root, &key).is_some_and(|o| !o.model.is_empty());
     match resolve_slot_chain(workspace_root, &key) {
         Ok(chain) if !chain.is_empty() => {
-            let label = chain.iter().map(|s| format!("{}:{}", s.provider, s.model)).collect::<Vec<_>>().join(" → ");
+            let label = chain.iter().map(|s| s.display_label.clone()).collect::<Vec<_>>().join(" → ");
             let base = chain[0].base_url.clone();
-            let source = if has_ui_override {
-                "界面覆盖"
-            } else if key == "asset_review" {
-                "复用③高速槽"
-            } else if workspace_root.join(".env").is_file() {
-                ".env"
-            } else if workspace_root.join("prototype").join(".env").is_file() {
-                "prototype/.env"
-            } else {
-                "默认网关"
-            };
+            let source = if has_registry { "模型中心" } else if has_ui_override { "旧版覆盖" } else if key == "asset_review" { "复用③高速槽" } else if workspace_root.join(".env").is_file() { ".env" } else if workspace_root.join("prototype").join(".env").is_file() { "prototype/.env" } else { "默认网关" };
             (label, source.to_string(), base, true)
         }
         _ => (String::new(), "未配置密钥".to_string(), String::new(), false),

@@ -260,15 +260,36 @@ pub fn build_episode_roster_and_creative(
     target_dur: u64,
     drama_library: &Value,
     ts: u64,
+    explicit_asset_ids: Option<&std::collections::HashSet<String>>,
 ) -> (Value, Value) {
     let fp = aicanvas_episode_script_fingerprint(ep_script);
+    let matches_ep = |item: &Value| -> bool {
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        if !id.is_empty() && explicit_asset_ids.is_some_and(|set| set.contains(id)) {
+            return true;
+        }
+        let nm = item.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        if nm.is_empty() {
+            return false;
+        }
+        if ep_script.contains(nm) {
+            return true;
+        }
+        // 兼容「薇薇安·林」在剧本中写作「薇薇安」的简称匹配
+        if let Some((first, _)) = nm.split_once(['·', '•', ' ']) {
+            if first.chars().count() >= 2 && ep_script.contains(first) {
+                return true;
+            }
+        }
+        false
+    };
     let pick_chars: Vec<Value> = drama_library
         .get("characters")
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
-                .filter(|c| c.get("name").and_then(Value::as_str).is_some_and(|nm| !nm.trim().is_empty() && ep_script.contains(nm.trim())))
-                .take(8)
+                .filter(|c| matches_ep(c))
+                .take(16)
                 .enumerate()
                 .map(|(i, c)| make_roster_entry(format!("ep{ep_num:02}-char-{:02}", i + 1), "character", c, "voiceNotes", ts))
                 .collect()
@@ -279,8 +300,12 @@ pub fn build_episode_roster_and_creative(
         .get("scenes")
         .and_then(Value::as_array)
         .map(|arr| {
-            arr.iter()
-                .take(4)
+            let mut matched: Vec<&Value> = arr.iter().filter(|s| matches_ep(s)).take(8).collect();
+            if matched.is_empty() {
+                matched = arr.iter().take(4).collect();
+            }
+            matched
+                .into_iter()
                 .enumerate()
                 .map(|(i, s)| make_roster_entry(format!("ep{ep_num:02}-scene-{:02}", i + 1), "scene", s, "spatialNotes", ts))
                 .collect()
@@ -292,8 +317,8 @@ pub fn build_episode_roster_and_creative(
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
-                .filter(|p| p.get("name").and_then(Value::as_str).is_some_and(|nm| !nm.trim().is_empty() && ep_script.contains(nm.trim())))
-                .take(8)
+                .filter(|p| matches_ep(p))
+                .take(16)
                 .enumerate()
                 .map(|(i, p)| make_roster_entry(format!("ep{ep_num:02}-prop-{:02}", i + 1), "prop", p, "", ts))
                 .collect()

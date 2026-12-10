@@ -19,7 +19,7 @@ export const ToastLayer: React.FC = () => {
   }
 
   return (
-    <div className="fixed bottom-4 right-4 z-40 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+    <div className="fixed bottom-4 right-4 z-[80] flex flex-col gap-2 max-w-sm w-full pointer-events-none">
       {(busyLabel || progressEvent) && (
         <div className="ui-card p-3 shadow-lg pointer-events-auto flex items-center gap-2.5 border-[var(--studio-accent)]">
           <Loader2 className="w-4 h-4 animate-spin text-[var(--studio-accent)] shrink-0" />

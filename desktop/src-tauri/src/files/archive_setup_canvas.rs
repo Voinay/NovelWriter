@@ -330,6 +330,8 @@ pub fn sanitize_for_v4(
                 }
                 if valid_assets.contains(base_id) {
                     format!("@drama{{{base_id}:{label}}}")
+                } else if let Some(parent_id) = base_id.split_once("__").map(|(p, _)| p).filter(|p| valid_assets.contains(*p)) {
+                    format!("@drama{{{parent_id}:{label}}}")
                 } else {
                     label.to_string()
                 }

@@ -6,6 +6,8 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
+use crate::drama::asset_stylist::{build_character_card, build_prop_card, build_scene_card};
+
 pub use crate::drama::normalizer_audio::{
     normalize_drama_pack, normalize_music_pack, normalize_voice_cast,
 };
@@ -89,23 +91,7 @@ pub fn normalize_styled_assets(
             .unwrap_or_default()
             .into_iter()
             .enumerate()
-            .map(|(idx, c)| {
-                let name = c.get("name").and_then(Value::as_str).unwrap_or("角色");
-                let traits = c.get("vivid_traits").and_then(Value::as_str).unwrap_or("");
-                json!({
-                    "asset_id": format!("char-{:03}", idx + 1),
-                    "name": name,
-                    "aliases": c.get("aliases").cloned().unwrap_or_else(|| json!([])),
-                    "role": c.get("role").and_then(Value::as_str).unwrap_or(""),
-                    "is_object_speaker": false,
-                    "appearance": traits,
-                    "wardrobe_default": "贴合角色身份的日常实穿常服",
-                    "aspect_ratio": "4:5",
-                    "primary_sheet_prompt": format!("4:5竖版上二下三人物设定图，{name}，{traits}"),
-                    "outfit_variants": [],
-                    "weapon_ids": []
-                })
-            })
+            .map(|(idx, c)| build_character_card(&format!("char-{:03}", idx + 1), &c, style_default))
             .collect();
 
         let scene_sheets: Vec<Value> = greenlight_card
@@ -116,19 +102,13 @@ pub fn normalize_styled_assets(
             .into_iter()
             .enumerate()
             .map(|(idx, s)| {
-                let name = s.get("name").and_then(Value::as_str).unwrap_or("主场景");
-                let anchor = s.get("visual_anchor").and_then(Value::as_str).unwrap_or("");
-                json!({
-                    "asset_id": format!("scene-{:03}", idx + 1),
-                    "name": name,
+                let seed = json!({
+                    "name": s.get("name").and_then(Value::as_str).unwrap_or("主场景"),
                     "place_type": "内景",
                     "time_of_day": "夜晚",
-                    "spatial_notes": anchor,
-                    "four_view_prompt": format!("16:9四宫格场景设定图（无人物），{name}，{anchor}"),
-                    "reverse_angle_prompt": format!("180度反打立面视角，{name}，{anchor}"),
-                    "state_variants": [],
-                    "aspect_ratio": "16:9"
-                })
+                    "spatial_notes": s.get("visual_anchor").and_then(Value::as_str).unwrap_or("")
+                });
+                build_scene_card(&format!("scene-{:03}", idx + 1), &seed, style_default)
             })
             .collect();
 
@@ -140,20 +120,12 @@ pub fn normalize_styled_assets(
             .into_iter()
             .enumerate()
             .map(|(idx, p)| {
-                let name = p.get("name").and_then(Value::as_str).unwrap_or("关键道具");
-                let desc = p.get("visual_and_rule").and_then(Value::as_str).unwrap_or("");
-                json!({
-                    "asset_id": format!("prop-{:03}", idx + 1),
-                    "name": name,
-                    "is_weapon": false,
-                    "owner_name": "",
-                    "neutral_gray_808080_required": true,
-                    "scale_cm_note": "约成年人手掌可握尺寸（约15~20cm）",
-                    "description": desc,
-                    "image_generation_prompt": format!("1:1道具设定图，#808080中性灰背景，{name}，{desc}"),
-                    "state_variants": [],
-                    "aspect_ratio": "1:1"
-                })
+                let seed = json!({
+                    "name": p.get("name").and_then(Value::as_str).unwrap_or("关键道具"),
+                    "description": p.get("visual_and_rule").and_then(Value::as_str).unwrap_or(""),
+                    "scale_cm_note": "约成年人手掌可握尺寸（约15~20cm）"
+                });
+                build_prop_card(&format!("prop-{:03}", idx + 1), &seed, style_default)
             })
             .collect();
 
@@ -203,8 +175,31 @@ pub fn normalize_styled_assets(
             })).collect();
         doc["scene_sheets"] = json!(mapped);
     }
+    let v_style = doc.get("visual_style_anchor").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(style_default).to_string();
+    if let Some(arr) = doc.get_mut("character_sheets").and_then(Value::as_array_mut) {
+        for (i, ch) in arr.iter_mut().enumerate() {
+            let p = ch.get("primary_sheet_prompt").and_then(Value::as_str).unwrap_or("").trim();
+            let is_stub = p.is_empty() || (p.starts_with("4:5竖版上二下三人物设定图，") && !p.contains("五个独立视图"));
+            if is_stub {
+                let cid = ch.get("asset_id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("char-{:03}", i + 1));
+                let rebuilt = build_character_card(&cid, ch, &v_style);
+                ch["primary_sheet_prompt"] = rebuilt["primary_sheet_prompt"].clone();
+            }
+        }
+    }
     if let Some(arr) = doc.get_mut("scene_sheets").and_then(Value::as_array_mut) {
         sanitize_scene_parent_links(arr);
+        for (i, sc) in arr.iter_mut().enumerate() {
+            let p = sc.get("four_view_prompt").and_then(Value::as_str).unwrap_or("").trim();
+            if p.is_empty() || (p.starts_with("16:9四宫格场景设定图（无人物），") && !p.contains("左上顶视平面图")) {
+                let sid = sc.get("asset_id").and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("scene-{:03}", i + 1));
+                let rebuilt = build_scene_card(&sid, sc, &v_style);
+                sc["four_view_prompt"] = rebuilt["four_view_prompt"].clone();
+                if sc.get("reverse_angle_prompt").and_then(Value::as_str).unwrap_or("").starts_with("180度反打立面视角，") {
+                    sc["reverse_angle_prompt"] = rebuilt["reverse_angle_prompt"].clone();
+                }
+            }
+        }
     }
 
     if doc.get("prop_sheets").is_none() {

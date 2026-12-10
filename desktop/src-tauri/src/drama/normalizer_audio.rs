@@ -8,6 +8,72 @@ pub use crate::drama::voice_prompt_sanitizer::{
     ensure_voice_prompt_gender, sanitize_timbre_transcript, sanitize_voice_design_prompt,
 };
 
+/// 按作品题材、基调与叙事腔调自动推导兜底旁白音色设定（避免每本书千篇一律套用同一个轻松讲书人）。
+fn build_book_tailored_narrator(story_bible: &Value) -> Value {
+    let blob = format!(
+        "{} {} {} {}",
+        story_bible.get("series_title").and_then(Value::as_str).unwrap_or(""),
+        story_bible.get("genre_and_tone").and_then(Value::as_str).unwrap_or(""),
+        story_bible.get("narrative_voice_guide").and_then(Value::as_str).unwrap_or(""),
+        story_bible.get("logline").and_then(Value::as_str).unwrap_or(""),
+    );
+    let has = |keys: &[&str]| keys.iter().any(|k| blob.contains(k));
+    let (gender_age, prompt, line) = if has(&["喜剧", "搞笑", "吐槽", "沙雕", "爆笑", "相声", "荒诞"]) {
+        (
+            "30岁男",
+            "一位松弛接地气的成年男性讲书人，使用标准普通话，声音温暖清晰，语速轻快，语气风趣自然、富有节奏感。",
+            "这事乍一听离谱得很，可真摊到自己头上，换谁都得先愣三秒，再盘算怎么把场子圆回来。",
+        )
+    } else if has(&["恐怖", "诡异", "灵异", "民俗", "凶宅", "惊悚", "克苏鲁", "怪谈"]) {
+        (
+            "35岁男",
+            "一位声音低沉微哑的中青年男性讲书人，使用标准普通话，音色沉静有故事感，语速偏慢，语气克制神秘。",
+            "夜风顺着门缝钻进来的时候，屋里的指针刚刚停住，没人听见走廊尽头那声极轻的叹息。",
+        )
+    } else if has(&["西幻", "魔法", "奇幻", "禁魔", "学院", "教廷", "权谋", "宫斗", "悬疑", "推理", "智斗"]) {
+        (
+            "30岁女",
+            "一位声音清冷知性的成年女性讲书人，使用标准普通话，音色清澈沉稳，语速适中，语气冷静克制、富有叙事张力。",
+            "刻盘上的指针静止在零位，四周一片寂静，却没人注意到石台边缘那道微微亮起的旧刻痕。",
+        )
+    } else if has(&["仙侠", "玄幻", "修仙", "武侠", "江湖", "古风", "历史", "朝堂"]) {
+        (
+            "36岁男",
+            "一位声音沉朗醇厚的中青年男性讲书人，使用标准普通话，吐字清晰大气，语速沉稳，语气从容隽永。",
+            "风雪掠过青石长阶，旧剑尚未出鞘，山门之外的钟声却已先一步震碎了十年的沉寂。",
+        )
+    } else if has(&["科幻", "赛博", "末世", "废土", "星际", "机甲"]) {
+        (
+            "32岁男",
+            "一位声音冷静清朗的成年男性讲书人，使用标准普通话，音色干练通透，语速平稳，语气理性克制、富有纪实感。",
+            "隔离舱的指示灯在暗处逐一熄灭，系统日志停留在一行无人认领的异常回执上。",
+        )
+    } else if has(&["言情", "甜宠", "虐恋", "盐选", "情感", "都市爱情", "大女主"]) {
+        (
+            "28岁女",
+            "一位声音温润清透的年轻女性讲书人，使用标准普通话，音色柔和细腻，语速舒缓，语气真挚克制、带画面感。",
+            "窗外的雨停在凌晨两点，她把折好的纸页收进口袋，第一次没有回头看那盏亮着的灯。",
+        )
+    } else {
+        (
+            "32岁男",
+            "一位声音沉稳清晰的成年男性讲书人，使用标准普通话，音色自然耐听，语速适中，语气从容克制、层次分明。",
+            "事情真正失控之前往往毫无征兆，直到所有细节拼在一起，才显出背后早已埋好的暗线。",
+        )
+    };
+    json!({
+        "character_id": "char-narrator",
+        "name": "旁白",
+        "role": "旁白 / 讲述人",
+        "is_narrator": true,
+        "gender_age": gender_age,
+        "dialect_tag": "中文·普通话",
+        "language_or_dialect": "中文·普通话",
+        "voice_design_prompt": prompt,
+        "audition_line": line
+    })
+}
+
 /// 归一化 `drama/voice_casting.json`（自动补齐 `styled_assets` 新角色、多语种/方言标签与试音词）。
 pub fn normalize_voice_cast(
     raw: Option<Value>,
@@ -29,19 +95,7 @@ pub fn normalize_voice_cast(
             || matches!(nm, "旁白" | "叙述" | "叙述者" | "Narrator" | "narrator")
     });
     if !has_narrator {
-        list.insert(
-            0,
-            json!({
-                "character_id": "char-narrator",
-                "name": "旁白",
-                "role": "旁白 / 讲述人",
-                "is_narrator": true,
-                "dialect_tag": "中文·普通话",
-                "language_or_dialect": "中文·普通话",
-                "voice_design_prompt": "一位松弛接地气的成年男性有声书讲书人，使用标准普通话，声音温暖清晰，口语自然生动、富有节奏感。",
-                "audition_line": "你别说，这事听起来离谱，可真摊到自己头上，换谁都得先愣三秒钟，然后赶紧琢磨怎么把场子圆回来。"
-            }),
-        );
+        list.insert(0, build_book_tailored_narrator(story_bible));
     }
 
     if let Some(char_sheets) = styled_assets.and_then(|s| s.get("character_sheets")).and_then(Value::as_array) {
