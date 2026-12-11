@@ -118,7 +118,7 @@ pub fn build_scene_variant_prompt(
     )
 }
 
-/// 构造「同人换装」节点提示词：纯正向 4:5 上二下三 5 格满铺约束，仅在显式勾选 `referenced_prop_ids` 时注入道具胶囊。
+/// 构造「同人换装」节点提示词：纯正向 4:5 上二下三 5 格满铺约束，自动带入角色性别/骨相锚点防跑偏，仅在显式勾选 `referenced_prop_ids` 时注入道具胶囊。
 pub fn build_outfit_variant_prompt(
     styled: &Value,
     cid: &str,
@@ -129,6 +129,19 @@ pub fn build_outfit_variant_prompt(
 ) -> String {
     let selected = resolve_explicit_variant_props(styled, var);
     let (body, header_extras) = inject_prop_mentions_into_body(vprompt, &selected);
+    let appearance = styled
+        .get("character_sheets")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.iter().find(|c| c.get("asset_id").and_then(Value::as_str) == Some(cid)))
+        .and_then(|c| c.get("appearance").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    let face_anchor = if appearance.is_empty() {
+        String::new()
+    } else {
+        format!("；人物性别与核心外形（必须与参考图严格一致）：{appearance}")
+    };
     let extra_block = if header_extras.is_empty() {
         String::new()
     } else {
@@ -140,7 +153,7 @@ pub fn build_outfit_variant_prompt(
         "；将所引用道具仅提取主体外观自然穿戴或手持于人物身上"
     };
     format!(
-        "整幅4:5竖版画布严格仅由上二下三共5个独立人物格满铺（上排2格正/侧头肩特写，下排3格颈以下正/侧/背全身图，全图仅有这5个格子），继承@drama{{{cid}:{name}}}的五官骨相与发型100%一致，仅更换造型服装（{label}）{prop_hint}{extra_block}：{body}"
+        "整幅4:5竖版画布严格仅由上二下三共5个独立人物格满铺（上排2格正/侧头肩特写，下排3格颈以下正/侧/背全身图，全图仅有这5个格子），继承@drama{{{cid}:{name}}}的五官骨相与发型100%一致{face_anchor}，仅更换造型服装（{label}）{prop_hint}{extra_block}：{body}"
     )
 }
 
@@ -277,6 +290,9 @@ mod tests {
     #[test]
     fn test_scene_variant_prompt_uses_positive_2x2_and_opt_in_props_only() {
         let styled = json!({
+            "character_sheets": [
+                { "asset_id": "char-001", "name": "陆拾", "appearance": "24岁青年男性，黑短发，眼下有熬夜青影" }
+            ],
             "prop_sheets": [
                 { "asset_id": "prop-001", "name": "超大号保温杯" },
                 { "asset_id": "prop-002", "name": "黄色警示胶带" },
@@ -299,7 +315,7 @@ mod tests {
 
         let ov_plain = json!({ "variant_name": "试睡全副武装" });
         let p_ov_plain = build_outfit_variant_prompt(&styled, "char-001", "陆拾", "试睡全副武装", &ov_plain, "冲锋衣外加黄色警示胶带斜挎，怀抱保温杯。");
-        assert!(p_ov_plain.contains("上二下三共5个独立人物格满铺") && p_ov_plain.contains("@drama{char-001:陆拾}") && !p_ov_plain.contains("@drama{prop-"));
+        assert!(p_ov_plain.contains("上二下三共5个独立人物格满铺") && p_ov_plain.contains("@drama{char-001:陆拾}") && p_ov_plain.contains("人物性别与核心外形（必须与参考图严格一致）：24岁青年男性") && !p_ov_plain.contains("@drama{prop-"));
 
         let ov_opt = json!({ "variant_name": "试睡全副武装", "referenced_prop_ids": ["prop-002", "prop-001"] });
         let p_ov_opt = build_outfit_variant_prompt(&styled, "char-001", "陆拾", "试睡全副武装", &ov_opt, "冲锋衣外加黄色警示胶带斜挎，怀抱保温杯。");

@@ -184,7 +184,7 @@ pub fn build_full_asset_setup_canvas(
         }
     }
 
-    // 6. 同道具多状态变化
+    // 6. 同道具多状态变化（默认按需可选：仅显式勾选 `include_in_setup_canvas: true` 时生成独立画布节点，避免零碎动作态刷屏）
     let mut pr_var_idx = 0usize;
     if let Some(props) = styled.get("prop_sheets").and_then(Value::as_array) {
         for pr in props {
@@ -193,6 +193,7 @@ pub fn build_full_asset_setup_canvas(
             let ratio = pr.get("aspect_ratio").and_then(Value::as_str).unwrap_or("1:1");
             let Some(vars) = pr.get("state_variants").and_then(Value::as_array) else { continue };
             for (vidx, var) in vars.iter().take(6).enumerate() {
+                if var.get("include_in_setup_canvas").and_then(Value::as_bool) != Some(true) { continue; }
                 let vname = var.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
                 let cond = var.get("condition").and_then(Value::as_str).unwrap_or("").trim();
                 let vprompt = var.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim();

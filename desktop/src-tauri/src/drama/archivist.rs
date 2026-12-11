@@ -11,6 +11,10 @@ use std::fs;
 use std::path::Path;
 use tauri::AppHandle;
 
+use crate::drama::asset_dedup::{
+    outfit_duplicates_default, prop_names_match, record_prop_alias, should_admit_prop,
+    MAX_NEW_PROPS_PER_CHAPTER,
+};
 use crate::drama::asset_stylist::{
     build_character_card, build_prop_card, build_scene_card, default_visual_style,
     ensure_initial_styled_assets, merge_scene_and_prop_variants, resolve_parent_scene_link,
@@ -32,29 +36,14 @@ use crate::security::path_policy::resolve_project_dir;
 
 fn names_match(existing_name: &str, aliases: &[String], candidate: &str) -> bool {
     let clean_cand = candidate.trim();
-    if clean_cand.is_empty() {
-        return false;
-    }
-    if existing_name.trim() == clean_cand
-        || existing_name.contains(clean_cand)
-        || clean_cand.contains(existing_name.trim())
-    {
-        return true;
-    }
-    aliases.iter().any(|a| {
-        let t = a.trim();
-        !t.is_empty() && (t == clean_cand || t.contains(clean_cand) || clean_cand.contains(t))
-    })
+    if clean_cand.is_empty() { return false; }
+    let ex = existing_name.trim();
+    if ex == clean_cand || existing_name.contains(clean_cand) || clean_cand.contains(ex) { return true; }
+    aliases.iter().any(|a| { let t = a.trim(); !t.is_empty() && (t == clean_cand || t.contains(clean_cand) || clean_cand.contains(t)) })
 }
 
 fn next_asset_id(prefix: &str, arr: &[Value]) -> String {
-    let max_n = arr
-        .iter()
-        .filter_map(|v| v.get("asset_id").and_then(Value::as_str))
-        .filter_map(|id| id.strip_prefix(&format!("{prefix}-")))
-        .filter_map(|num_s| num_s.parse::<usize>().ok())
-        .max()
-        .unwrap_or(arr.len());
+    let max_n = arr.iter().filter_map(|v| v.get("asset_id").and_then(Value::as_str)?.strip_prefix(&format!("{prefix}-"))?.parse::<usize>().ok()).max().unwrap_or(arr.len());
     format!("{prefix}-{:03}", max_n + 1)
 }
 
@@ -97,6 +86,7 @@ fn build_compact_roster(styled_assets: &Value) -> Value {
             json!({
                 "asset_id": p.get("asset_id").and_then(Value::as_str).unwrap_or(""),
                 "name": p.get("name").and_then(Value::as_str).unwrap_or(""),
+                "aliases": p.get("aliases").cloned().unwrap_or_else(|| json!([])),
                 "owner_name": p.get("owner_name").and_then(Value::as_str).unwrap_or("")
             })
         })
@@ -136,8 +126,8 @@ pub async fn sync_single_chapter_archivist(
 【硬性铁律】：\n\
 1. 识别别名防重：若本章人物是花名册已有角色的外号/本名，严禁重复建新角色，归入已有角色并在 `aliases` 补充；\n\
 2. 零遗漏角色：本章新出场的有名人物、关键配角或开口植物器物角色（设 `is_object_speaker: true`）全部收入 `new_characters`，标注口音语种 `language_or_dialect`（默认 `{default_lang_tag}`）；其 `voice_design_prompt` 必须是 20~42 字自然选角句（如“一位声音清脆明亮的年轻女性，使用标准普通话，语速轻快，语气亲切自然。”），严禁写否定词、棚录术语、外貌材质、剧情梗或引号台词；\n\
-3. 换装与状态变化追踪：若已有角色换新服饰写入 `character_outfit_updates`；若已有场景发生搬空/布防/破坏/昼夜/天气变化写入 `scene_state_updates`（基于母场景做减法或局部改陈设）；若已有道具发生破损/激活发光/出鞘/升级形态变化写入 `prop_state_updates`；\n\
-4. 原子化单件道具与空间锚定：每件关键实物道具/法器/载具单独列一条 `new_props`（严禁合并）；便携/手持道具 `placement` 必须为 `\"portable\"` 且 `anchored_scene_name` 留空，仅固定在某场景的大型陈设（如停放载具/祭坛/休眠舱）设 `\"scene_fixture\"` 并填 `anchored_scene_name`；固定在房间内的器物角色（`is_object_speaker: true`）同样填 `anchored_scene_name`，活人/动物必须留空；\n\
+3. 换装与状态变化克制铁律（默认留空 `[]`）：仅角色**真正换穿另一套截然不同的服装**（如礼服/夜行衣/甲胄）或大面积显著战损才写入 `character_outfit_updates`（严禁重复默认常服或把护腕白痕/袖口沾灰拆成换装）；仅已有场景发生搬空/布防/破坏/昼夜显著变化才写 `scene_state_updates`；仅核心道具发生**剧烈不可逆形态质变**（断刃/觉醒发光/彻底损毁）才写 `prop_state_updates`（严禁把沾灰/刮灰/翘起压回/展开/贴封条等普通动作写进状态变化）；\n\
+4. 核心复用道具准入与防重铁律：`new_props` 每章限 **0～3 件**，**仅收录武器、标志性随身装备，以及后续多章反复出场的关键信物/核心机关**；严禁收录只出现一次的普通纸张文书（清单/同意书/令状/凭证/登记本/封条/蜡封）、一次性杂物或普通建筑构件；先核对花名册防重（同一物品换称呼如“剑士见习徽记”和“见习剑士别针”严禁重复建卡）；便携道具 `placement` 为 `\"portable\"` 且 `anchored_scene_name` 留空，仅大型固定布景设 `\"scene_fixture\"` 并填 `anchored_scene_name`；\n\
 5. 用与本章正文一致的语言提炼 2～3 句话 `synopsis`（本章剧情简要）与 1 句话 `hook_note`（章末悬念钩子）。\n\
 严格输出单个 JSON Object：\n\
 {{\n\
@@ -157,7 +147,7 @@ pub async fn sync_single_chapter_archivist(
     {{\"name\": str, \"variant_name\": str, \"time_of_day\": str, \"state_prompt\": str}}\n\
   ],\n\
   \"new_props\": [\n\
-    {{\"name\": str, \"is_weapon\": bool, \"placement\": \"portable|scene_fixture\", \"anchored_scene_name\": \"\", \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}\n\
+    {{\"name\": str, \"is_weapon\": bool, \"importance\": \"hero|minor\", \"placement\": \"portable|scene_fixture\", \"anchored_scene_name\": \"\", \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}\n\
   ],\n\
   \"prop_state_updates\": [\n\
     {{\"name\": str, \"variant_name\": str, \"condition\": str, \"state_prompt\": str}}\n\
@@ -230,6 +220,8 @@ pub async fn sync_single_chapter_archivist(
                     .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
                 names_match(ex_nm, &ex_al, target_nm)
             }) {
+                let wd = ch.get("wardrobe_default").and_then(Value::as_str).unwrap_or("");
+                if outfit_duplicates_default(wd, v_prompt) { continue; }
                 let mut vars = ch.get("outfit_variants").and_then(Value::as_array).cloned().unwrap_or_default();
                 if !vars.iter().any(|v| v.get("variant_name").and_then(Value::as_str) == Some(v_name)) {
                     vars.push(json!({ "variant_name": v_name, "outfit_prompt": v_prompt }));
@@ -239,20 +231,25 @@ pub async fn sync_single_chapter_archivist(
         }
     }
 
-    // 3. 增量合并单件独立道具（若仍含斜杠合并则自动拆分为独立道具）
+    // 3. 增量合并核心复用道具（过滤一次性杂物、词序/同义去重并归入 aliases、每章上限控制）
     let mut prop_arr = styled.get("prop_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
-    if let Some(new_props) = delta.get("new_props").and_then(Value::as_array) {
-        for np in new_props {
-            let raw_nm = np.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            for sub_nm in raw_nm.split(['／', '/']).map(str::trim).filter(|s| !s.is_empty()) {
-                if !prop_arr.iter().any(|p| names_match(p.get("name").and_then(Value::as_str).unwrap_or(""), &[], sub_nm)) {
-                    let pid = next_asset_id("prop", &prop_arr);
-                    let mut single = np.clone();
-                    single["name"] = json!(sub_nm);
-                    if let Some(sid) = resolve_scene_anchor_id(&scene_arr, &single) { single["anchored_scene_id"] = json!(sid); }
-                    prop_arr.push(build_prop_card(&pid, &single, &v_style));
-                }
-            }
+    let mut added_props = 0usize;
+    for np in delta.get("new_props").and_then(Value::as_array).into_iter().flatten() {
+        if !should_admit_prop(np) { continue; }
+        let is_weapon = np.get("is_weapon").and_then(Value::as_bool) == Some(true);
+        let raw_nm = np.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        for sub_nm in raw_nm.split(['／', '/']).map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(ex) = prop_arr.iter_mut().find(|p| {
+                let al: Vec<String> = p.get("aliases").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
+                prop_names_match(p.get("name").and_then(Value::as_str).unwrap_or(""), &al, sub_nm)
+            }) { record_prop_alias(ex, sub_nm); continue; }
+            if !is_weapon && added_props >= MAX_NEW_PROPS_PER_CHAPTER { continue; }
+            let pid = next_asset_id("prop", &prop_arr);
+            let mut single = np.clone();
+            single["name"] = json!(sub_nm);
+            if let Some(sid) = resolve_scene_anchor_id(&scene_arr, &single) { single["anchored_scene_id"] = json!(sid); }
+            prop_arr.push(build_prop_card(&pid, &single, &v_style));
+            added_props += 1;
         }
     }
 
@@ -310,47 +307,28 @@ pub async fn sync_single_chapter_archivist(
 }
 
 /// 逐章运行场记 Agent 补齐尚未入账的章节（或强制全量逐章重扫），支持任意百章/千章规模。
-pub async fn sync_project_archivist(
-    app: Option<&AppHandle>,
-    workspace_root: &Path,
-    slug: &str,
-    force_rescan: bool,
-) -> AppResult<ProjectDetail> {
+pub async fn sync_project_archivist(app: Option<&AppHandle>, workspace_root: &Path, slug: &str, force_rescan: bool) -> AppResult<ProjectDetail> {
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
     let all_nums = list_chapter_numbers(&proj_dir);
-    if all_nums.is_empty() {
-        return Err(AppError::invalid("当前项目尚无已落盘章节，无需执行场记清点"));
-    }
-
+    if all_nums.is_empty() { return Err(AppError::invalid("当前项目尚无已落盘章节，无需执行场记清点")); }
     let ledger_path = proj_dir.join("drama").join("archivist_ledger.json");
     let already_synced: Vec<u32> = if force_rescan { Vec::new() } else {
         read_json_opt(&ledger_path).and_then(|d| d.get("synced_chapters").and_then(Value::as_array).cloned())
             .map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as u32).collect()).unwrap_or_default()
     };
-
     let todo: Vec<u32> = all_nums.into_iter().filter(|n| !already_synced.contains(n)).collect();
-    if todo.is_empty() {
-        return get_project_detail(workspace_root, slug);
-    }
-
+    if todo.is_empty() { return get_project_detail(workspace_root, slug); }
     let titles = collect_chapter_titles(&proj_dir);
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, slug, "archivist", 15);
     ensure_initial_styled_assets(&client, &proj_dir, &todo).await;
     for (idx, ch_num) in todo.iter().enumerate() {
         let pct = 10 + (((idx + 1) * 85) / todo.len()) as u8;
         let t = titles.get(ch_num).cloned().unwrap_or_else(|| format!("第{ch_num}章"));
-        emit_progress(
-            app,
-            slug,
-            "archivist",
-            &format!("🧭 专职场记 Agent 正在清点第 {ch_num} 章《{t}》（{}/{}）人物、换装与道具...", idx + 1, todo.len()),
-            pct,
-        );
+        emit_progress(app, slug, "archivist", &format!("🧭 专职场记 Agent 正在清点第 {ch_num} 章《{t}》（{}/{}）人物、换装与核心道具...", idx + 1, todo.len()), pct);
         let text = fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{ch_num:03}.md"))).unwrap_or_default();
         sync_single_chapter_archivist(&client, &proj_dir, *ch_num, &t, &text).await?;
     }
-
     clear_role_change_notice(&proj_dir);
-    emit_progress(app, slug, "idle", "专职场记已完成逐章人物、换装、独立道具与剧情简要入账！", 100);
+    emit_progress(app, slug, "idle", "专职场记已完成逐章人物、换装、核心道具与剧情简要入账！", 100);
     get_project_detail(workspace_root, slug)
 }

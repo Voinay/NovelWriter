@@ -7,6 +7,10 @@
 use serde_json::{json, Value};
 use std::path::Path;
 
+use crate::drama::asset_dedup::{
+    outfit_duplicates_default, prop_names_match, record_prop_alias, should_admit_prop,
+    variant_names_overlap, MAX_INITIAL_HERO_PROPS, MAX_PROP_STATE_VARIANTS,
+};
 use crate::drama::normalizer::sanitize_scene_parent_links;
 use crate::novel::detail::{get_project_detail, ProjectDetail};
 use crate::novel::llm::LLMClient;
@@ -137,9 +141,7 @@ pub fn resolve_parent_scene_link(scenes: &[Value], self_id: &str, raw: &Value) -
 /// 将 LLM 输出的 `anchored_scene_name` 按场景名匹配解析为 `anchored_scene_id`。
 pub fn resolve_scene_anchor_id(scenes: &[Value], raw: &Value) -> Option<String> {
     if let Some(id) = raw.get("anchored_scene_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-        if scenes.iter().any(|s| s.get("asset_id").and_then(Value::as_str) == Some(id)) {
-            return Some(id.to_string());
-        }
+        if scenes.iter().any(|s| s.get("asset_id").and_then(Value::as_str) == Some(id)) { return Some(id.to_string()); }
     }
     let name = raw.get("anchored_scene_name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
     scenes.iter().find_map(|s| {
@@ -150,66 +152,51 @@ pub fn resolve_scene_anchor_id(scenes: &[Value], raw: &Value) -> Option<String> 
 }
 
 /// 增量合并单章场记产出的「场景变化」与「道具变化」到母资产 `state_variants`。
-pub fn merge_scene_and_prop_variants(
-    scene_arr: &mut [Value],
-    prop_arr: &mut [Value],
-    delta: &Value,
-) {
+pub fn merge_scene_and_prop_variants(scene_arr: &mut [Value], prop_arr: &mut [Value], delta: &Value) {
     let matches_name = |existing: &str, target: &str| {
-        let e = existing.trim();
-        let t = target.trim();
+        let (e, t) = (existing.trim(), target.trim());
         !t.is_empty() && (e == t || e.contains(t) || t.contains(e))
     };
-    if let Some(updates) = delta.get("scene_state_updates").and_then(Value::as_array) {
-        for up in updates {
-            let nm = up.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            let v_name = up.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
-            let v_prompt = up.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim();
-            let tod = up.get("time_of_day").and_then(Value::as_str).unwrap_or("").trim();
-            if nm.is_empty() || v_name.is_empty() || v_prompt.is_empty() {
-                continue;
-            }
-            if let Some(sc) = scene_arr.iter_mut().find(|s| matches_name(s.get("name").and_then(Value::as_str).unwrap_or(""), nm)) {
-                let mut vars = sc.get("state_variants").and_then(Value::as_array).cloned().unwrap_or_default();
-                if !vars.iter().any(|v| v.get("variant_name").and_then(Value::as_str) == Some(v_name)) {
-                    let mut ref_ids: Vec<String> = Vec::new();
-                    if let Some(names) = up.get("referenced_prop_names").and_then(Value::as_array) {
-                        for rn in names.iter().filter_map(Value::as_str) {
-                            if let Some(pid) = prop_arr.iter().find_map(|p| {
-                                let pn = p.get("name").and_then(Value::as_str).unwrap_or("");
-                                matches_name(pn, rn).then(|| p.get("asset_id").and_then(Value::as_str)).flatten()
-                            }) {
-                                if !ref_ids.iter().any(|id| id == pid) {
-                                    ref_ids.push(pid.to_string());
-                                }
-                            }
-                        }
+    for up in delta.get("scene_state_updates").and_then(Value::as_array).into_iter().flatten() {
+        let (nm, v_name, v_prompt, tod) = (
+            up.get("name").and_then(Value::as_str).unwrap_or("").trim(),
+            up.get("variant_name").and_then(Value::as_str).unwrap_or("").trim(),
+            up.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim(),
+            up.get("time_of_day").and_then(Value::as_str).unwrap_or("").trim(),
+        );
+        if nm.is_empty() || v_name.is_empty() || v_prompt.is_empty() { continue; }
+        if let Some(sc) = scene_arr.iter_mut().find(|s| matches_name(s.get("name").and_then(Value::as_str).unwrap_or(""), nm)) {
+            let mut vars = sc.get("state_variants").and_then(Value::as_array).cloned().unwrap_or_default();
+            if !vars.iter().any(|v| variant_names_overlap(v.get("variant_name").and_then(Value::as_str).unwrap_or(""), v_name)) {
+                let mut ref_ids: Vec<String> = Vec::new();
+                for rn in up.get("referenced_prop_names").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                    if let Some(pid) = prop_arr.iter().find_map(|p| matches_name(p.get("name").and_then(Value::as_str).unwrap_or(""), rn).then(|| p.get("asset_id").and_then(Value::as_str)).flatten()) {
+                        if !ref_ids.iter().any(|id| id == pid) { ref_ids.push(pid.to_string()); }
                     }
-                    let mut item = json!({ "variant_name": v_name, "time_of_day": tod, "state_prompt": v_prompt });
-                    if !ref_ids.is_empty() {
-                        item["referenced_prop_ids"] = json!(ref_ids);
-                    }
-                    vars.push(item);
-                    sc["state_variants"] = json!(vars);
                 }
+                let mut item = json!({ "variant_name": v_name, "time_of_day": tod, "state_prompt": v_prompt });
+                if !ref_ids.is_empty() { item["referenced_prop_ids"] = json!(ref_ids); }
+                vars.push(item);
+                sc["state_variants"] = json!(vars);
             }
         }
     }
-    if let Some(updates) = delta.get("prop_state_updates").and_then(Value::as_array) {
-        for up in updates {
-            let nm = up.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            let v_name = up.get("variant_name").and_then(Value::as_str).unwrap_or("").trim();
-            let v_prompt = up.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim();
-            let cond = up.get("condition").and_then(Value::as_str).unwrap_or("").trim();
-            if nm.is_empty() || v_name.is_empty() || v_prompt.is_empty() {
-                continue;
-            }
-            if let Some(pr) = prop_arr.iter_mut().find(|p| matches_name(p.get("name").and_then(Value::as_str).unwrap_or(""), nm)) {
-                let mut vars = pr.get("state_variants").and_then(Value::as_array).cloned().unwrap_or_default();
-                if !vars.iter().any(|v| v.get("variant_name").and_then(Value::as_str) == Some(v_name)) {
-                    vars.push(json!({ "variant_name": v_name, "condition": cond, "state_prompt": v_prompt }));
-                    pr["state_variants"] = json!(vars);
-                }
+    for up in delta.get("prop_state_updates").and_then(Value::as_array).into_iter().flatten() {
+        let (nm, v_name, v_prompt, cond) = (
+            up.get("name").and_then(Value::as_str).unwrap_or("").trim(),
+            up.get("variant_name").and_then(Value::as_str).unwrap_or("").trim(),
+            up.get("state_prompt").and_then(Value::as_str).unwrap_or("").trim(),
+            up.get("condition").and_then(Value::as_str).unwrap_or("").trim(),
+        );
+        if nm.is_empty() || v_name.is_empty() || v_prompt.is_empty() { continue; }
+        if let Some(pr) = prop_arr.iter_mut().find(|p| {
+            let al: Vec<String> = p.get("aliases").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
+            prop_names_match(p.get("name").and_then(Value::as_str).unwrap_or(""), &al, nm)
+        }) {
+            let mut vars = pr.get("state_variants").and_then(Value::as_array).cloned().unwrap_or_default();
+            if vars.len() < MAX_PROP_STATE_VARIANTS && !vars.iter().any(|v| variant_names_overlap(v.get("variant_name").and_then(Value::as_str).unwrap_or(""), v_name)) {
+                vars.push(json!({ "variant_name": v_name, "condition": cond, "state_prompt": v_prompt }));
+                pr["state_variants"] = json!(vars);
             }
         }
     }
@@ -234,7 +221,10 @@ pub async fn compile_styled_assets(
 ) -> AppResult<Value> {
     let style_hint = default_visual_style(profile);
     let sys = format!(
-        "你是资深影视美术总监。请根据故事圣经与章节线索提炼【人物造型(`character_sheets`)】、【常驻场景(`scene_sheets`)】与【单件独立道具(`prop_sheets`，严禁把多件物品合并成一条)】。\n\
+        "你是资深影视美术总监。请根据故事圣经与章节线索提炼【人物造型(`character_sheets`)】、【常驻场景(`scene_sheets`)】与【核心复用道具(`prop_sheets`，严禁合并多件，总量严格控制在 3～8 件)】。\n\
+核心道具与换装克制铁律：\n\
+- `prop_sheets` 只收录全剧反复出场的武器、标志性法器/随身装备、或主线强依赖外观一致的关键信物/核心机关；严禁收录只出现一次的普通纸张文书（清单/同意书/令状/凭证/登记本/封条/蜡封）、普通耗材或建筑小部件，严禁把同一物品的不同称呼（如“剑士见习徽记”和“见习剑士别针”）拆成两条；\n\
+- `outfit_variants` 默认留空 `[]`，仅在角色真正更换全新款式服装（如礼服/夜行衣/甲胄）或大面积显著战损时才建卡，严禁重复默认常服或把轻微划痕/沾灰拆成换装；\n\
 质感描写铁律：所有外貌、服装、场景与道具均须落到可见可拍的骨相特征、织物纹理、使用磨损与主光源方向，严禁堆砌“电影级/4K/高级感”等空洞品质词。\n\
 空间锚定规则（跨题材通用）：\n\
 - 活人/动物角色：`is_object_speaker` 为 false，`anchored_scene_name` 必须留空 `\"\"`；\n\
@@ -247,7 +237,7 @@ pub async fn compile_styled_assets(
   \"visual_style_anchor\": str,\n\
   \"character_sheets\": [{{\"name\": str, \"aliases\": [str], \"role\": str, \"is_object_speaker\": false, \"anchored_scene_name\": \"\", \"appearance\": str, \"wardrobe_default\": str, \"outfit_variants\": [{{\"variant_name\": str, \"outfit_prompt\": str}}]}}],\n\
   \"scene_sheets\": [{{\"name\": str, \"place_type\": \"内景|外景\", \"time_of_day\": str, \"parent_scene_name\": \"\", \"parent_scene_relation\": \"adjacent|sub_area\", \"spatial_notes\": str}}],\n\
-  \"prop_sheets\": [{{\"name\": str, \"is_weapon\": bool, \"placement\": \"portable|scene_fixture\", \"anchored_scene_name\": \"\", \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}]\n\
+  \"prop_sheets\": [{{\"name\": str, \"is_weapon\": bool, \"importance\": \"hero|minor\", \"placement\": \"portable|scene_fixture\", \"anchored_scene_name\": \"\", \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}]\n\
 }}"
     );
     let user = format!(
@@ -271,19 +261,28 @@ pub async fn compile_styled_assets(
     let char_sheets: Vec<Value> = raw.get("character_sheets").and_then(Value::as_array).cloned().unwrap_or_default()
         .iter().enumerate().map(|(i, c)| {
             let mut item = c.clone();
-            if let Some(sid) = resolve_scene_anchor_id(&scene_sheets, &item) {
-                item["anchored_scene_id"] = json!(sid);
+            let wd = item.get("wardrobe_default").and_then(Value::as_str).unwrap_or("").to_string();
+            if let Some(arr) = item.get("outfit_variants").and_then(Value::as_array) {
+                let kept: Vec<Value> = arr.iter().filter(|v| !outfit_duplicates_default(&wd, v.get("outfit_prompt").and_then(Value::as_str).unwrap_or(""))).cloned().collect();
+                item["outfit_variants"] = json!(kept);
             }
+            if let Some(sid) = resolve_scene_anchor_id(&scene_sheets, &item) { item["anchored_scene_id"] = json!(sid); }
             build_character_card(&format!("char-{:03}", i + 1), &item, v_style)
         }).collect();
-    let prop_sheets: Vec<Value> = raw.get("prop_sheets").and_then(Value::as_array).cloned().unwrap_or_default()
-        .iter().enumerate().map(|(i, p)| {
-            let mut item = p.clone();
-            if let Some(sid) = resolve_scene_anchor_id(&scene_sheets, &item) {
-                item["anchored_scene_id"] = json!(sid);
-            }
-            build_prop_card(&format!("prop-{:03}", i + 1), &item, v_style)
-        }).collect();
+    let mut prop_sheets: Vec<Value> = Vec::new();
+    for p in raw.get("prop_sheets").and_then(Value::as_array).into_iter().flatten() {
+        if !should_admit_prop(p) { continue; }
+        let nm = p.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        if nm.is_empty() { continue; }
+        if let Some(ex) = prop_sheets.iter_mut().find(|ep| {
+            let al: Vec<String> = ep.get("aliases").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
+            prop_names_match(ep.get("name").and_then(Value::as_str).unwrap_or(""), &al, nm)
+        }) { record_prop_alias(ex, nm); continue; }
+        if prop_sheets.len() >= MAX_INITIAL_HERO_PROPS && p.get("is_weapon").and_then(Value::as_bool) != Some(true) { continue; }
+        let mut item = p.clone();
+        if let Some(sid) = resolve_scene_anchor_id(&scene_sheets, &item) { item["anchored_scene_id"] = json!(sid); }
+        prop_sheets.push(build_prop_card(&format!("prop-{:03}", prop_sheets.len() + 1), &item, v_style));
+    }
 
     let doc = json!({
         "schema_version": "nw-styled-assets/2.0",

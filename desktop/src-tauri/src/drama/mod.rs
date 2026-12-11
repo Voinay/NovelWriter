@@ -1,6 +1,7 @@
 //! 短剧制片与多模态编译子系统入口 —— 聚合归一化器、三通道音色、美术设定、双方向 BGM 与可调分镜。
 
 pub mod archivist;
+pub mod asset_dedup;
 pub mod asset_stylist;
 pub mod custom_voices;
 pub mod music_director;
