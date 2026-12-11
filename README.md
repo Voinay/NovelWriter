@@ -7,8 +7,9 @@
 简体中文 | [English](./README.en.md)
 
 [![GitHub Stars](https://img.shields.io/github/stars/Voinay/NovelWriter?style=flat&label=Star%20on%20GitHub)](https://github.com/Voinay/NovelWriter/stargazers)
+[![Download](https://img.shields.io/badge/Download-Mac%20%26%20Windows%20v0.5.3-2563eb.svg)](https://github.com/Voinay/NovelWriter/releases/latest)
 [![License](https://img.shields.io/badge/license-source--available-f59e0b)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.1-emerald.svg)](./pyproject.toml)
+[![Version](https://img.shields.io/badge/version-0.5.3-emerald.svg)](./pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust%20%2B%20React%2019-orange.svg)](./desktop)
 [![Python](https://img.shields.io/badge/CLI-Python%203.11%2B-3776AB.svg)](./pyproject.toml)
 
@@ -32,8 +33,8 @@ NovelWriter 是一款源码可用、本地优先的**商业连载小说创作引
 |---|---|---|
 | **① 开篇** | 2×2 设定工坊与立项台 | 一句话灵感生成「稳健 / 黄金异化 / 脑洞破圈」三档设定卡 + 红队 5 毒刺排雷 + 故事圣经编译 |
 | **② 小说** | 连载审读、降 AI 味与导演改向台 | 沉浸宽屏阅读、Decision 四维盲读、Flash 穿帮审计、**0–10 量化 AI 味体检、一键去 AI 味、投稿错别字/敏感词校对** |
-| **③ 剧本** | 视听分镜与多模型视频提示词台 | 脱水视听剧本、15 秒原生多切分镜、**MiniMax H3 / Seedance 2.0 & 2.5 多模型提示词适配** |
-| **④ 资产** | 角色 · 场景道具 · 音色 · 音乐工坊 | `4:5` 五格定妆与多服装换装、16:9 场景四视图与同景状态变体、显式勾选道具参考、多语种音色锁定、**云端/本地 BGM 与人声 OST 生成** |
+| **③ 剧本** | 视听分镜与多模型视频提示词台 | 脱水视听剧本、自适应 15 秒电影小说化分镜、**一次直出 Alibaba HappyWan / MiniMax H3 / Seedance 2.0 & 2.5 四套原生提示词** |
+| **④ 资产** | 角色 · 场景道具 · 音色 · 音乐工坊 | `4:5` 五格定妆与防跑偏同人换装、16:9 场景四视图（含父子空间延续）与同景变体、**核心道具自动去重收敛**、按书定制旁白与多语种音色锁定、**云端/本地 BGM 与人声 OST** |
 | **⑤ 有声** | 多角色有声读物工坊（纯 `.mp3`） | 完整原文无损拆句、五大 TTS 引擎（含本地 Breeze-TTS-2 / Fish Audio / 豆包）、单句重读秒换整章、五档智能拟音对齐 |
 | **⑥ 总览** | 全剧资产定妆与音色总览画布 | 1:1 预演 `AI-Canvas`「00 · 全剧资产定妆与音色总览」全部定妆卡、换装、场景变体、道具、锁定声纹与视频分镜 |
 | **⑦ 导出** | 独立交付 & `AI-Canvas` 直连同步中心 | 四大松耦合通用交付包 + **`AI-Canvas` v4 零配置直出同步**（自定义应用路径、一键唤起、`SH01..SH06` 标准分镜组与 `@drama` 音画自动补全） |
@@ -77,9 +78,9 @@ NovelWriter 是一款源码可用、本地优先的**商业连载小说创作引
 
 ### 6. `AI-Canvas` v4 零配置直出闭环（`⑥ 总览` + `⑦ 导出`）
 - 与 [`AI-Canvas-tauri`](https://github.com/Tenney95/AI-Canvas-tauri) 深度融合，导入即可直接开始生图、生视频，无需繁琐手工配置：
-  - **「00 · 全剧资产定妆与音色总览」画布**：含 `4:5` 五格人物定妆、多服装换装（显式勾选关联道具）、16:9 场景四视图与纯正向 2×2 同景状态变体、`#808080` 中性灰道具与角色锁定参考音轨；
-  - **分集画布直通工作台**：每段 15 秒视频自动封装标准 `SH01..SH06` 分镜分组节点（进入分集即可直接点击底部 `检查物料` / `生成本集视频`），并自动补全出场角色、场景、关键道具与说话人锁定音色的 `@drama` 跨章引用；
-  - **自定义 `AI Canvas.app` 路径 & 一键唤起同步**：支持指定本机开发版或正式版 `AI Canvas` 路径，含 `archive_v4` 版本链保护与章节改写同步哨兵。
+  - **「00 · 全剧资产定妆与音色总览」画布**：含 `4:5` 五格人物定妆、自带外形性别锚点的同人换装（显式勾选道具参考）、16:9 场景四视图（自动延续母场景建筑材质）与纯正向 2×2 景变、自动去重后的 `#808080` 核心道具（同道具状态变体按需开启防刷屏）与角色锁定参考音轨；
+  - **分集画布直通工作台**：每段 15 秒视频自动封装标准 `SH01..SH06` 分镜分组节点与完整富分镜表（含景别/运镜/对白/环境音与 `@drama` 胶囊，支持在导出中心切换 HappyWan / H3 / Seedance 提示词版本）；
+  - **模型中心 1→10 线性向导 + 真 SSE 流式生成 + 一键同步**：支持任意官方/中转/本地接口自由组池复用并与 `.env` 双向同步，内建实时运行日志抽屉与 `archive_v4` 花名册历史 ID 保护。
 
 ---
 

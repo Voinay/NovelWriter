@@ -7,8 +7,9 @@
 [简体中文](./README.md) | English
 
 [![GitHub Stars](https://img.shields.io/github/stars/Voinay/NovelWriter?style=flat&label=Star%20on%20GitHub)](https://github.com/Voinay/NovelWriter/stargazers)
+[![Download](https://img.shields.io/badge/Download-Mac%20%26%20Windows%20v0.5.3-2563eb.svg)](https://github.com/Voinay/NovelWriter/releases/latest)
 [![License](https://img.shields.io/badge/license-source--available-f59e0b)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.1-emerald.svg)](./pyproject.toml)
+[![Version](https://img.shields.io/badge/version-0.5.3-emerald.svg)](./pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust%20%2B%20React%2019-orange.svg)](./desktop)
 [![Python](https://img.shields.io/badge/CLI-Python%203.11%2B-3776AB.svg)](./pyproject.toml)
 
@@ -32,8 +33,8 @@ Built to eliminate the five classic LLM fiction failures — AI prose clichés, 
 |---|---|---|
 | **① Premise** | 2×2 Premise & Greenlight Studio | 1-sentence spark → 3 differentiated high-concept pitch cards + 5-point silent red-team logic check + Story Bible compiler |
 | **② Novel** | Serial Reader, De-AI & Director Stage | Wide distraction-free reader, Decision blind-reader gate, Flash continuity audit, **0–10 AI flavor score, one-click De-AI polish & pre-publish typo/compliance check** |
-| **③ Script** | Episode Scripts & Multi-Model Shotlists | Dehydrated audiovisual scripts, 15s native multi-cut shotlists, **MiniMax H3 / Seedance 2.0 & 2.5 prompt adapters** |
-| **④ Assets** | Cast · Scenes/Props · Voices · Music Studio | 4:5 5-panel turnarounds & outfit variants, 16:9 4-view scene anchors & state variants, opt-in prop linking, multilingual voice locking, **cloud/local BGM & vocal OST generation** |
+| **③ Script** | Episode Scripts & Multi-Model Shotlists | Dehydrated audiovisual scripts, adaptive 15s cinematic shotlists, **native prompt outputs for Alibaba HappyWan / MiniMax H3 / Seedance 2.0 & 2.5** |
+| **④ Assets** | Cast · Scenes/Props · Voices · Music Studio | 4:5 5-panel turnarounds & likeness-locked outfits, 16:9 4-view scene anchors (`parent_scene_id` continuity), **auto-deduped recurring hero props**, book-tailored narrator & voices, **cloud/local BGM & OST** |
 | **⑤ Audiobook** | Multi-Character `.mp3` Audiobook Studio | Verbatim unabridged parser, 5 TTS engines (incl. local Breeze-TTS-2 / Fish Audio / Doubao), single-line reroll & 0-TTS splice, 5-mode smart Foley SFX |
 | **⑥ Board** | Master Asset & Voice Production Board | 1:1 preview of the `AI-Canvas` `00` Master Setup Canvas — characters, outfits, scene/prop variants, locked voiceprints & 15s video prompts |
 | **⑦ Export** | Standalone Delivery & `AI-Canvas` Sync Hub | 4 loosely-coupled delivery folders + **zero-touch `AI-Canvas` v4 direct sync** (custom app path, one-click launch, `SH01..SH06` shot groups & automatic `@drama` refs) |
@@ -75,9 +76,9 @@ Built to eliminate the five classic LLM fiction failures — AI prose clichés, 
 
 ### 6. Zero-Touch `AI-Canvas` v4 Direct Sync (`⑥ Board` + `⑦ Export`)
 - Deeply fused with [`AI-Canvas-tauri`](https://github.com/Tenney95/AI-Canvas-tauri) for immediate image & video generation upon import:
-  - **`00` Master Setup Canvas**: 4:5 5-panel character turnarounds, outfit variants (with opt-in prop references), 16:9 4-view scene anchors & pure-positive 2×2 state variants, `#808080` neutral-gray props, and locked reference audio nodes;
-  - **Ready-to-Run Episode Canvases**: Every 15s video shot is pre-wrapped in standard `SH01..SH06` shot groups (enabling `EpisodeWorkbench` immediately) with automatic `@drama` visual + speaking-character voice references;
-  - **Custom `AI Canvas.app` Path & One-Click Sync/Launch**: Supports pointing to any local build, backed by `archive_v4` revision preservation and Rewrite Sync Guard.
+  - **`00` Master Setup Canvas**: 4:5 5-panel character turnarounds, likeness-anchored outfit variants (opt-in prop refs), 16:9 4-view scene anchors with parent-scene material inheritance & pure-positive 2×2 state variants, deduplicated `#808080` core props (opt-in prop variants to keep the board clean), and locked reference audio nodes;
+  - **Ready-to-Run Episode Canvases**: Every 15s video shot is pre-wrapped in standard `SH01..SH06` shot groups with rich shotlist rows (`@drama` visual + speaking-character voice references) and selectable HappyWan / H3 / Seedance prompt dialects;
+  - **1→10 Model Center Wizard + True SSE Streaming + One-Click Sync**: Reusable model pool with bidirectional `.env` sync, live execution log drawer, custom `AI Canvas.app` path, and `archive_v4` roster ID preservation.
 
 ---
 
