@@ -6,10 +6,9 @@
 
 use regex::Regex;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use super::archive_media::MediaSource;
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs::File;
 use std::path::{Component, Path};
 use std::time::{SystemTime, UNIX_EPOCH};
 use flate2::write::GzEncoder;
@@ -24,13 +23,12 @@ use crate::files::archive_assets_ext::{
 use crate::files::archive_ref_images::{append_locked_variant_cards, bind_reference_images_to_assets, media_kind_for_path};
 use crate::response::{AppError, AppResult};
 
-/// 待封入归档 `assets/media/` 的角色参考音频二进制块。
+/// 待封入归档 `assets/media/` 的图片或声纹的文件来源。
 pub struct PackedMediaBlob {
     pub media_id: String,
     pub rel_media_path: String,
     pub archive_rel: String,
-    pub sha256: String,
-    pub bytes: Vec<u8>,
+    pub source: MediaSource,
 }
 
 /// 组装完成的双形态资产结构（供 `project.json` 与 `.aicassets` 分别使用）。
@@ -60,7 +58,7 @@ fn voice_text(value: &str) -> String {
     text[..text.floor_char_boundary(64 * 1024)].trim().to_owned()
 }
 
-fn read_bound_voice(proj_dir: &Path, reference: &Value) -> Option<(String, Vec<u8>)> {
+fn voice_path(reference: &Value) -> Option<(String, &Path)> {
     let relative = Path::new(reference.get("rel_path")?.as_str()?.trim());
     if !relative.components().all(|part| matches!(part, Component::Normal(_))) {
         return None;
@@ -69,14 +67,12 @@ fn read_bound_voice(proj_dir: &Path, reference: &Value) -> Option<(String, Vec<u
     if !matches!(ext.as_str(), "mp3" | "wav" | "m4a") {
         return None;
     }
-    let project = proj_dir.canonicalize().ok()?;
-    let path = project.join(relative).canonicalize().ok()?;
-    if !path.starts_with(&project) || !path.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    File::open(path).ok()?.take(MAX_AUDIO_UPLOAD_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
-    (!bytes.is_empty() && bytes.len() <= MAX_AUDIO_UPLOAD_BYTES).then_some((ext, bytes))
+    Some((ext, relative))
+}
+
+pub(super) fn read_bound_voice(proj_dir: &Path, reference: Option<&Value>) -> AppResult<Option<(String, MediaSource)>> {
+    let Some((ext, path)) = reference.and_then(voice_path) else { return Ok(None) };
+    Ok(MediaSource::plan(proj_dir, &proj_dir.join(path), MAX_AUDIO_UPLOAD_BYTES as u64)?.map(|source| (ext, source)))
 }
 
 /// 构建严格通过 `AI-Canvas` 校验的 `DramaAssetLibrary` 与 `.aicassets` 白名单数组。
@@ -86,7 +82,7 @@ pub fn build_whitelisted_assets_and_media(
     styled_assets: &Value,
     voice_cast: &Value,
     include_voice_media: bool,
-) -> BuiltDramaAssets {
+) -> AppResult<BuiltDramaAssets> {
     let ts = now_ms();
     let mut media_blobs = Vec::new();
     let mut owner_weapons: HashMap<String, Vec<String>> = HashMap::new();
@@ -223,7 +219,7 @@ pub fn build_whitelisted_assets_and_media(
             }
 
             let reference = matched_v.filter(|_| include_voice_media).and_then(|v| v.get("local_reference_audio"));
-            if let Some((reference, (ext, bytes))) = reference.and_then(|entry| read_bound_voice(proj_dir, entry).map(|media| (entry, media))) {
+            if let (Some(reference), Some((ext, source))) = (reference, read_bound_voice(proj_dir, reference)?) {
                 let mid = format!("media-voice-{cid}");
                 let rel_media_path = format!("media/{mid}.{ext}");
                 let clip_id = format!("clip-{cid}-ref");
@@ -242,8 +238,7 @@ pub fn build_whitelisted_assets_and_media(
                     media_id: mid,
                     rel_media_path: rel_media_path.clone(),
                     archive_rel: format!("assets/{rel_media_path}"),
-                    sha256: format!("{:x}", Sha256::digest(&bytes)),
-                    bytes,
+                    source,
                 });
             }
             chars_out.push(card);
@@ -251,10 +246,11 @@ pub fn build_whitelisted_assets_and_media(
     }
     append_extra_voice_cards(
         proj_dir, &voice_chars, &exported_ids, &exported_names, include_voice_media, ts,
-        &mut chars_out, &mut media_blobs, read_bound_voice, voice_text, trunc,
-    );
-    append_locked_variant_cards(proj_dir, styled_assets, &mut chars_out, &mut scenes_out, ts);
-    bind_reference_images_to_assets(proj_dir, &mut chars_out, &mut scenes_out, &mut props_out, &mut media_blobs, ts);
+        &mut chars_out, &mut media_blobs, voice_text, trunc,
+    )?;
+    let images = super::archive_ref_images::load_project_reference_images(proj_dir)?;
+    append_locked_variant_cards(&images, styled_assets, &mut chars_out, &mut scenes_out, ts);
+    bind_reference_images_to_assets(&images, &mut chars_out, &mut scenes_out, &mut props_out, &mut media_blobs, ts)?;
 
     let mut flat_transfer_assets = Vec::with_capacity(props_out.len() + scenes_out.len() + chars_out.len());
     flat_transfer_assets.extend(props_out.iter().cloned());
@@ -279,11 +275,11 @@ pub fn build_whitelisted_assets_and_media(
         "props": props_out
     });
 
-    BuiltDramaAssets {
+    Ok(BuiltDramaAssets {
         drama_library,
         flat_transfer_assets,
         media_blobs,
-    }
+    })
 }
 
 /// 向 `tar` 流写入单个内存条目（设置标准 0644 权限与时间戳）。
@@ -292,13 +288,14 @@ pub fn append_tar_bytes<W: std::io::Write>(
     rel_path: &str,
     bytes: &[u8],
 ) -> AppResult<()> {
+    crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
     let mut header = Header::new_gnu();
     header.set_size(bytes.len() as u64);
     header.set_mode(0o644);
     header.set_mtime(now_ms() / 1000);
     header.set_cksum();
     builder
-        .append_data(&mut header, rel_path, bytes)
+        .append_data(&mut header, rel_path, crate::file_job::Meter(bytes))
         .map_err(|e| AppError::archive(format!("写入归档条目 '{rel_path}' 失败: {e}")))
 }
 
@@ -308,14 +305,17 @@ pub fn write_aicassets_archive(
     series_title: &str,
     built: &BuiltDramaAssets,
 ) -> AppResult<()> {
+    super::project_archive::publish_assets(aicassets_path, series_title, built)
+}
+
+/// 写入调用方独占创建的文件，发布由外层统一控制。
+pub(super) fn write_assets_to(f: File, series_title: &str, built: &BuiltDramaAssets) -> AppResult<()> {
     let media_manifest: Vec<Value> = built
         .media_blobs
         .iter()
-        .map(|m| json!({"id": m.media_id, "kind": media_kind_for_path(&m.rel_media_path), "path": m.rel_media_path, "bytes": m.bytes.len(), "sha256": m.sha256}))
+        .map(|m| json!({"id": m.media_id, "kind": media_kind_for_path(&m.rel_media_path), "path": m.rel_media_path, "bytes": m.source.len(), "sha256": m.source.sha256()}))
         .collect();
-    let tmp = aicassets_path.with_extension("aicassets.tmp");
     {
-        let f = File::create(&tmp).map_err(|e| AppError::archive(e.to_string()))?;
         let mut tar_b = Builder::new(GzEncoder::new(f, Compression::default()));
         let manifest = serde_json::to_string_pretty(&json!({
             "format": "ai-canvas-creative-assets",
@@ -328,9 +328,9 @@ pub fn write_aicassets_archive(
         .map_err(|e| AppError::archive(e.to_string()))?;
         append_tar_bytes(&mut tar_b, "manifest.json", manifest.as_bytes())?;
         for m in &built.media_blobs {
-            append_tar_bytes(&mut tar_b, &m.archive_rel, &m.bytes)?;
+            m.source.append(&mut tar_b, &m.archive_rel)?;
         }
-        tar_b.into_inner().map_err(|e| AppError::archive(e.to_string()))?.finish().map_err(|e| AppError::archive(e.to_string()))?;
+        let file = tar_b.into_inner().and_then(GzEncoder::finish).map_err(|e| AppError::archive(e.to_string()))?;
+        file.sync_all().map_err(|e| AppError::io(e.to_string()))
     }
-    fs::rename(&tmp, aicassets_path).map_err(|e| AppError::io(e.to_string()))
 }

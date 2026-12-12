@@ -211,11 +211,11 @@ pub fn read_masked_settings(workspace_root: &Path) -> MaskedSettingsView {
 /// 原子合并持久化用户在界面填写的模型槽位与 API 密钥（保留有声与代理配置，权限锁定 `0600`）。
 pub fn save_studio_settings(workspace_root: &Path, incoming: StudioSettingsInput) -> AppResult<MaskedSettingsView> {
     let settings_file = workspace_root.join(SECRET_SETTINGS_FILE);
-    let mut obj: Map<String, Value> = fs::read_to_string(&settings_file)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    let mut obj: Map<String, Value> = match fs::read(&settings_file) {
+        Ok(raw) => serde_json::from_slice(&raw).map_err(|_| AppError::io("设置格式异常，保留现有配置"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Map::new(),
+        Err(_) => return Err(AppError::io("无法读取设置，保留现有配置")),
+    };
 
     let set_plain = |m: &mut Map<String, Value>, k: &str, v: &str| {
         if !v.trim().is_empty() {
@@ -248,16 +248,7 @@ pub fn save_studio_settings(workspace_root: &Path, incoming: StudioSettingsInput
     set_plain(&mut obj, "minimaxBaseUrl", &incoming.minimax_base_url);
     set_secret(&mut obj, "minimaxApiKey", &incoming.minimax_api_key);
 
-    let serialized = serde_json::to_string_pretty(&Value::Object(obj))
-        .map_err(|e| AppError::io(format!("序列化配置失败: {e}")))?;
-    let tmp = settings_file.with_extension("json.tmp");
-    fs::write(&tmp, serialized.as_bytes()).map_err(|e| AppError::io(format!("写入凭据暂存文件失败: {e}")))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
-    fs::rename(&tmp, &settings_file).map_err(|e| AppError::io(format!("原子发布凭据配置失败: {e}")))?;
+    crate::novel::storage::atomic_write_json(&settings_file, &Value::Object(obj))?;
     Ok(read_masked_settings(workspace_root))
 }
 

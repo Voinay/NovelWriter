@@ -6,13 +6,18 @@ use novelwriter_studio_lib::files::archive_v4_canonical::hash_exchange_value;
 use novelwriter_studio_lib::files::project_archive::export_ai_canvas_bundle;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::fs::{self, File};
+#[cfg(windows)]
+use std::fs::OpenOptions;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tar::{Archive, Builder};
 
+#[path = "support/export_fixture.rs"]
+mod export_fixture;
+use export_fixture::publish_test_fixture;
 #[path = "support/direct_sync.rs"]
 mod direct_sync;
 
@@ -113,11 +118,32 @@ fn assert_followup(previous: &Value, next: &Value) {
     assert!(next["revisions"].as_array().unwrap().contains(head_revision(previous)));
 }
 
-fn publish_test_fixture(src: &Path, dst: &Path) {
-    let mut input = File::open(src).unwrap();
-    // 环境指定的联调目录可能已有输出；测试只允许创建全新的文件。
-    let mut output = OpenOptions::new().write(true).create_new(true).open(dst).unwrap();
-    io::copy(&mut input, &mut output).unwrap();
+#[test]
+fn test_aicanvas_v4_new_structure_archive_contract() {
+    // 导出会重建原文并更新项目记录，只能使用隔离的合成工作区。
+    let workspace = Workspace::new();
+    workspace.init_project("原生归档契约");
+    let receipt = export_ai_canvas_bundle(&workspace.path, SLUG, None).unwrap();
+    let path = Path::new(&receipt.aicanvas_path);
+    let mut archive = Archive::new(GzDecoder::new(File::open(path).unwrap()));
+    let mut entries = archive.entries().unwrap();
+    let names = ["manifest.json", "project.json", "episodes.json", "canvases.json", "contents.json", "exchange.json"];
+    let [manifest, project, _, _, contents, exchange] = names.map(|name| {
+        let entry = entries.next().expect("missing v4 record").unwrap();
+        assert!(entry.header().entry_type().is_file());
+        assert_eq!(entry.path().unwrap().as_ref(), Path::new(name));
+        serde_json::from_reader::<_, Value>(entry).unwrap()
+    });
+    assert_eq!(manifest["formatVersion"], 4);
+    assert_eq!(manifest["projectKind"], "series");
+    assert!(manifest["projectId"].is_string());
+    assert_eq!(manifest["projectId"], project["id"]);
+    assert_eq!(exchange["version"], 2);
+    assert!(contents["project"]["data"]["storyGraph"].get("revision").is_none());
+    assert_eq!(published_script(&exchange), "原生归档契约");
+    assert_eq!(receipt.aicanvas_bytes, fs::metadata(path).unwrap().len());
+    assert_eq!(receipt.aicassets_bytes, fs::metadata(&receipt.aicassets_path).unwrap().len());
+    assert_eq!(receipt.archive_sha256, format!("{:x}", Sha256::digest(fs::read(path).unwrap())));
 }
 
 #[test]

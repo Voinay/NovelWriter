@@ -2,7 +2,8 @@
 
 use regex::Regex;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use super::archive_assets::read_bound_voice;
+use crate::response::AppResult;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -175,10 +176,9 @@ pub fn append_extra_voice_cards(
     ts: u64,
     chars_out: &mut Vec<Value>,
     media_blobs: &mut Vec<PackedMediaBlob>,
-    read_bound_voice: fn(&Path, &Value) -> Option<(String, Vec<u8>)>,
     sanitize: fn(&str) -> String,
     trunc_fn: fn(&str, usize) -> String,
-) {
+) -> AppResult<()> {
     for v in voice_chars {
         let cid = v.get("character_id").and_then(Value::as_str).unwrap_or("").trim();
         let name = v.get("name").and_then(Value::as_str).unwrap_or("").trim();
@@ -211,7 +211,7 @@ pub fn append_extra_voice_cards(
             "voiceClips": [], "refmods": [], "actions": []
         });
         let reference = if include_voice_media { v.get("local_reference_audio") } else { None };
-        if let Some((reference, (ext, bytes))) = reference.and_then(|e| read_bound_voice(proj_dir, e).map(|m| (e, m))) {
+        if let (Some(reference), Some((ext, source))) = (reference, read_bound_voice(proj_dir, reference)?) {
             let mid = format!("media-voice-{cid}");
             let rel_media_path = format!("media/{mid}.{ext}");
             let clip_id = format!("clip-{cid}-ref");
@@ -229,9 +229,10 @@ pub fn append_extra_voice_cards(
             media_blobs.push(PackedMediaBlob {
                 media_id: mid, rel_media_path: rel_media_path.clone(),
                 archive_rel: format!("assets/{rel_media_path}"),
-                sha256: format!("{:x}", Sha256::digest(&bytes)), bytes,
+                source,
             });
         }
         chars_out.push(card);
     }
+    Ok(())
 }

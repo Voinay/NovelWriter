@@ -9,6 +9,7 @@ import React from "react";
 import { Header } from "./components/Header";
 import { Sidebar } from "./components/Sidebar";
 import { ToastLayer } from "./components/Toast";
+import { FileJobNotice } from "./components/FileJobNotice";
 import { AssetsStudioPanel } from "./components/assets/AssetsStudioPanel";
 import { AudiobookStudioPanel } from "./components/audiobook/AudiobookStudioPanel";
 import { ProductionBoardPanel } from "./components/board/ProductionBoardPanel";
@@ -58,6 +59,7 @@ export const App: React.FC = () => {
       <SkillsModal />
       <ForkBranchModal />
       <ToastLayer />
+      <FileJobNotice />
     </div>
   );
 };

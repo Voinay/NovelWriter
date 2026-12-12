@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+pub(super) use super::super::verified_output::PendingFile;
 
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
@@ -177,23 +177,6 @@ fn reconcile(saved: Option<Value>, published: Option<Value>, slug: &str, pending
     }
 }
 
-struct PendingFile(PathBuf);
-
-impl PendingFile {
-    fn open(final_path: &Path) -> AppResult<(Self, File)> {
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| AppError::io(error.to_string()))?;
-        let path = final_path.with_extension(format!("{}-{}.publishing", std::process::id(), stamp.as_nanos()));
-        let file = OpenOptions::new().write(true).create_new(true).open(&path).map_err(io_error)?;
-        Ok((Self(path), file))
-    }
-}
-
-impl Drop for PendingFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct PendingSync {
     request_id: String,
@@ -245,7 +228,7 @@ impl Publication {
         let lock_path = state.join("ai_canvas_export_v4.lock");
         is_regular_file(&lock_path)?;
         let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).map_err(io_error)?;
-        lock.lock().map_err(io_error)?;
+        lock.try_lock().map_err(|_| AppError::io("导出锁被占用或不可用，请稍后重试"))?;
 
         let mut identity = Sha256::new();
         identity.update(project.as_os_str().as_encoded_bytes());
@@ -287,7 +270,7 @@ impl Publication {
                 let lineage = candidate.exchange["lineageId"].as_str().ok_or_else(archive_error)?;
                 if extends_latest && super::sync_delivery::has_request(data_dir, &candidate.request_id, lineage, &candidate.sha256)? {
                     let recovered = stage_json(&journal, &candidate.exchange)?;
-                    fs::rename(&recovered.0, &journal).map_err(io_error)?;
+                    recovered.replace(&journal)?;
                     previous = Some(candidate.exchange);
                 }
                 let _ = fs::remove_file(&pending_sync);
@@ -316,8 +299,8 @@ impl Publication {
         let journal = stage_json(&self.journal, exchange)?;
         is_regular_file(&self.pending_journal)?;
         // 留下候选记录以跨进程恢复，只有与实存的已发布归档相同才可接续。
-        fs::rename(&journal.0, &self.pending_journal).map_err(io_error)?;
-        fs::rename(&archive.0, &self.export_path).map_err(io_error)?;
+        journal.replace(&self.pending_journal)?;
+        archive.replace(&self.export_path)?;
         fs::rename(&self.pending_journal, &self.journal).map_err(|error| {
             AppError::io(format!("项目包已发布，版本记录保存失败；请保留该包并重试导出：{error}"))
         })
@@ -327,7 +310,7 @@ impl Publication {
         // 记录已经验证的本地手动包，直到它被替换。正常历史裁剪不能阻塞新的发送。
         if let Some((path, digest)) = &self.remember_manual {
             let staged = stage_json(path, digest)?;
-            fs::rename(&staged.0, path).map_err(io_error)?;
+            staged.replace(path)?;
         }
         let journal = stage_json(&self.journal, exchange)?;
         let recovery = stage_json(&self.pending_sync, &PendingSync {
@@ -336,13 +319,13 @@ impl Publication {
             exchange: exchange.clone(),
         })?;
         is_regular_file(&self.pending_sync)?;
-        fs::rename(&recovery.0, &self.pending_sync).map_err(io_error)?;
+        recovery.replace(&self.pending_sync)?;
         if let Err(error) = publish() {
             let _ = fs::remove_file(&self.pending_sync);
             return Err(error);
         }
         // 请求已可见；若版本记录暂时无法替换，下次打开项目时凭实际请求恢复。
-        if fs::rename(&journal.0, &self.journal).is_ok() { let _ = fs::remove_file(&self.pending_sync); }
+        if journal.replace(&self.journal).is_ok() { let _ = fs::remove_file(&self.pending_sync); }
         Ok(())
     }
 }

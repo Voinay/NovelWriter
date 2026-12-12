@@ -206,6 +206,7 @@ pub fn compute_project_sync_status(
     let mut all_text = String::new();
     let mut chapter_hashes = Vec::new();
     for &n in &all_chapters {
+        if crate::file_job::checkpoint(0, 1).is_err() { return ProjectSyncStatus::default(); }
         let txt = fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{n:03}.md"))).unwrap_or_default();
         chapter_hashes.push((n, chapter_text_hash(&txt)));
         all_text.push_str(&txt);
@@ -228,6 +229,7 @@ pub fn compute_project_sync_status(
 
     let mut stale_audiobook_chapters = Vec::new();
     for (n, cur_hash) in &chapter_hashes {
+        if crate::file_job::checkpoint(0, 1).is_err() { return ProjectSyncStatus::default(); }
         let script_path = proj_dir.join("audiobooks").join(format!("ch_{n:03}")).join("script.json");
         if let Some(sc) = read_json_opt(&script_path) {
             let saved_hash = sc.get("sourceChapterHash").and_then(Value::as_str).unwrap_or("").trim();

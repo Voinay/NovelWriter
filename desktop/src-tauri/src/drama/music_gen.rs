@@ -309,7 +309,7 @@ pub fn read_project_music_data_url(workspace_root: &Path, slug: &str, file_name:
     }
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
     let path = proj_dir.join("drama").join("music").join(file_name);
-    let bytes = fs::read(&path).map_err(|_| AppError::not_found("找不到该音乐文件"))?;
+    let bytes = crate::file_job::read_audio(&path).map_err(|_| AppError::not_found("找不到该音乐文件"))?;
     let ext = detect_audio_ext(&bytes);
     Ok(format!("data:{};base64,{}", audio_mime(ext), base64::engine::general_purpose::STANDARD.encode(&bytes)))
 }
@@ -320,13 +320,12 @@ pub fn promote_project_music_to_bgm(workspace_root: &Path, slug: &str, file_name
         return Err(AppError::invalid("非法的音频文件名"));
     }
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
-    let bytes = fs::read(proj_dir.join("drama").join("music").join(file_name))
-        .map_err(|_| AppError::not_found("找不到该音乐文件"))?;
+    let source = proj_dir.join("drama").join("music").join(file_name);
     let bgm_dir = resolve_audio_creds(workspace_root).bgm_library_dir;
     fs::create_dir_all(&bgm_dir).map_err(|e| AppError::io(e.to_string()))?;
     let safe_mood = sanitize_track_stem(if mood_tag.trim().is_empty() { "drama" } else { mood_tag });
     let dest_name = format!("{safe_mood}_{slug}_{file_name}");
     let dest_path = bgm_dir.join(&dest_name);
-    fs::write(&dest_path, &bytes).map_err(|e| AppError::io(e.to_string()))?;
+    crate::files::audio_output::promote(&proj_dir, &source, &bgm_dir, &dest_name)?;
     Ok(dest_path.to_string_lossy().into_owned())
 }

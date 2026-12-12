@@ -1,6 +1,7 @@
 //! 文件导出与归档子系统入口 —— 分离「标准通用交付导出」与「AI-Canvas 原生深度归档专区」。
 
 pub mod archive_assets;
+pub mod archive_media;
 pub mod archive_assets_ext;
 pub mod archive_audiobook;
 pub mod archive_nodes;
@@ -16,3 +17,6 @@ pub mod archive_video_refs;
 pub mod general_export;
 pub mod project_archive;
 pub mod story_graph;
+
+mod verified_output;
+pub(crate) mod audio_output;

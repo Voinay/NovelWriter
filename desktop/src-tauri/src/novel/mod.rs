@@ -6,6 +6,7 @@ pub mod bible_editor;
 pub mod bible_v31;
 pub mod blueprint_audit;
 pub mod chapter_index;
+mod chapter_stats;
 pub mod chapter_polish;
 pub mod continuity_flash;
 pub mod detail;

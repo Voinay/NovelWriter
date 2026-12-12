@@ -273,6 +273,7 @@ fn archive_digest(mut archive: File) -> AppResult<(u64, String)> {
     loop {
         let count = reader.read(&mut buffer).map_err(|_| mailbox_error())?;
         if count == 0 { break; }
+        crate::file_job::checkpoint(count, 0).map_err(AppError::io)?;
         hash.update(&buffer[..count]);
         copied += count as u64;
     }
@@ -313,6 +314,7 @@ pub fn start(
         sha256,
         bytes,
     };
+    crate::file_job::commit().map_err(AppError::io)?;
     publication.publish_sync(&request.request_id, &request.sha256, &package.exchange, || {
         let unchanged = find_target(&root.path, lineage_id)?.is_some_and(|bound| bound.project_id == project_id);
         if !unchanged {

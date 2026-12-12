@@ -103,7 +103,7 @@ pub fn upload_local_reference_audio(
                     .collect();
                 let target_name = format!("{safe_id}_ref.{ext}");
                 let target_path = voices_dir.join(&target_name);
-                fs::write(&target_path, &bytes).map_err(|e| AppError::io(e.to_string()))?;
+                crate::files::audio_output::save(&target_path, &bytes)?;
                 saved_rel = format!("drama/voices/{target_name}");
                 item["local_reference_audio"] = json!({
                     "file_name": file_name,

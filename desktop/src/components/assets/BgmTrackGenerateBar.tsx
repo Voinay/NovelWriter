@@ -2,7 +2,7 @@
  * BgmTrackGenerateBar.tsx —— 单首 BGM / 主题曲的「按模型预览适配词 → 一键生成 → 试听 → 入库 ⑤ BGM 库」控件。
  */
 
-import React, { useState } from "react";
+import React, { useLayoutEffect, useState } from "react";
 
 import { Eye, FolderPlus, Loader2, Play, Sparkles } from "lucide-react";
 
@@ -12,6 +12,7 @@ import {
   promoteProjectMusicToBgm,
   readProjectMusicAudio,
 } from "../../services/musicService";
+import { useLatestRead } from "../../lib/useLatestRead";
 import { useStudioStore } from "../../store/useStudioStore";
 
 import type { CompiledMusicPrompt, GeneratedMusicTrack, MusicPromptIntent } from "../../types/music";
@@ -50,6 +51,11 @@ export const BgmTrackGenerateBar: React.FC<BgmTrackGenerateBarProps> = ({
   const [lyricsDraft, setLyricsDraft] = useState("");
   const [audioUrl, setAudioUrl] = useState<string | null>(existingTrack?.audioDataUrl ?? null);
 
+  const beginGeneration = useLatestRead(JSON.stringify([slug, trackId]));
+  const beginRead = useLatestRead(JSON.stringify([slug, trackId, existingTrack?.fileName]));
+  useLayoutEffect(() => setAudioUrl(existingTrack?.audioDataUrl ?? null),
+    [slug, trackId, existingTrack?.fileName, existingTrack?.audioDataUrl]);
+
   const handleTogglePreview = async () => {
     if (previewOpen) {
       setPreviewOpen(false);
@@ -75,6 +81,7 @@ export const BgmTrackGenerateBar: React.FC<BgmTrackGenerateBarProps> = ({
       pushToast("info", "请先在上方选择（或在设置中配置）一个云端或本地音乐引擎");
       return;
     }
+    const current = beginGeneration();
     setGenerating(true);
     try {
       const { data } = await generateProjectMusic({
@@ -87,6 +94,8 @@ export const BgmTrackGenerateBar: React.FC<BgmTrackGenerateBarProps> = ({
         styleOverride: previewOpen && styleDraft.trim() ? styleDraft : null,
         lyricsOverride: previewOpen ? lyricsDraft : null,
       });
+      if (!current()) return;
+      beginRead();
       if (data.audioDataUrl) setAudioUrl(data.audioDataUrl);
       onGenerated(data);
       pushToast("success", `「${intent.title}」已生成并保存至 ${data.relPath}`);
@@ -99,10 +108,12 @@ export const BgmTrackGenerateBar: React.FC<BgmTrackGenerateBarProps> = ({
 
   const handleLoadExisting = async () => {
     if (!existingTrack) return;
+    const current = beginRead();
     try {
       const { data } = await readProjectMusicAudio(slug, existingTrack.fileName);
-      setAudioUrl(data);
+      if (current()) setAudioUrl(data);
     } catch (err) {
+      if (!current()) return;
       pushToast("error", err instanceof Error ? err.message : String(err));
     }
   };

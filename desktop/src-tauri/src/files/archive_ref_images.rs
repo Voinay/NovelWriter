@@ -6,10 +6,9 @@
 //! 2. `00 · 全剧资产定妆与音色总览` 画布对应基础定妆节点（免重复生图、保证全剧一致）。
 
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use super::archive_media::Candidate;
+use crate::response::{AppError, AppResult};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::Read;
 use std::path::Path;
 
 use crate::files::archive_assets::PackedMediaBlob;
@@ -27,17 +26,13 @@ pub fn media_kind_for_path(rel_path: &str) -> &'static str {
 }
 
 /// 扫描项目目录 `drama/reference_images/` 下按资产 ID 命名的参考定妆图。
-pub fn load_project_reference_images(proj_dir: &Path) -> HashMap<String, (String, Vec<u8>)> {
+pub(super) fn load_project_reference_images(proj_dir: &Path) -> AppResult<HashMap<String, (String, Candidate)>> {
     let mut out = HashMap::new();
     let dir = proj_dir.join("drama").join("reference_images");
-    let Ok(entries) = fs::read_dir(&dir) else { return out; };
-    let Ok(canon_dir) = dir.canonicalize() else { return out; };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(canon) = path.canonicalize() else { continue };
-        if !canon.starts_with(&canon_dir) || !canon.is_file() {
-            continue;
-        }
+    let Some(entries) = super::archive_media::entries(proj_dir, &dir)? else { return Ok(out) };
+    for entry in entries {
+        let path = entry.map_err(|e| AppError::io(e.to_string()))?.path();
+        let Some(canon) = super::archive_media::inside(&dir, &path)? else { continue };
         let Some(ext) = canon.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()) else {
             continue;
         };
@@ -47,27 +42,21 @@ pub fn load_project_reference_images(proj_dir: &Path) -> HashMap<String, (String
         let Some(stem) = canon.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()) else {
             continue;
         };
-        let mut bytes = Vec::new();
-        let Ok(file) = File::open(&canon) else { continue };
-        if file.take(MAX_IMAGE_BYTES as u64 + 1).read_to_end(&mut bytes).is_err() {
-            continue;
-        }
-        if !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES {
-            out.entry(stem.to_string()).or_insert((ext, bytes));
+        if let Some(candidate) = Candidate::inspect(proj_dir, &canon, MAX_IMAGE_BYTES as u64)? {
+            out.entry(stem.to_string()).or_insert((ext, candidate));
         }
     }
-    out
+    Ok(out)
 }
 
 /// 将磁盘已锁定的场景状态变体图（`<sid>__state-XX.png`）与角色换装图（`<cid>__outfit-XX.png`）注册为正式资产卡，供 AI-Canvas `@drama` 直接引用。
-pub fn append_locked_variant_cards(
-    proj_dir: &Path,
+pub(super) fn append_locked_variant_cards(
+    ref_images: &HashMap<String, (String, Candidate)>,
     styled_assets: &Value,
     chars_out: &mut Vec<Value>,
     scenes_out: &mut Vec<Value>,
     ts: u64,
 ) {
-    let ref_images = load_project_reference_images(proj_dir);
     if ref_images.is_empty() {
         return;
     }
@@ -117,22 +106,18 @@ pub fn append_locked_variant_cards(
 }
 
 /// 将本地定妆参考图绑定到 `characters` / `scenes` / `props` 资产卡，并登记归档媒体块。
-pub fn bind_reference_images_to_assets(
-    proj_dir: &Path,
+pub(super) fn bind_reference_images_to_assets(
+    ref_images: &HashMap<String, (String, Candidate)>,
     chars: &mut [Value],
     scenes: &mut [Value],
     props: &mut [Value],
     media_blobs: &mut Vec<PackedMediaBlob>,
     ts: u64,
-) {
-    let ref_images = load_project_reference_images(proj_dir);
-    if ref_images.is_empty() {
-        return;
-    }
+) -> AppResult<()> {
     for (is_character, list) in [(true, chars), (false, scenes), (false, props)] {
         for card in list.iter_mut() {
             let Some(aid) = card.get("id").and_then(Value::as_str).map(String::from) else { continue };
-            let Some((ext, bytes)) = ref_images.get(&aid) else { continue };
+            let Some((ext, image)) = ref_images.get(&aid) else { continue };
             let mid = format!("media-img-{aid}");
             let rel_media_path = format!("media/{mid}.{ext}");
             let ref_id = format!("refimg-{aid}-primary");
@@ -166,20 +151,20 @@ pub fn bind_reference_images_to_assets(
                 media_id: mid,
                 rel_media_path: rel_media_path.clone(),
                 archive_rel: format!("assets/{rel_media_path}"),
-                sha256: format!("{:x}", Sha256::digest(bytes)),
-                bytes: bytes.clone(),
+                source: image.plan()?,
             });
         }
     }
+    Ok(())
 }
 
 /// 将 `DramaAssetLibrary` 中的 `referenceImages[*].imageUrl` 转换为 v4 快照使用的 `relativePath`。
-pub fn rewrite_ref_images_for_v4(clean_lib: &mut Value, media_blobs: &[PackedMediaBlob]) {
+pub fn rewrite_ref_images_for_v4(clean_lib: &mut Value, media_blobs: &HashMap<&str, &PackedMediaBlob>) {
     for collection in ["characters", "scenes", "props"] {
         let Some(items) = clean_lib.get_mut(collection).and_then(Value::as_array_mut) else { continue };
         for item in items {
             let aid = item.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-            let media = media_blobs.iter().find(|blob| blob.media_id == format!("media-img-{aid}"));
+            let media = media_blobs.get(format!("media-img-{aid}").as_str());
             if let Some((media, img)) = media.zip(item.pointer_mut("/referenceImages/0").and_then(Value::as_object_mut)) {
                 img.remove("imageUrl");
                 img.insert("relativePath".into(), json!(media.rel_media_path));

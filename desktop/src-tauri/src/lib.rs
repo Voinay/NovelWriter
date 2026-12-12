@@ -6,6 +6,9 @@
 
 pub mod audiobook;
 pub mod commands;
+mod display_cache;
+mod file_job;
+pub mod storage_probe;
 pub mod drama;
 pub mod files;
 pub mod novel;
@@ -13,17 +16,14 @@ pub mod response;
 pub mod security;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use tokio::sync::Notify;
+use std::sync::Mutex;
 
 use security::config::discover_workspace_root;
 
 /// 桌面宿主共享工作区状态。
 pub struct StudioAppState {
     pub workspace_root: Mutex<PathBuf>,
-    pub audiobook_cancel: Arc<AtomicBool>,
-    pub audiobook_cancel_notify: Arc<Notify>,
+    pub(crate) audio: audiobook::render_job::Slot,
 }
 
 impl StudioAppState {
@@ -34,18 +34,7 @@ impl StudioAppState {
             .unwrap_or_else(|_| discover_workspace_root())
     }
 
-    pub fn reset_audiobook_cancel(&self) -> (Arc<AtomicBool>, Arc<Notify>) {
-        self.audiobook_cancel.store(false, Ordering::SeqCst);
-        (
-            Arc::clone(&self.audiobook_cancel),
-            Arc::clone(&self.audiobook_cancel_notify),
-        )
-    }
 
-    pub fn trigger_audiobook_cancel(&self) {
-        self.audiobook_cancel.store(true, Ordering::SeqCst);
-        self.audiobook_cancel_notify.notify_waiters();
-    }
 }
 
 /// 启动 Tauri 2 主应用实例。
@@ -53,12 +42,13 @@ impl StudioAppState {
 pub fn run() {
     let workspace_root = discover_workspace_root();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("nwaudio", audiobook::playback::handle)
         .manage(StudioAppState {
             workspace_root: Mutex::new(workspace_root),
-            audiobook_cancel: Arc::new(AtomicBool::new(false)),
-            audiobook_cancel_notify: Arc::new(Notify::new()),
+            audio: Default::default(),
         })
         .invoke_handler(tauri::generate_handler![
+            file_job::control::control_file_job,
             commands::novel_cmds::get_studio_settings,
             commands::novel_cmds::save_studio_settings_cmd,
             commands::novel_cmds::fetch_provider_models_cmd,

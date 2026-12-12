@@ -5,6 +5,8 @@
 
 use serde_json::{json, Value};
 use std::fs;
+use super::archive_media::MediaSource;
+use crate::response::{AppError, AppResult};
 use std::path::Path;
 
 use crate::files::archive_nodes::AiCanvasExportOptions;
@@ -16,15 +18,16 @@ pub struct AudiobookExportChapter {
     pub mood: String,
     pub script: Value,
     pub audio_rel_path: Option<String>,
-    pub audio_bytes: Option<Vec<u8>>,
+    pub audio_source: Option<MediaSource>,
 }
 
 /// 扫描项目 `audiobooks/ch_XXX/` 目录，读取已编译的有声剧本与成品 `.mp3`（单文件 <= 24 MiB）。
-pub fn load_project_audiobook_chapters(proj_dir: &Path) -> Vec<AudiobookExportChapter> {
+pub fn load_project_audiobook_chapters(proj_dir: &Path) -> AppResult<Vec<AudiobookExportChapter>> {
     let ab_root = proj_dir.join("audiobooks");
-    let Ok(entries) = fs::read_dir(&ab_root) else { return Vec::new() };
+    let Some(entries) = super::archive_media::entries(proj_dir, &ab_root)? else { return Ok(Vec::new()) };
     let mut dirs = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|e| AppError::io(e.to_string()))?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if path.is_dir() && name.starts_with("ch_") {
@@ -37,7 +40,8 @@ pub fn load_project_audiobook_chapters(proj_dir: &Path) -> Vec<AudiobookExportCh
 
     let mut out = Vec::new();
     for (num, dir) in dirs {
-        let Ok(raw) = fs::read_to_string(dir.join("script.json")) else { continue };
+        let Some(path) = super::archive_media::inside(proj_dir, &dir.join("script.json"))? else { continue };
+        let Ok(raw) = fs::read_to_string(path) else { continue };
         let Ok(script) = serde_json::from_str::<Value>(&raw) else { continue };
         let lines = script.get("lines").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
         if lines == 0 { continue; }
@@ -52,23 +56,19 @@ pub fn load_project_audiobook_chapters(proj_dir: &Path) -> Vec<AudiobookExportCh
             dir.join(format!("ch_{num:03}_fish.mp3")),
         ];
         let mut audio_rel = None;
-        let mut audio_bytes = None;
+        let mut audio_source = None;
         for cand in candidates {
-            if cand.is_file() {
-                if let Ok(bytes) = fs::read(&cand) {
-                    if !bytes.is_empty() && bytes.len() <= 24 * 1024 * 1024 {
-                        audio_rel = Some(format!("audiobooks/ch_{num:03}.mp3"));
-                        audio_bytes = Some(bytes);
-                        break;
-                    }
-                }
+            if let Some(source) = MediaSource::plan(proj_dir, &cand, 24 * 1024 * 1024)? {
+                audio_rel = Some(format!("audiobooks/ch_{num:03}.mp3"));
+                audio_source = Some(source);
+                break;
             }
         }
         out.push(AudiobookExportChapter {
-            chapter_num: num, title, mood, script, audio_rel_path: audio_rel, audio_bytes,
+            chapter_num: num, title, mood, script, audio_rel_path: audio_rel, audio_source,
         });
     }
-    out
+    Ok(out)
 }
 
 /// 将单章有声书组装为 AI-Canvas「带图有声读物」画布（共享同一角色/场景/音色 ID，支持一键生成章节插画）。

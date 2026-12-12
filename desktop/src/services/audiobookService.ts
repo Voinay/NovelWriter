@@ -2,6 +2,7 @@
  * audiobookService.ts —— 有声读物工坊 RPC 客户端封装（100% 映射 `IpcResponse<T>`）。
  */
 
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { callIpc } from "./ipcService";
 
 import type {
@@ -94,8 +95,18 @@ export function cancelAudiobookTask() {
   return callIpc<boolean>("cancel_audiobook_cmd");
 }
 
-export function readAudiobookAudioUri(slug: string, audioPath: string) {
-  return callIpc<string>("read_audiobook_audio_cmd", { slug, audioPath });
+export async function readAudiobookAudioUri(slug: string, audioPath: string) {
+  const ticket = crypto.randomUUID().replaceAll("-", "");
+  const { data } = await callIpc<string>("read_audiobook_audio_cmd", { slug, audioPath, ticket });
+  const release = () => {
+    void callIpc<string>("read_audiobook_audio_cmd", { slug, audioPath: "", ticket, close: true }).catch(() => undefined);
+  };
+  if (data === ticket) {
+    try { return { data: convertFileSrc(ticket, "nwaudio"), release }; }
+    catch (error) { release(); throw error; }
+  }
+  if (data.startsWith("data:audio/mpeg;base64,") && data.length < 6 * 1024 * 1024) return { data, release: () => undefined };
+  throw new Error("无法打开分段试听，请更新桌面应用");
 }
 
 export function readAudiobookLineAudio(params: {

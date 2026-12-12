@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use super::render_job::CheckedCommand;
 use std::time::Duration;
 
 use crate::audiobook::catalog::{find_media_binary, load_presets};
@@ -63,7 +64,7 @@ impl BlindQaResult {
 fn read_qa_audio_bytes(mp3_path: &Path) -> Option<Vec<u8>> {
     let meta_len = fs::metadata(mp3_path).ok()?.len();
     if meta_len <= 4 * 1024 * 1024 {
-        return fs::read(mp3_path).ok();
+        return super::stream::small(mp3_path,4*1024*1024).ok();
     }
     if let Some(ffmpeg) = find_media_binary("ffmpeg") {
         let tmp = mp3_path.with_extension("qa64k.mp3");
@@ -72,11 +73,11 @@ fn read_qa_audio_bytes(mp3_path: &Path) -> Option<Vec<u8>> {
             .arg(mp3_path)
             .args(["-ac", "1", "-ar", "24000", "-b:a", "64k"])
             .arg(&tmp)
-            .output()
+            .checked_output()
             .map(|o| o.status.success())
             .unwrap_or(false);
         if ok {
-            let bytes = fs::read(&tmp).ok();
+            let bytes = super::stream::small(&tmp,8*1024*1024).ok();
             let _ = fs::remove_file(&tmp);
             if let Some(b) = bytes.filter(|v| v.len() > 1000) {
                 return Some(b);
@@ -84,7 +85,7 @@ fn read_qa_audio_bytes(mp3_path: &Path) -> Option<Vec<u8>> {
         }
         let _ = fs::remove_file(&tmp);
     }
-    fs::read(mp3_path).ok()
+    None
 }
 
 fn is_retryable_status(code: u16) -> bool {

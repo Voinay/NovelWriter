@@ -3,6 +3,7 @@
 //! 生成 `manifest.json`、`project.json`、`episodes.json`、`canvases.json`、`contents.json`、`exchange.json`，
 //! 自动清理悬空 `@drama{...}` / `@{...}` 引用与本机时间戳字段，确保一键直接作为新结构项目导入。
 
+use super::archive_media::{MediaSource, Payload};
 use regex::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -37,10 +38,10 @@ pub struct V4ArchiveEntry {
     pub bytes: Vec<u8>,
 }
 
-/// 组装完成的 v4 归档全套内存载荷（JSON 条目 + `assets/` 物理文件）。
+/// 组装完成的 v4 归档写入计划（内存文本和外部媒体）。
 pub struct BuiltV4Package {
     pub json_entries: Vec<V4ArchiveEntry>,
-    pub asset_files: Vec<(String, Vec<u8>)>,
+    pub asset_files: Vec<(String, Payload)>,
     pub episode_count: usize,
     pub exchange: Value,
 }
@@ -68,7 +69,7 @@ pub(super) fn build_v4_project_package(
     styled: &Value,
     drama_pack: &Value,
     music_pack: Option<&Value>,
-    generated_music_files: &[(String, String, Vec<u8>)],
+    generated_music_files: &[(String, String, MediaSource)],
     audiobook_chapters: &[AudiobookExportChapter],
     built_assets: &BuiltDramaAssets,
     opts: &AiCanvasExportOptions,
@@ -81,11 +82,12 @@ pub(super) fn build_v4_project_package(
 
     let empty_voices = HashMap::new();
     let mut clean_lib = sanitize_for_v4(&built_assets.drama_library, &HashSet::new(), &empty_voices, &drama_re);
+    let by_id: HashMap<_, _> = built_assets.media_blobs.iter().rev().map(|m| (m.media_id.as_str(), m)).collect();
     // `drama_library.characters[*].voiceClips` 在 v4 快照内通过 `relativePath` 关联文件
     if let Some(chars) = clean_lib.get_mut("characters").and_then(Value::as_array_mut) {
         for ch in chars {
             let cid = ch.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-            let media = built_assets.media_blobs.iter().find(|blob| blob.media_id == format!("media-voice-{cid}"));
+            let media = by_id.get(format!("media-voice-{cid}").as_str());
             if let Some((media, clip)) = media.zip(ch.pointer_mut("/voiceClips/0").and_then(Value::as_object_mut)) {
                 clip.remove("audioUrl");
                 clip.insert("relativePath".into(), json!(media.rel_media_path));
@@ -93,18 +95,18 @@ pub(super) fn build_v4_project_package(
             }
         }
     }
-    rewrite_ref_images_for_v4(&mut clean_lib, &built_assets.media_blobs);
+    rewrite_ref_images_for_v4(&mut clean_lib, &by_id);
     context.stabilize_asset_times(&mut clean_lib);
     let valid_assets = collect_valid_asset_ids(&clean_lib);
     let valid_voices = collect_valid_voice_clips(&clean_lib);
 
-    let mut asset_files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut asset_files: Vec<(String, Payload)> = Vec::new();
     let mut v4_files: Vec<V4FileEntry> = Vec::new();
     let mut media_by_id: HashMap<String, Value> = HashMap::new();
 
     let previous_file_ids = context.previous_file_ids();
-    let mut register_file = |rel_path: &str, bytes: Vec<u8>, ext: &str, kind: &str| {
-        let sha = format!("{:x}", Sha256::digest(&bytes));
+    let mut register_file = |rel_path: &str, bytes: Payload, ext: &str, kind: &str| {
+        let sha = bytes.sha256();
         let media_id = format!("{sha}_{ext}");
         if let Entry::Vacant(media) = media_by_id.entry(media_id.clone()) {
             media.insert(json!({"id": media_id, "kind": kind, "extension": ext, "bytes": bytes.len(), "sha256": sha}));
@@ -119,16 +121,16 @@ pub(super) fn build_v4_project_package(
         });
     };
 
-    register_file("manuscripts/原文.txt", original_work.as_bytes().to_vec(), "txt", "file");
+    register_file("manuscripts/原文.txt", Payload::Text(original_work.as_bytes().to_vec()), "txt", "file");
     for m in &built_assets.media_blobs {
         let ext = m.rel_media_path.rsplit('.').next().unwrap_or("mp3").to_lowercase();
-        register_file(&m.rel_media_path, m.bytes.clone(), &ext, media_kind_for_path(&m.rel_media_path));
+        register_file(&m.rel_media_path, Payload::Media(m.source.clone()), &ext, media_kind_for_path(&m.rel_media_path));
     }
 
     let mut music_rel_files: Vec<(String, String)> = Vec::new();
     for (fname, rel_path, bytes) in generated_music_files {
         let ext = fname.rsplit('.').next().unwrap_or("mp3").to_ascii_lowercase();
-        register_file(rel_path, bytes.clone(), &ext, "audio");
+        register_file(rel_path, Payload::Media(bytes.clone()), &ext, "audio");
         music_rel_files.push((fname.clone(), rel_path.clone()));
     }
 
@@ -148,7 +150,7 @@ pub(super) fn build_v4_project_package(
         let setup_canvas_id = "canvas-setup-000".to_string();
         let setup_fname = "SETUP_ASSETS.txt";
         let rel_setup = format!("manuscripts/{setup_fname}");
-        register_file(&rel_setup, format!("{setup_text}\n").into_bytes(), "txt", "file");
+        register_file(&rel_setup, Payload::Text(format!("{setup_text}\n").into_bytes()), "txt", "file");
         let (mut setup_roster, setup_creative) = build_episode_roster_and_creative(
             1, "全剧资产定妆与音色总览", "人物/换装 · 场景四视图/反打/变化 · 道具/变化 · 角色音色总览", &setup_text, 60, &clean_lib, context.content_time, None,
         );
@@ -195,7 +197,7 @@ pub(super) fn build_v4_project_package(
         let rel_script = format!("manuscripts/{ep_fname}");
         let file_bytes = format!("{script}\n").into_bytes();
         let ep_digest = sha256_hex(&format!("{script}\n"));
-        register_file(&rel_script, file_bytes, "txt", "file");
+        register_file(&rel_script, Payload::Text(file_bytes), "txt", "file");
         combined_scripts.push(script.clone());
 
         let ep_explicit_ids = collect_episode_explicit_asset_ids(ep, &drama_re);
@@ -257,8 +259,8 @@ pub(super) fn build_v4_project_package(
 
     // 方案 A：附带「带图有声读物」画布（共享完全一致的角色、场景与声纹资产，并内嵌成品 MP3）
     for (ab_idx, ab) in audiobook_chapters.iter().enumerate() {
-        if let (Some(rel), Some(bytes)) = (ab.audio_rel_path.as_deref(), ab.audio_bytes.as_ref()) {
-            register_file(rel, bytes.clone(), "mp3", "audio");
+        if let (Some(rel), Some(bytes)) = (ab.audio_rel_path.as_deref(), ab.audio_source.as_ref()) {
+            register_file(rel, Payload::Media(bytes.clone()), "mp3", "audio");
         }
         let ep_id = format!("ep-ab-{:03}", ab.chapter_num);
         let canvas_id = format!("canvas-ep-ab-{:03}", ab.chapter_num);
@@ -267,7 +269,7 @@ pub(super) fn build_v4_project_package(
         let (ab_nodes, ab_edges, ab_text) = build_illustrated_audiobook_canvas(ab, &clean_lib, &ep_id, opts);
         let ab_fname = format!("AB_CH{:03}.txt", ab.chapter_num);
         let rel_script = format!("manuscripts/{ab_fname}");
-        register_file(&rel_script, format!("{ab_text}\n").into_bytes(), "txt", "file");
+        register_file(&rel_script, Payload::Text(format!("{ab_text}\n").into_bytes()), "txt", "file");
         let (mut raw_roster, creative) = build_episode_roster_and_creative(
             display_no, &ab.title, "带图有声读物章节（与短剧共享角色/场景/音色）", &ab_text, 180, &clean_lib, context.content_time, None,
         );

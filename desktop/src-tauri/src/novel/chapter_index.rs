@@ -102,20 +102,18 @@ pub fn collect_chapter_synopses(proj_dir: &Path, bible: &Value) -> HashMap<u32, 
     map
 }
 
-fn fallback_synopsis_from_text(text: &str) -> (String, String) {
-    let lines: Vec<&str> = text
+pub(super) fn fallback_synopsis_from_text(text: &str) -> (String, String) {
+    let mut lines = text
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .collect();
-    if lines.is_empty() {
+        .filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let Some(first) = lines.next() else {
         return ("暂无剧情简要".into(), String::new());
-    }
-    let opening: String = lines[0].chars().take(88).collect();
+    };
+    let opening: String = first.chars().take(88).collect();
     let ending: String = lines
-        .last()
-        .copied()
-        .filter(|last| lines.len() > 1 && *last != lines[0])
+        .next_back()
+        .filter(|last| *last != first)
         .map(|s| s.chars().take(72).collect())
         .unwrap_or_default();
     (opening, ending)
@@ -123,32 +121,39 @@ fn fallback_synopsis_from_text(text: &str) -> (String, String) {
 
 /// 构建全书轻量章节目录索引（支持 1000+ 章极速读取，兼容中/外文体量计数）。
 pub fn build_chapter_index(proj_dir: &Path, bible: &Value) -> Vec<ChapterIndexItem> {
+    let nums = list_chapter_numbers(proj_dir);
+    make_index(proj_dir, bible, nums.into_iter().map(|n| (n, None::<&str>)))
+}
+
+/// 通用导出复用重建时已验证的同一批正文，避免在目录与分章之间再读磁盘。
+pub(crate) fn chapter_index_from_text<T: AsRef<str>>(
+    proj_dir: &Path, bible: &Value, chapters: impl ExactSizeIterator<Item = (u32, T)>,
+) -> Vec<ChapterIndexItem> {
+    make_index(proj_dir, bible, chapters.map(|(n, text)| (n, Some(text))))
+}
+
+fn make_index<T: AsRef<str>>(
+    proj_dir: &Path, bible: &Value, chapters: impl ExactSizeIterator<Item = (u32, Option<T>)>,
+) -> Vec<ChapterIndexItem> {
+    use super::chapter_stats::{display, summarize, Analysis};
     let profile = load_creation_profile(proj_dir, bible);
     let word_mode = is_word_counted_language(&profile.content_language);
-    let nums = list_chapter_numbers(proj_dir);
     let titles = collect_chapter_titles(proj_dir);
     let syn_map = collect_chapter_synopses(proj_dir, bible);
-    let mut index = Vec::with_capacity(nums.len());
+    let mut index = Vec::with_capacity(chapters.len());
 
-    for n in nums {
-        let ch_path = proj_dir.join("chapters").join(format!("ch_{n:03}.md"));
-        let text = fs::read_to_string(&ch_path).unwrap_or_default();
-        let char_count = if word_mode {
-            text.split_whitespace().count()
-        } else {
-            text.chars().filter(|c| !c.is_whitespace()).count()
-        };
+    let analysis = Analysis::new(bible, &profile.content_language);
+    for (n, text) in chapters {
         let eval_clean = read_json_opt(&proj_dir.join("chapters").join(format!("ch_{n:03}_eval.json")))
-            .and_then(|ev| ev.pointer("/readability/allClean").and_then(Value::as_bool))
-            .unwrap_or_else(|| {
-                scan_readability_for_lang(&text, bible, n == 1, &profile.content_language).all_clean
-            });
-
-        let (synopsis, hook_note) = syn_map
-            .get(&n)
-            .cloned()
-            .unwrap_or_else(|| fallback_synopsis_from_text(&text));
-
+            .and_then(|ev| ev.pointer("/readability/allClean").and_then(Value::as_bool));
+        let check = eval_clean.is_none().then_some(&analysis);
+        let stats = match text {
+            Some(raw) => summarize(raw.as_ref(), word_mode, check.map(|a| (a, n == 1))),
+            None => display(proj_dir, n, word_mode, check),
+        };
+        let char_count = stats.count;
+        let eval_clean = eval_clean.or(stats.clean).expect("evaluation or fresh analysis");
+        let (synopsis, hook_note) = syn_map.get(&n).cloned().unwrap_or(stats.fallback);
         index.push(ChapterIndexItem {
             chapter_num: n,
             title: titles.get(&n).cloned().unwrap_or_else(|| format!("第{n}章")),

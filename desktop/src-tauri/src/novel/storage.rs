@@ -13,6 +13,16 @@ use crate::novel::detail::{build_overview, ProjectOverview};
 use crate::response::{AppError, AppResult};
 use crate::security::path_policy::{resolve_project_dir, validate_project_slug};
 
+#[path = "text_publication.rs"]
+mod text_publication;
+#[path = "manuscript.rs"]
+mod manuscript;
+pub(crate) use manuscript::manuscript_for_export;
+
+#[cfg(test)]
+#[path = "storage_tests.rs"]
+mod tests;
+
 /// 生成 UTC ISO-8601 时间戳字符串。
 pub fn utc_now_iso() -> String {
     Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
@@ -20,25 +30,19 @@ pub fn utc_now_iso() -> String {
 
 /// 原子写入 UTF-8 文本文件。
 pub fn atomic_write_text(path: &Path, content: &str) -> AppResult<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(format!("创建目录失败: {e}")))?;
-    }
-    let file_name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| AppError::invalid("无效的目标文件名"))?;
-    let tmp = path.with_file_name(format!(".{file_name}.tmp"));
-    fs::write(&tmp, content.as_bytes()).map_err(|e| AppError::io(format!("写入暂存文件失败: {e}")))?;
-    fs::rename(&tmp, path).map_err(|e| AppError::io(format!("原子替换文件失败: {e}")))?;
-    Ok(())
+    text_publication::StagedText::prepare(path, content)?.publish()
+}
+
+fn json_text(value: &Value) -> AppResult<String> {
+    let mut text = serde_json::to_string_pretty(value)
+        .map_err(|e| AppError::io(format!("JSON 序列化失败: {e}")))?;
+    text.push('\n');
+    Ok(text)
 }
 
 /// 原子写入格式化 JSON 文件（末尾保留换行符）。
 pub fn atomic_write_json(path: &Path, value: &Value) -> AppResult<()> {
-    let mut text = serde_json::to_string_pretty(value)
-        .map_err(|e| AppError::io(format!("JSON 序列化失败: {e}")))?;
-    text.push('\n');
-    atomic_write_text(path, &text)
+    atomic_write_text(path, &json_text(value)?)
 }
 
 /// 安全读取可选 JSON 文件；不存在或解析失败时返回 `None`。
@@ -165,114 +169,9 @@ fn cn_num(n: u32) -> String {
 
 /// 重新拼装 `manuscripts/原文.txt` 合集文件（供阅读及导入 AI-Canvas `series.originalWork`）。
 pub fn rebuild_manuscripts(proj_dir: &Path) -> AppResult<()> {
-    let nums = list_chapter_numbers(proj_dir);
-    if nums.is_empty() {
-        return Ok(());
-    }
-    let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
-    let slug = proj_dir.file_name().and_then(|s| s.to_str()).unwrap_or("project");
-    let series_title = bible
-        .get("series_title")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(slug);
-    let titles = collect_chapter_titles(proj_dir);
-    let m_dir = proj_dir.join("manuscripts");
-    fs::create_dir_all(&m_dir).map_err(|e| AppError::io(e.to_string()))?;
-
-    let last = *nums.last().unwrap_or(&1);
-    let mut lines = vec![
-        format!("# 《{series_title}》（第1～{last}章连载合集）"),
-        String::new(),
-        "---".to_string(),
-        String::new(),
-    ];
-    for n in &nums {
-        let ch_path = proj_dir.join("chapters").join(format!("ch_{n:03}.md"));
-        let txt = fs::read_to_string(&ch_path).unwrap_or_default().trim().to_string();
-        let t = titles.get(n).cloned().unwrap_or_else(|| format!("第{n}章"));
-        lines.push(format!("## 第{}章 《{t}》", cn_num(*n)));
-        lines.push(String::new());
-        lines.push(txt);
-        lines.push(String::new());
-        lines.push("---".to_string());
-        lines.push(String::new());
-    }
-    let content = format!("{}\n", lines.join("\n").trim());
-    atomic_write_text(&m_dir.join("原文.txt"), &content)?;
-    atomic_write_text(&m_dir.join(format!("全本_第1至{last}章.txt")), &content)?;
-
-    let meta_path = proj_dir.join("project.json");
-    let mut meta = read_json_opt(&meta_path).unwrap_or_else(|| json!({ "slug": slug }));
-    if let Some(obj) = meta.as_object_mut() {
-        obj.insert("updated_at".into(), Value::String(utc_now_iso()));
-        obj.insert("latest_chapter".into(), json!(last));
-    }
-    atomic_write_json(&meta_path, &meta)?;
-    Ok(())
+    manuscript::rebuild(proj_dir, |_, _| {}).map(|_| ())
 }
 
-/// 在任意章节节点一键分叉创建“平行宇宙新分支项目”，完全保留原书不污染。
-pub fn fork_project_branch(
-    workspace_root: &Path,
-    source_slug: &str,
-    up_to_chapter: u32,
-    new_slug: &str,
-    branch_note: &str,
-) -> AppResult<ProjectOverview> {
-    let src_dir = resolve_project_dir(workspace_root, source_slug, true)?;
-    let dst_clean = validate_project_slug(new_slug)?;
-    if crate::security::path_policy::resolve_projects_root(workspace_root).join(&dst_clean).exists() {
-        return Err(AppError::exists(format!(
-            "分支项目标识 '{dst_clean}' 已存在，请换一个名称"
-        )));
-    }
-    let dst_dir = init_project_dir(workspace_root, &dst_clean)?;
-
-    if let Some(mut bible) = read_json_opt(&src_dir.join("story_bible.json")) {
-        let base_title = bible
-            .get("series_title")
-            .and_then(Value::as_str)
-            .unwrap_or(source_slug)
-            .to_string();
-        let note_short: String = branch_note.trim().chars().take(12).collect();
-        let suffix = if note_short.is_empty() {
-            format!("平行分支·第{up_to_chapter}章起")
-        } else {
-            format!("分支·{note_short}")
-        };
-        if let Some(obj) = bible.as_object_mut() {
-            obj.insert("series_title".into(), Value::String(format!("{base_title}（{suffix}）")));
-        }
-        atomic_write_json(&dst_dir.join("story_bible.json"), &bible)?;
-    }
-
-    for n in list_chapter_numbers(&src_dir) {
-        if n <= up_to_chapter {
-            let _ = fs::copy(
-                src_dir.join("chapters").join(format!("ch_{n:03}.md")),
-                dst_dir.join("chapters").join(format!("ch_{n:03}.md")),
-            );
-            let ev = src_dir.join("chapters").join(format!("ch_{n:03}_eval.json"));
-            if ev.is_file() {
-                let _ = fs::copy(ev, dst_dir.join("chapters").join(format!("ch_{n:03}_eval.json")));
-            }
-        }
-    }
-
-    let now = utc_now_iso();
-    atomic_write_json(
-        &dst_dir.join("project.json"),
-        &json!({
-            "slug": dst_clean,
-            "parent_project": validate_project_slug(source_slug)?,
-            "branched_at_chapter": up_to_chapter,
-            "branch_note": branch_note.trim(),
-            "created_at": now,
-            "updated_at": now,
-            "schema_version": "2.0"
-        }),
-    )?;
-    rebuild_manuscripts(&dst_dir)?;
-    build_overview(&dst_dir).ok_or_else(|| AppError::io("创建分支成功但读取摘要失败"))
-}
+#[path = "branch.rs"]
+mod branch;
+pub use branch::fork_project_branch;

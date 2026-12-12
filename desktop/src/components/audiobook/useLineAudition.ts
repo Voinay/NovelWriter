@@ -18,6 +18,7 @@ interface UseLineAuditionArgs {
 
 export function useLineAudition({ slug, chapterNum, provider, onChapterRemixed }: UseLineAuditionArgs) {
   const pushToast = useStudioStore((s) => s.pushToast);
+  const sequence = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const [playingIdx, setPlayingIdx] = useState<number | null>(null);
@@ -26,6 +27,7 @@ export function useLineAudition({ slug, chapterNum, provider, onChapterRemixed }
   const [pendingRemixSet, setPendingRemixSet] = useState<Set<number>>(() => new Set());
 
   const stopPlayback = useCallback(() => {
+    ++sequence.current;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
@@ -41,8 +43,7 @@ export function useLineAudition({ slug, chapterNum, provider, onChapterRemixed }
       const el = new Audio(dataUrl);
       audioRef.current = el;
       setPlayingIdx(idx);
-      el.onended = () => setPlayingIdx(null);
-      el.onerror = () => setPlayingIdx(null);
+      el.onended = el.onerror = () => { if (audioRef.current === el) setPlayingIdx(null); };
       await el.play();
     },
     [stopPlayback],
@@ -54,9 +55,10 @@ export function useLineAudition({ slug, chapterNum, provider, onChapterRemixed }
         stopPlayback();
         return;
       }
+      const request = ++sequence.current;
       try {
         const { data } = await readAudiobookLineAudio({ slug, chapterNum, lineIndex: idx, provider });
-        await playDataUrl(idx, data.audioDataUrl);
+        if (request === sequence.current) await playDataUrl(idx, data.audioDataUrl);
       } catch (err) {
         pushToast("error", err instanceof Error ? err.message : String(err));
       }
@@ -68,6 +70,7 @@ export function useLineAudition({ slug, chapterNum, provider, onChapterRemixed }
     async (idx: number, line: AudiobookLine) => {
       if (rerollingIdx !== null || remixingIdx !== null) return;
       stopPlayback();
+      const request = sequence.current;
       setRerollingIdx(idx);
       try {
         const { data } = await rerollAudiobookLine({
@@ -85,7 +88,7 @@ export function useLineAudition({ slug, chapterNum, provider, onChapterRemixed }
           return next;
         });
         pushToast("success", `第 #${idx + 1} 句已按原音色重读（seed ${data.seedUsed}），满意后点「替换进整章」`);
-        await playDataUrl(idx, data.audioDataUrl);
+        if (request === sequence.current) await playDataUrl(idx, data.audioDataUrl);
       } catch (err) {
         pushToast("error", `[${provider}] 重读失败：${err instanceof Error ? err.message : String(err)}`);
       } finally {

@@ -45,13 +45,21 @@ pub fn list_saved_voices(workspace_root: &Path) -> Vec<SavedAudiobookVoice> {
 }
 
 fn persist_saved_voices(workspace_root: &Path, list: &[SavedAudiobookVoice]) -> AppResult<()> {
-    let p = voices_path(workspace_root);
     let serialized = serde_json::to_string_pretty(list)
-        .map_err(|e| AppError::io(format!("序列化收藏音色失败: {e}")))?;
-    let tmp = p.with_extension("json.tmp");
-    fs::write(&tmp, serialized.as_bytes())
-        .map_err(|e| AppError::io(format!("写入收藏音色暂存失败: {e}")))?;
-    fs::rename(&tmp, &p).map_err(|e| AppError::io(format!("保存收藏音色失败: {e}")))
+        .map_err(|_| AppError::io("无法序列化收藏音色"))?;
+    crate::novel::storage::atomic_write_text(&voices_path(workspace_root), &serialized)
+}
+
+fn editable_voices(root: &Path) -> AppResult<Vec<SavedAudiobookVoice>> {
+    let path = voices_path(root);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Ok(m) if m.is_file() => {
+            let bytes = fs::read(path).map_err(|_| AppError::io("无法读取收藏音色，已保留原文件"))?;
+            serde_json::from_slice(&bytes).map_err(|_| AppError::io("收藏音色配置损坏，已停止写入"))
+        }
+        _ => Err(AppError::io("无法核对收藏音色文件")),
+    }
 }
 
 /// 新增或更新一条跨项目收藏音色（同一 provider + voice_id 覆盖别名与备注，置顶显示）。
@@ -76,7 +84,7 @@ pub fn upsert_saved_voice(
         };
     }
 
-    let mut list = list_saved_voices(workspace_root);
+    let mut list = editable_voices(workspace_root)?;
     list.retain(|v| !(v.provider == incoming.provider && v.voice_id == incoming.voice_id));
     list.insert(0, incoming);
     persist_saved_voices(workspace_root, &list)?;
@@ -91,7 +99,7 @@ pub fn delete_saved_voice(
 ) -> AppResult<Vec<SavedAudiobookVoice>> {
     let p = provider.trim().to_ascii_lowercase();
     let vid = voice_id.trim();
-    let mut list = list_saved_voices(workspace_root);
+    let mut list = editable_voices(workspace_root)?;
     list.retain(|v| !(v.provider == p && v.voice_id == vid));
     persist_saved_voices(workspace_root, &list)?;
     Ok(list)
@@ -200,8 +208,11 @@ pub fn import_bgm_file_to_library(
     } else {
         format!("{tag}_{safe_stem}.{ext}")
     };
+    if final_name.contains(['/', '\\', ':']) {
+        return Err(AppError::invalid("无效的配乐名称或标签"));
+    }
     let dest = bgm_dir.join(final_name);
-    fs::write(&dest, &bytes).map_err(|e| AppError::io(format!("保存导入 BGM 失败: {e}")))?;
+    crate::files::audio_output::save(&dest, &bytes)?;
     Ok(dest)
 }
 
@@ -210,7 +221,7 @@ pub fn read_sfx_preview_data_uri(workspace_root: &Path, sfx_dir: &Path, sfx_name
     let entries = crate::audiobook::sfx_matcher::scan_foley_sfx_library(workspace_root, sfx_dir);
     let hit = crate::audiobook::sfx_matcher::match_foley_sfx(sfx_name, &entries)
         .ok_or_else(|| AppError::not_found(format!("音效库中找不到「{sfx_name}」")))?;
-    let bytes = fs::read(&hit.path).map_err(|e| AppError::io(format!("读取音效文件失败: {e}")))?;
+    let bytes = crate::file_job::read_audio(&hit.path).map_err(|e| AppError::io(format!("读取音效文件失败: {e}")))?;
     let ext = hit.path.extension().and_then(|s| s.to_str()).unwrap_or("mp3").to_ascii_lowercase();
     let mime = match ext.as_str() {
         "wav" => "audio/wav",
@@ -252,28 +263,11 @@ pub fn import_sfx_file_to_library(
     let custom_dir = sfx_dir.join("08_自定义拟音");
     fs::create_dir_all(&custom_dir).map_err(|e| AppError::io(format!("创建自定义音效目录失败: {e}")))?;
 
-    let raw_tmp = custom_dir.join(format!("_{clean_name}.raw.{ext}"));
-    let final_mp3 = custom_dir.join(format!("{clean_name}.mp3"));
-    fs::write(&raw_tmp, &bytes).map_err(|e| AppError::io(e.to_string()))?;
-    let mut final_rel = format!("08_自定义拟音/{clean_name}.mp3");
-    if let Some(ffmpeg) = crate::audiobook::catalog::find_media_binary("ffmpeg") {
-        let ok = std::process::Command::new(ffmpeg)
-            .args(["-y", "-v", "error", "-i"]).arg(&raw_tmp)
-            .args(["-vn", "-map_metadata", "-1", "-af", "atrim=0:6.0,loudnorm=I=-16:TP=-1.5:LRA=9", "-ac", "2", "-ar", "44100", "-b:a", "96k"])
-            .arg(&final_mp3)
-            .output().map(|o| o.status.success()).unwrap_or(false);
-        let _ = fs::remove_file(&raw_tmp);
-        if !ok {
-            let fb = custom_dir.join(format!("{clean_name}.{ext}"));
-            fs::write(&fb, &bytes).map_err(|e| AppError::io(e.to_string()))?;
-            final_rel = format!("08_自定义拟音/{clean_name}.{ext}");
-        }
-    } else {
-        let _ = fs::remove_file(&raw_tmp);
-        let fb = custom_dir.join(format!("{clean_name}.{ext}"));
-        fs::write(&fb, &bytes).map_err(|e| AppError::io(e.to_string()))?;
-        final_rel = format!("08_自定义拟音/{clean_name}.{ext}");
-    }
+    let binary = crate::audiobook::catalog::find_media_binary("ffmpeg");
+    let saved = crate::files::audio_output::save_effect(
+        &custom_dir, &clean_name, &ext, &bytes, binary.as_deref(),
+    )?;
+    let final_rel = format!("08_自定义拟音/{saved}");
 
     // 同步写入 manifest.json，确保下拉框与 LLM 标注器立即可见
     let mf_path = sfx_dir.join("manifest.json");
@@ -293,7 +287,8 @@ pub fn import_sfx_file_to_library(
                 }));
                 let cnt = items.len();
                 doc["count"] = Value::Number(cnt.into());
-                let _ = fs::write(&mf_path, serde_json::to_string_pretty(&doc).unwrap_or_default());
+                crate::novel::storage::atomic_write_json(&mf_path, &doc)
+                    .map_err(|_| AppError::io("音效已保存，目录清单更新未确认，请核对后再操作"))?;
             }
         }
     }

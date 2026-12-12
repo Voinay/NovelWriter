@@ -62,19 +62,56 @@ pub fn resolve_projects_root(workspace_root: &Path) -> PathBuf {
     if let Ok(raw) = fs::read_to_string(&settings_file) {
         if let Ok(val) = serde_json::from_str::<Value>(&raw) {
             if let Some(custom) = val.get("projectsDir").and_then(Value::as_str).map(str::trim) {
-                if !custom.is_empty() {
-                    if let Some(stripped) = custom.strip_prefix("~/") {
-                        if let Some(home) = env::var_os("HOME") {
-                            return PathBuf::from(home).join(stripped);
-                        }
-                    }
-                    let p = PathBuf::from(custom);
-                    return if p.is_absolute() { p } else { workspace_root.join(p) };
-                }
+                return projects_root_for_setting(workspace_root, custom);
             }
         }
     }
     workspace_root.join("projects")
+}
+
+/// 实际读写必须区分未配置、设置损坏及离线卷，禁止因读取失败转向另一套项目。
+pub(crate) fn configured_projects_root(workspace_root: &Path) -> AppResult<Option<PathBuf>> {
+    let file = workspace_root.join(SECRET_SETTINGS_FILE);
+    let raw = match fs::read(&file) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+            && fs::symlink_metadata(&file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => return Ok(None),
+        Err(_) => return Err(AppError::io("无法读取当前项目目录设置，已停止访问")),
+    };
+    let settings: serde_json::Map<String, Value> = serde_json::from_slice(&raw)
+        .map_err(|_| AppError::io("项目目录设置损坏，请先恢复设置"))?;
+    let Some(value) = settings.get("projectsDir") else { return Ok(None) };
+    if value.is_null() { return Ok(None); }
+    let custom = value.as_str().ok_or_else(|| AppError::io("项目目录设置格式错误"))?.trim();
+    if custom.is_empty() { return Ok(None); }
+    if custom.starts_with("~/") && env::var_os("HOME").is_none() {
+        return Err(AppError::io("无法定位用户目录"));
+    }
+    Ok(Some(projects_root_for_setting(workspace_root, custom)))
+}
+
+pub(crate) fn checked_projects_root(workspace_root: &Path) -> AppResult<PathBuf> {
+    let Some(root) = configured_projects_root(workspace_root)? else {
+        return Ok(workspace_root.join("projects"));
+    };
+    if !fs::metadata(&root).is_ok_and(|m| m.is_dir()) {
+        return Err(AppError::io("自定义项目目录不可用，请检查挂载状态和权限"));
+    }
+    Ok(root)
+}
+
+/// 写入配置前与读取配置时共用相同的目录解析规则。
+pub(crate) fn projects_root_for_setting(workspace_root: &Path, custom: &str) -> PathBuf {
+    let custom = custom.trim();
+    if custom.is_empty() {
+        return workspace_root.join("projects");
+    }
+    if let Some(stripped) = custom.strip_prefix("~/") {
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home).join(stripped);
+        }
+    }
+    workspace_root.join(custom)
 }
 
 /// 解析用户自定义的 AI Canvas 应用路径（读取 `desktop_settings.json` 中的 `aiCanvasAppPath`，支持 `~/`）。
@@ -97,9 +134,11 @@ pub fn resolve_ai_canvas_app_path(workspace_root: &Path) -> Option<PathBuf> {
 /// 解析项目根目录并确保其位于项目保存根目录 `<projects_root>/<slug>` 之内。
 pub fn resolve_project_dir(workspace_root: &Path, slug: &str, must_exist: bool) -> AppResult<PathBuf> {
     let clean = validate_project_slug(slug)?;
-    let projects_root = resolve_projects_root(workspace_root);
-    fs::create_dir_all(&projects_root)
-        .map_err(|e| AppError::io(format!("无法初始化项目保存目录: {e}")))?;
+    let projects_root = checked_projects_root(workspace_root)?;
+    if !must_exist && projects_root == workspace_root.join("projects") {
+        fs::create_dir_all(&projects_root)
+            .map_err(|e| AppError::io(format!("无法初始化项目保存目录: {e}")))?;
+    }
     let proj_dir = projects_root.join(&clean);
     if must_exist && !proj_dir.is_dir() {
         return Err(AppError::not_found(format!(
@@ -117,7 +156,7 @@ pub fn authorize_reveal_path(workspace_root: &Path, raw_path: &str) -> AppResult
     }
     let canon_target = fs::canonicalize(&candidate)
         .map_err(|e| AppError::io(format!("无法解析目标路径: {e}")))?;
-    let canon_projects = fs::canonicalize(resolve_projects_root(workspace_root))
+    let canon_projects = fs::canonicalize(checked_projects_root(workspace_root)?)
         .map_err(|e| AppError::io(format!("无法解析项目沙箱根目录: {e}")))?;
 
     if !canon_target.starts_with(&canon_projects) {

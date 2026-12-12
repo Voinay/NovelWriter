@@ -235,7 +235,7 @@ pub async fn render_chapter_audiobook(
         } else {
             (clips_dir.join(clip_cache_name(&provider, model_tag, vid, &tts_text)), String::new())
         };
-        let cached = clip_path.is_file() && fs::metadata(&clip_path).map(|m| m.len() > 800).unwrap_or(false);
+        let cached = super::stream::cached(&clip_path);
         emit_progress(app, &req.slug, "audiobook", &format!("{} ({provider}) [{}/{}] {}：{snippet}", if cached { "复用缓存" } else { "正在配音" }, idx + 1, total_lines, ln.speaker), pct.min(76));
         if !cached {
             if provider == "breeze" {
@@ -249,7 +249,9 @@ pub async fn render_chapter_audiobook(
 
     check_cancelled(&cancel_flag)?;
     emit_progress(app, &req.slug, "audiobook", "正在执行房间底噪、精准物理音效与母带混音...", 82);
-    let out_mp3 = ep_dir.join(format!("ch_{:03}_{provider}.mp3", req.chapter_num));
+    let target = ep_dir.join(format!("ch_{:03}_{provider}.mp3", req.chapter_num));
+    let stage = super::publication::Stage::new(&target)?;
+    let out_mp3 = stage.mix();
     let mut mix_res = render_audiobook_mix(&line_paths, &script.lines, bgm_src.as_deref(), &sfx_catalog, &mix_config, &out_mp3)?;
 
     let mut qa_report: Option<AudioQaReport> = None;
@@ -319,7 +321,7 @@ pub async fn render_chapter_audiobook(
         }
     }
 
-    let _ = fs::copy(&out_mp3, ep_dir.join("latest.mp3"));
+    check_cancelled(&cancel_flag)?;
     let receipt = AudiobookRenderReceipt {
         project_slug: req.slug.clone(),
         chapter_num: req.chapter_num,
@@ -333,13 +335,13 @@ pub async fn render_chapter_audiobook(
         bgm_used: mix_res.bgm_used,
         bgm_note,
         sfx_used: mix_res.sfx_used,
-        output_mp3: out_mp3.to_string_lossy().into_owned(),
+        output_mp3: target.to_string_lossy().into_owned(),
         episode_dir: ep_dir.to_string_lossy().into_owned(),
         cast,
         qa_report,
         rendered_at: Utc::now().to_rfc3339(),
     };
-    write_json_atomic(&ep_dir.join("receipt.json"), &receipt)?;
+    stage.publish(&target,Some(&receipt))?;
     emit_progress(app, &req.slug, "audiobook", "纯 .mp3 多角色有声读物渲染完成！", 100);
     Ok(receipt)
 }

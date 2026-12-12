@@ -5,10 +5,10 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use super::render_job::CheckedCommand;
 
 use crate::audiobook::anti_breath::is_narrator;
 use crate::audiobook::catalog::find_media_binary;
-use crate::audiobook::tts_clients::trim_dead_silence;
 use crate::response::{AppError, AppResult};
 use crate::security::breeze_config::{
     expand_user_path, find_breeze_cli, inspect_breeze_model_dir, resolve_breeze_config,
@@ -178,7 +178,7 @@ fn ensure_wav_reference(ref_path: &Path) -> AppResult<PathBuf> {
             "-c:a", "pcm_s16le",
         ])
         .arg(&wav_cache)
-        .output()
+        .checked_output()
         .map_err(|e| AppError::io(format!("净化参考音频为 24kHz 干声 WAV 失败: {e}")))?;
     if !out.status.success() {
         return Err(AppError::io("ffmpeg 净化参考音频为 24kHz WAV 失败"));
@@ -203,6 +203,9 @@ pub async fn breeze_synthesize_line_mp3(
     instruct: &str, text: &str, seed: u32, emotional: bool, out_mp3: &Path,
 ) -> AppResult<()> {
     if let Some(parent) = out_mp3.parent() { fs::create_dir_all(parent).map_err(|e| AppError::io(e.to_string()))?; }
+    let destination = out_mp3;
+    let stage = super::publication::Stage::new(destination)?;
+    let out_mp3 = &stage.dir.join("voice.mp3");
     let use_ref = ref_audio_opt.filter(|p| p.is_file() && !ref_text.trim().is_empty());
     if cfg.mode == "http" {
         invoke_breeze_http(cfg, use_ref, ref_text, instruct, text, seed, emotional, "mp3", out_mp3).await?;
@@ -214,7 +217,7 @@ pub async fn breeze_synthesize_line_mp3(
         let _ = fs::remove_file(&tmp_wav);
     }
     let plain_len = text.chars().filter(|c| !c.is_ascii_punctuation() && !c.is_whitespace()).count();
-    trim_dead_silence(out_mp3, plain_len <= 3)
+    super::stream::finish(out_mp3, destination, plain_len <= 3)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -239,7 +242,7 @@ async fn invoke_breeze_cli(
         out_wav.to_path_buf(),
     );
 
-    let output = tokio::task::spawn_blocking(move || -> std::io::Result<std::process::Output> {
+    let work = move || -> std::io::Result<std::process::Output> {
         let mut last_out = None;
         for attempt in 0..2u32 {
             let cur_seed = seed.wrapping_add(attempt * 17);
@@ -266,16 +269,17 @@ async fn invoke_breeze_cli(
                 cmd.args(["--instruct", &instr_owned]);
             }
             cmd.arg("-o").arg(&out_owned).arg(&cur_text);
-            let out = cmd.output()?;
+            let out = cmd.checked_output()?;
             if out.status.success() && out_owned.is_file() {
                 return Ok(out);
             }
             last_out = Some(out);
         }
         Ok(last_out.expect("at least one attempt"))
-    })
-    .await
-    .map_err(|e| AppError::io(format!("等待本地 Breeze 推理线程失败: {e}")))?
+    };
+    let output = if super::render_job::active() { work() } else {
+        tokio::task::spawn_blocking(work).await.map_err(|e| AppError::io(e.to_string()))?
+    }
     .map_err(|e| AppError::io(format!("启动本地 Breeze 推理进程失败: {e}")))?;
 
     if !output.status.success() || !out_wav.is_file() {
@@ -307,7 +311,8 @@ async fn invoke_breeze_http(
         payload["instruct"] = Value::String(instruct.trim().to_string());
     }
     if let Some(rp) = ref_audio {
-        if let Ok(bytes) = fs::read(rp) {
+        {
+            let bytes = super::stream::small(rp,25*1024*1024)?;
             payload["reference_audio_base64"] = Value::String(base64::engine::general_purpose::STANDARD.encode(bytes));
             payload["reference_text"] = Value::String(ref_text.trim().to_string());
         }
@@ -318,18 +323,21 @@ async fn invoke_breeze_http(
     let resp = req.send().await.map_err(|e| AppError::llm(format!("本地 Breeze HTTP 服务连接失败 ({url}): {e}")))?;
     let status = resp.status();
     let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
-    let bytes = resp.bytes().await.map_err(|e| AppError::llm(e.to_string()))?;
+    if status.is_success() && !content_type.contains("application/json") {
+        return super::stream::binary(resp,out_file).await;
+    }
+    let bytes = super::stream::bounded(resp).await?;
     if !status.is_success() {
         let preview: String = String::from_utf8_lossy(&bytes).chars().take(240).collect();
         return Err(AppError::llm(format!("本地 Breeze HTTP 返回错误 (HTTP {}): {preview}", status.as_u16())));
     }
-    let audio_bytes = if content_type.contains("application/json") {
+    let audio_bytes = {
         let v: Value = serde_json::from_slice(&bytes).map_err(|e| AppError::llm(e.to_string()))?;
         let b64 = v.get("audio_base64").or_else(|| v.get("audio")).and_then(Value::as_str)
             .ok_or_else(|| AppError::llm("本地 Breeze HTTP JSON 响应中缺少 audio_base64"))?;
         base64::engine::general_purpose::STANDARD.decode(b64.split_once(',').map(|(_, b)| b).unwrap_or(b64).trim())
             .map_err(|e| AppError::llm(format!("解析 HTTP 音频 Base64 失败: {e}")))?
-    } else { bytes.to_vec() };
+    };
     if audio_bytes.len() < 400 { return Err(AppError::llm("本地 Breeze HTTP 返回音频过短或为空")); }
     fs::write(out_file, audio_bytes).map_err(|e| AppError::io(e.to_string()))
 }
@@ -337,7 +345,7 @@ async fn invoke_breeze_http(
 fn convert_wav_to_mp3(in_wav: &Path, out_mp3: &Path) -> AppResult<()> {
     let ffmpeg = find_media_binary("ffmpeg").ok_or_else(|| AppError::io("未检测到 ffmpeg，无法将本地 Breeze WAV 转为 MP3"))?;
     let out = Command::new(ffmpeg).args(["-y", "-i"]).arg(in_wav).args(["-c:a", "libmp3lame", "-b:a", "192k"]).arg(out_mp3)
-        .output().map_err(|e| AppError::io(format!("执行 ffmpeg 转码失败: {e}")))?;
+        .checked_output().map_err(|e| AppError::io(format!("执行 ffmpeg 转码失败: {e}")))?;
     if !out.status.success() || !out_mp3.is_file() { return Err(AppError::io("ffmpeg 将 Breeze WAV 转为 MP3 失败")); }
     Ok(())
 }

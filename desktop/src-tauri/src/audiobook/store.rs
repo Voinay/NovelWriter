@@ -97,6 +97,39 @@ pub fn save_episode_workspace(
     })
 }
 
+// 仅保留列表字段。有效回执已经包含标题和章号，剧本只需确认存在性。
+fn episode_summary(dir: &Path) -> Option<AudiobookEpisodeSummary> {
+    use crate::display_cache::DisplayCache;
+    use std::sync::LazyLock;
+    static CACHE: LazyLock<DisplayCache<AudiobookEpisodeSummary>> =
+        LazyLock::new(|| DisplayCache::new(4096));
+    let compact = |s: &AudiobookEpisodeSummary| {
+        s.title.len() <= 1024 && s.output_mp3.as_ref().is_none_or(|p| p.len() <= 4096)
+            && s.provider.as_ref().is_none_or(|p| p.len() <= 128)
+            && s.rendered_at.as_ref().is_none_or(|t| t.len() <= 128)
+    };
+    let script = dir.join("script.json");
+    let mut row = CACHE.get(dir.join("receipt.json"), compact, |raw| {
+        let r: AudiobookRenderReceipt = serde_json::from_str(raw).ok()?;
+        Some(AudiobookEpisodeSummary {
+            chapter_num: r.chapter_num, title: r.title, provider: Some(r.provider),
+            duration_sec: Some(r.duration_sec), output_mp3: Some(r.output_mp3),
+            rendered_at: Some(r.rendered_at), has_script: false, has_mp3: false,
+            qa_score: r.qa_report.and_then(|q| q.round2_score.or(q.round1_score)),
+        })
+    }).or_else(|| CACHE.get(script.clone(), compact, |raw| {
+        let s: AudiobookScript = serde_json::from_str(raw).ok()?;
+        Some(AudiobookEpisodeSummary {
+            chapter_num: s.chapter_num, title: s.title, provider: None,
+            duration_sec: None, output_mp3: None, rendered_at: None,
+            has_script: false, has_mp3: false, qa_score: None,
+        })
+    }))?;
+    row.has_script = script.is_file();
+    row.has_mp3 = row.output_mp3.as_deref().is_some_and(|p| Path::new(p).is_file());
+    (row.chapter_num != 0).then_some(row)
+}
+
 /// 列出该项目所有已编译或已渲染的有声读物章节。
 pub fn list_project_audiobooks(workspace_root: &Path, slug: &str) -> AppResult<Vec<AudiobookEpisodeSummary>> {
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
@@ -112,58 +145,18 @@ pub fn list_project_audiobooks(workspace_root: &Path, slug: &str) -> AppResult<V
         .collect();
     dirs.sort();
 
-    let mut out = Vec::new();
-    for dir in dirs {
-        let receipt: Option<AudiobookRenderReceipt> = fs::read_to_string(dir.join("receipt.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok());
-        let script: Option<AudiobookScript> = fs::read_to_string(dir.join("script.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok());
-        let ch_num = receipt
-            .as_ref()
-            .map(|r| r.chapter_num)
-            .or_else(|| script.as_ref().map(|s| s.chapter_num))
-            .unwrap_or(0);
-        if ch_num == 0 {
-            continue;
-        }
-        let mp3_path = receipt.as_ref().map(|r| r.output_mp3.clone());
-        let has_mp3 = mp3_path.as_deref().is_some_and(|p| Path::new(p).is_file());
-        let qa_score = receipt
-            .as_ref()
-            .and_then(|r| r.qa_report.as_ref())
-            .and_then(|q| q.round2_score.or(q.round1_score));
-        out.push(AudiobookEpisodeSummary {
-            chapter_num: ch_num,
-            title: receipt
-                .as_ref()
-                .map(|r| r.title.clone())
-                .or_else(|| script.as_ref().map(|s| s.title.clone()))
-                .unwrap_or_else(|| format!("第 {ch_num} 章")),
-            provider: receipt.as_ref().map(|r| r.provider.clone()),
-            duration_sec: receipt.as_ref().map(|r| r.duration_sec),
-            output_mp3: mp3_path,
-            rendered_at: receipt.as_ref().map(|r| r.rendered_at.clone()),
-            has_script: dir.join("script.json").is_file(),
-            has_mp3,
-            qa_score,
-        });
-    }
-    Ok(out)
+    Ok(dirs.iter().filter_map(|dir| episode_summary(dir)).collect())
 }
 
 /// 安全读取项目沙箱内已渲染的 `.mp3` 为浏览器 `<audio>` 可直接播放的 `data:audio/mpeg;base64,...`。
 pub fn read_audiobook_mp3_data_uri(workspace_root: &Path, slug: &str, raw_path: &str) -> AppResult<String> {
-    let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
-    let canon_root = fs::canonicalize(proj_dir.join("audiobooks"))
-        .map_err(|_| AppError::not_found("该项目尚未生成任何有声读物音频"))?;
-    let canon_file = fs::canonicalize(Path::new(raw_path.trim()))
-        .map_err(|_| AppError::not_found("找不到目标音频文件"))?;
-    if !canon_file.starts_with(&canon_root) {
-        return Err(AppError::invalid("安全策略拦截：仅允许播放当前项目 audiobooks 目录内的音频"));
-    }
-    let bytes = fs::read(&canon_file).map_err(|e| AppError::io(format!("读取音频失败: {e}")))?;
+    use std::io::Read;
+    let path = super::playback::path(workspace_root,slug,raw_path)?;
+    let file = fs::File::open(path).map_err(|e|AppError::io(e.to_string()))?;
+    let mut bytes = Vec::new();
+    const MAX: usize = 4 * 1024 * 1024;
+    crate::file_job::Meter(file).take(MAX as u64 + 1).read_to_end(&mut bytes).map_err(|e|AppError::io(e.to_string()))?;
+    if bytes.len() > MAX { return Err(AppError::invalid("请使用分段试听播放长音频")); }
     let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
     Ok(format!("data:audio/mpeg;base64,{b64}"))
 }

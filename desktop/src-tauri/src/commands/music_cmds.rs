@@ -20,27 +20,23 @@ use crate::StudioAppState;
 
 /// 读取脱敏后的云端 + 本地音乐引擎配置。
 #[tauri::command]
-pub fn get_music_settings_cmd(
+pub async fn get_music_settings_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
 ) -> IpcResponse<MaskedMusicSettings> {
-    if let Err(err) = ensure_trusted_window(&window) {
-        return IpcResponse::err(err);
-    }
-    IpcResponse::ok(load_masked_music_settings(&state.root()))
+    super::file_worker::READ.command(window, move |root, _| {
+        Ok(load_masked_music_settings(root))
+    }).await
 }
 
 /// 保存云端 + 本地音乐引擎配置（API Key 仅写 `0600` 本地凭据仓）。
 #[tauri::command]
-pub fn save_music_settings_cmd(
+pub async fn save_music_settings_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     settings: MusicSettingsInput,
 ) -> IpcResponse<MaskedMusicSettings> {
-    if let Err(err) = ensure_trusted_window(&window) {
-        return IpcResponse::err(err);
-    }
-    IpcResponse::from_result(save_music_settings(&state.root(), &settings))
+    super::file_worker::WRITE.command(window, move |root, _| {
+        save_music_settings(root, &settings)
+    }).await
 }
 
 /// 测试音乐端点连通性并拉取可用模型列表。
@@ -97,44 +93,38 @@ pub async fn generate_project_music_cmd(
 
 /// 列出当前项目已生成的成品音乐列表。
 #[tauri::command]
-pub fn list_project_music_cmd(
+pub async fn list_project_music_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
 ) -> IpcResponse<Vec<GeneratedMusicTrack>> {
-    if let Err(err) = ensure_trusted_window(&window) {
-        return IpcResponse::err(err);
-    }
-    IpcResponse::from_result(list_project_generated_music(&state.root(), &slug))
+    super::file_worker::READ.command(window, move |root, _| {
+        list_project_generated_music(root, &slug)
+    }).await
 }
 
 /// 读取项目内指定音乐文件的 Data URL 供播放器试听。
 #[tauri::command]
-pub fn read_project_music_audio_cmd(
+pub async fn read_project_music_audio_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     file_name: String,
 ) -> IpcResponse<String> {
-    if let Err(err) = ensure_trusted_window(&window) {
-        return IpcResponse::err(err);
-    }
-    IpcResponse::from_result(read_project_music_data_url(&state.root(), &slug, &file_name))
+    super::file_worker::AUDIO.tracked(window, "audio", move |root, _| {
+        read_project_music_data_url(root, &slug, &file_name)
+    }).await
 }
 
 /// 将项目内生成的音乐一键导入 ⑤ 有声工坊全局 BGM 库。
 #[tauri::command]
-pub fn promote_project_music_to_bgm_cmd(
+pub async fn promote_project_music_to_bgm_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     file_name: String,
     mood_tag: String,
 ) -> IpcResponse<String> {
-    if let Err(err) = ensure_trusted_window(&window) {
-        return IpcResponse::err(err);
-    }
-    IpcResponse::from_result(promote_project_music_to_bgm(&state.root(), &slug, &file_name, &mood_tag))
+    super::file_worker::project_write(window, move |root, _| {
+        promote_project_music_to_bgm(root, &slug, &file_name, &mood_tag)
+    }).await
 }
 
 /// 单首角色主题曲 AI 重写（返回最新项目详情，歌词自带英文 `[...]` 动态标签）。

@@ -126,7 +126,7 @@ export const SettingsModal: React.FC = () => {
       const { data } = await saveProjectsDir(projectsDir);
       setSettingsState(data);
       setProjectsDir(data.projectsDir);
-      await refreshProjects();
+      if (!await refreshProjects()) return;
       pushToast("success", `项目保存位置已切换至：${data.projectsDir}，书架已刷新`);
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));

@@ -30,25 +30,23 @@ use crate::StudioAppState;
 
 /// 读取本地 Breeze-TTS-2 脱敏配置。
 #[tauri::command]
-pub fn get_breeze_settings_cmd(
+pub async fn get_breeze_settings_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
 ) -> IpcResponse<MaskedBreezeSettings> {
-    IpcResponse::from_result(
-        ensure_trusted_window(&window).map(|_| read_masked_breeze_settings(&state.root())),
-    )
+    super::file_worker::READ.command(window, move |root, _| {
+        Ok(read_masked_breeze_settings(root))
+    }).await
 }
 
 /// 保存本地 Breeze-TTS-2 配置（支持任意本地目录或跨平台 HTTP 地址，0600 隔离存储）。
 #[tauri::command]
-pub fn save_breeze_settings_cmd(
+pub async fn save_breeze_settings_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     settings: BreezeSettingsInput,
 ) -> IpcResponse<MaskedBreezeSettings> {
-    IpcResponse::from_result(
-        ensure_trusted_window(&window).and_then(|_| save_breeze_settings(&state.root(), settings)),
-    )
+    super::file_worker::WRITE.command(window, move |root, _| {
+        save_breeze_settings(root, settings)
+    }).await
 }
 
 /// 实时检测本地 Breeze-TTS-2 模型结构指纹 / HTTP 服务连通状态。
@@ -141,18 +139,16 @@ pub async fn breeze_design_character_voice_cmd(
 
 /// 一键将本地试听满意的音频锁定为角色/旁白的定妆参考音，并同步写入参考台词供 ⑤ 有声工坊直连复用。
 #[tauri::command]
-pub fn breeze_lock_reference_audio_cmd(
+pub async fn breeze_lock_reference_audio_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     character_name: String,
     preview_text: String,
     design_prompt: String,
     audio_data_url: String,
 ) -> IpcResponse<ProjectDetail> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
-        let root = state.root();
-        let proj_dir = resolve_project_dir(&root, &slug, true)?;
+    super::file_worker::project_write(window, move |root, _| {
+        let proj_dir = resolve_project_dir(root, &slug, true)?;
         let clean_b64 = audio_data_url
             .split_once(',')
             .map(|(_, b)| b)
@@ -190,7 +186,7 @@ pub fn breeze_lock_reference_audio_cmd(
                         .collect();
                     let target_name = format!("{safe_id}_breeze_ref.{ext}");
                     let saved_path = voices_dir.join(&target_name);
-                    fs::write(&saved_path, &bytes).map_err(|e| AppError::io(e.to_string()))?;
+                    crate::files::audio_output::save(&saved_path, &bytes)?;
                     let _ = fs::remove_file(saved_path.with_extension("breeze_clean_24k.wav"));
                     let dur_sec = probe_duration_ms(&saved_path)
                         .ok()
@@ -220,21 +216,19 @@ pub fn breeze_lock_reference_audio_cmd(
             return Err(AppError::not_found(format!("未找到角色 '{character_name}'")));
         }
         atomic_write_json(&cast_path, &cast)?;
-        get_project_detail(&root, &slug)
-    }))
+        get_project_detail(root, &slug)
+    }).await
 }
 
 /// 一键取消/解绑角色已锁定的本地定妆参考音（同时清理磁盘旧声纹，方便重新捏音色或换上传音频）。
 #[tauri::command]
-pub fn breeze_clear_reference_audio_cmd(
+pub async fn breeze_clear_reference_audio_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     character_name: String,
 ) -> IpcResponse<ProjectDetail> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
-        let root = state.root();
-        let proj_dir = resolve_project_dir(&root, &slug, true)?;
+    super::file_worker::project_write(window, move |root, _| {
+        let proj_dir = resolve_project_dir(root, &slug, true)?;
         let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
         let styled = normalize_styled_assets(read_json_opt(&proj_dir.join("drama").join("styled_assets.json")), &bible, None);
         let cast_path = proj_dir.join("drama").join("voice_casting.json");
@@ -264,8 +258,8 @@ pub fn breeze_clear_reference_audio_cmd(
             return Err(AppError::not_found(format!("未找到角色 '{character_name}'")));
         }
         atomic_write_json(&cast_path, &cast)?;
-        get_project_detail(&root, &slug)
-    }))
+        get_project_detail(root, &slug)
+    }).await
 }
 
 /// 在 ④ 角色音色面板或 ⑤ 有声工坊中，使用本地 Breeze（已锁定声纹克隆或提示词设计）试听指定台词。

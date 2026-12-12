@@ -12,13 +12,15 @@ use std::fs;
 use std::path::Path;
 
 use crate::drama::custom_voices::list_custom_voices;
+use super::verified_output::copy_verified;
+use super::archive_media::{entries, inside};
 use crate::drama::normalizer::{
     normalize_drama_pack, normalize_music_pack, normalize_styled_assets, normalize_voice_cast,
 };
 use crate::drama::shotlist_postprocess::hydrate_voice_cast_from_disk;
-use crate::novel::chapter_index::build_chapter_index;
+use crate::novel::chapter_index::chapter_index_from_text;
 use crate::novel::storage::{
-    atomic_write_json, atomic_write_text, collect_chapter_titles, list_chapter_numbers,
+    atomic_write_json, atomic_write_text, manuscript_for_export,
     read_json_opt, rebuild_manuscripts,
 };
 use crate::response::{AppError, AppResult};
@@ -97,8 +99,15 @@ pub fn export_general_standard_pack(
 ) -> AppResult<GeneralExportReceipt> {
     let clean_slug = validate_project_slug(slug)?;
     let proj_dir = resolve_project_dir(workspace_root, &clean_slug, true)?;
-    rebuild_manuscripts(&proj_dir)?;
+    let mut chapters = Vec::new();
+    let manuscript = if options.include_novel {
+        manuscript_for_export(&proj_dir, |n, text| chapters.push((n, text)))?
+    } else {
+        rebuild_manuscripts(&proj_dir)?;
+        None
+    };
 
+    crate::file_job::commit().map_err(AppError::io)?;
     let out_root = proj_dir.join("exports").join("standard_pack");
     fs::create_dir_all(&out_root).map_err(|e| AppError::io(e.to_string()))?;
 
@@ -110,12 +119,12 @@ pub fn export_general_standard_pack(
     if options.include_novel {
         let novel_dir = out_root.join("01_小说原稿与章节简要");
         fs::create_dir_all(&novel_dir).map_err(|e| AppError::io(e.to_string()))?;
-        if let Ok(full_txt) = fs::read_to_string(proj_dir.join("manuscripts").join("原文.txt")) {
+        if let Some(full_txt) = manuscript {
             atomic_write_text(&novel_dir.join(format!("《{series_title}》全本合集.txt")), &full_txt)?;
             atomic_write_text(&novel_dir.join(format!("《{series_title}》全本合集.md")), &full_txt)?;
-            files_count += 2;
+            files_count += 2; crate::file_job::checkpoint(0, 2).map_err(AppError::io)?;
         }
-        let ch_index = build_chapter_index(&proj_dir, &bible);
+        let ch_index = chapter_index_from_text(&proj_dir, &bible, chapters.iter().map(|(n, text)| (*n, text)));
         let mut index_md = format!("# 《{series_title}》章节目录与剧情简要总览\n\n");
         for item in &ch_index {
             index_md.push_str(&format!(
@@ -128,15 +137,11 @@ pub fn export_general_standard_pack(
             index_md.push('\n');
         }
         atomic_write_text(&novel_dir.join("00_章节目录与剧情简要总览.md"), &index_md)?;
-        files_count += 1;
+        files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
 
-        let titles = collect_chapter_titles(&proj_dir);
-        for n in list_chapter_numbers(&proj_dir) {
-            if let Ok(ch_txt) = fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{n:03}.md"))) {
-                let t = titles.get(&n).cloned().unwrap_or_else(|| format!("第{n}章"));
-                atomic_write_text(&novel_dir.join(format!("CH{n:03}_{t}.md")), &ch_txt)?;
-                files_count += 1;
-            }
+        for ((n, text), item) in chapters.into_iter().zip(ch_index) {
+            atomic_write_text(&novel_dir.join(format!("CH{n:03}_{}.md", item.title)), &text)?;
+            files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
         }
     }
 
@@ -147,7 +152,7 @@ pub fn export_general_standard_pack(
         fs::create_dir_all(&script_dir).map_err(|e| AppError::io(e.to_string()))?;
         if let Some(ref dp) = normalized_dp {
             atomic_write_json(&script_dir.join("分镜与剧本总包.json"), dp)?;
-            files_count += 1;
+            files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
             let mut csv_lines = vec!["集数,片段序号,时长(秒),画幅,对白模式,核心画面摘要,音画同步生成提示词".to_string()];
             if let Some(eps) = dp.get("episodes").and_then(Value::as_array) {
                 for ep in eps {
@@ -156,7 +161,7 @@ pub fn export_general_standard_pack(
                     let ep_mode = ep.get("dialogue_mode").and_then(Value::as_str).unwrap_or("audio_video_sync");
                     let ep_script = ep.get("episode_script").and_then(Value::as_str).unwrap_or("");
                     atomic_write_text(&script_dir.join(format!("EP{ep_num:03}_{ep_title}.txt")), ep_script)?;
-                    files_count += 1;
+                    files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
                     if let Some(blocks) = ep.get("video_15s_blocks").and_then(Value::as_array) {
                         for (b_idx, blk) in blocks.iter().enumerate() {
                             let dur = blk.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
@@ -169,7 +174,7 @@ pub fn export_general_standard_pack(
                 }
             }
             atomic_write_text(&script_dir.join("音画同步分镜总表.csv"), &format!("{}\n", csv_lines.join("\n")))?;
-            files_count += 1;
+            files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
         }
     }
 
@@ -189,16 +194,16 @@ pub fn export_general_standard_pack(
         atomic_write_json(&asset_dir.join("故事圣经与规则.json"), &bible)?;
         atomic_write_json(&asset_dir.join("角色场景独立道具造型表.json"), &styled)?;
         atomic_write_json(&asset_dir.join("角色多语种方言音色与抽卡词表.json"), &voice_cast)?;
-        files_count += 3;
+        files_count += 3; crate::file_job::checkpoint(0, 3).map_err(AppError::io)?;
 
         if let Some(ref mp) = music_pack {
             atomic_write_json(&bgm_dir.join("BGM双方向独立配乐词曲单.json"), mp)?;
-            files_count += 1;
+            files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
         }
         if let Some(ref dp) = normalized_dp {
             let cue_md = render_bgm_cue_markdown(series_title, dp);
             atomic_write_text(&bgm_dir.join("后期BGM配乐与剪映卡点时间建议总单.md"), &cue_md)?;
-            files_count += 1;
+            files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
         }
 
         if let Some(chars) = voice_cast.get("characters").and_then(Value::as_array) {
@@ -206,22 +211,19 @@ pub fn export_general_standard_pack(
                 let cid = ch.get("character_id").and_then(Value::as_str).unwrap_or("char");
                 let cname = ch.get("name").and_then(Value::as_str).unwrap_or("角色");
                 if let Some(rel) = ch.pointer("/local_reference_audio/rel_path").and_then(Value::as_str) {
-                    let src = proj_dir.join(rel);
-                    if src.is_file() {
+                    if let Some(src) = inside(&proj_dir, &proj_dir.join(rel))?.filter(|p| p.is_file()) {
                         let ext = src.extension().and_then(|s| s.to_str()).unwrap_or("mp3");
-                        if fs::copy(&src, voices_out.join(format!("{cid}_{cname}_参考声纹.{ext}"))).is_ok() {
-                            voice_count += 1;
-                        }
+                        copy_verified(&src, &voices_out, Path::new(&format!("{cid}_{cname}_参考声纹.{ext}")))?;
+                        voice_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
                     }
                 } else if let Some(vid) = ch.pointer("/minimax_speech_2_8/voice_id").and_then(Value::as_str) {
                     if let Some(cv) = custom_voices.iter().find(|v| v.voice_id == vid) {
                         if let Some(ref rel) = cv.preview_audio_rel {
-                            let src = crate::security::path_policy::resolve_projects_root(workspace_root).join(rel);
-                            if src.is_file() {
+                            let root = crate::security::path_policy::checked_projects_root(workspace_root)?;
+                            if let Some(src) = crate::drama::custom_voices::sample_path(&root, rel) {
                                 let ext = src.extension().and_then(|s| s.to_str()).unwrap_or("mp3");
-                                if fs::copy(&src, voices_out.join(format!("{cid}_{cname}_自建声纹.{ext}"))).is_ok() {
-                                    voice_count += 1;
-                                }
+                                copy_verified(&src, &voices_out, Path::new(&format!("{cid}_{cname}_自建声纹.{ext}")))?;
+                                voice_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
                             }
                         }
                     }
@@ -229,41 +231,26 @@ pub fn export_general_standard_pack(
             }
         }
 
-        // 拷贝已锁定的角色/场景/道具定妆参考图与变体图
-        let ref_img_src = drama_dir.join("reference_images");
-        if ref_img_src.is_dir() {
-            let ref_img_out = asset_dir.join("reference_images");
+        for (src, dst, allowed) in [
+            (drama_dir.join("reference_images"), asset_dir.join("reference_images"), ["png","jpg","jpeg","webp"]),
+            (drama_dir.join("music"), bgm_dir.join("music"), ["wav","mp3","m4a","flac"]),
+        ] {
+            let Some(items) = entries(&proj_dir, &src)? else { continue };
             let mut created = false;
-            if let Ok(entries) = fs::read_dir(&ref_img_src) {
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    let ext = p.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
-                    if p.is_file() && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
-                        if !created { let _ = fs::create_dir_all(&ref_img_out); created = true; }
-                        if let Some(fname) = p.file_name() {
-                            if fs::copy(&p, ref_img_out.join(fname)).is_ok() { files_count += 1; }
-                        }
-                    }
+            for item in items {
+                let entry = item.map_err(|_| AppError::io("无法完整列出媒体文件"))?;
+                let path = entry.path();
+                let ext = path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
+                if !allowed.contains(&ext.as_str()) { continue; }
+                let kind = entry.file_type().map_err(|_| AppError::io("无法核对媒体文件"))?;
+                if !kind.is_file() { continue; }
+                if !created {
+                    fs::create_dir_all(&dst).map_err(|_| AppError::io("无法初始化媒体目录"))?;
+                    created = true;
                 }
-            }
-        }
-
-        // 拷贝已生成的本地 BGM / 主题曲音频文件
-        let music_src = drama_dir.join("music");
-        if music_src.is_dir() {
-            let music_out = bgm_dir.join("music");
-            let mut created = false;
-            if let Ok(entries) = fs::read_dir(&music_src) {
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    let ext = p.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
-                    if p.is_file() && matches!(ext.as_str(), "wav" | "mp3" | "m4a" | "flac") {
-                        if !created { let _ = fs::create_dir_all(&music_out); created = true; }
-                        if let Some(fname) = p.file_name() {
-                            if fs::copy(&p, music_out.join(fname)).is_ok() { files_count += 1; }
-                        }
-                    }
-                }
+                copy_verified(&path, &dst, Path::new(&entry.file_name()))?;
+                files_count += 1;
+                crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
             }
         }
     }

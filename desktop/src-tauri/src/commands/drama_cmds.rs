@@ -84,46 +84,50 @@ pub async fn adapt_episode_prompt_dialects_cmd(
 
 /// 保存用户在界面修改的分集剧本与分镜块。
 #[tauri::command]
-pub fn save_drama_pack_cmd(
+pub async fn save_drama_pack_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     drama_pack: Value,
 ) -> IpcResponse<ProjectDetail> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| save_drama_pack_doc(&state.root(), &slug, drama_pack)))
+    super::file_worker::project_write(window, move |root, _| {
+        save_drama_pack_doc(root, &slug, drama_pack)
+    }).await
 }
 
 /// 保存用户在界面修改的人物、场景、道具定妆设定。
 #[tauri::command]
-pub fn save_styled_assets_cmd(
+pub async fn save_styled_assets_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     styled_assets: Value,
 ) -> IpcResponse<ProjectDetail> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| save_styled_assets_doc(&state.root(), &slug, styled_assets)))
+    super::file_worker::project_write(window, move |root, _| {
+        save_styled_assets_doc(root, &slug, styled_assets)
+    }).await
 }
 
 /// 保存用户在界面修改的双方向配乐与主题曲歌词。
 #[tauri::command]
-pub fn save_music_pack_cmd(
+pub async fn save_music_pack_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     music_pack: Value,
 ) -> IpcResponse<ProjectDetail> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| save_music_pack_doc(&state.root(), &slug, music_pack)))
+    super::file_worker::project_write(window, move |root, _| {
+        save_music_pack_doc(root, &slug, music_pack)
+    }).await
 }
 
 /// 保存用户在界面修改的角色音色与捏音色 Prompt 表。
 #[tauri::command]
-pub fn save_voice_cast_cmd(
+pub async fn save_voice_cast_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     voice_cast: Value,
 ) -> IpcResponse<ProjectDetail> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| save_voice_cast_doc(&state.root(), &slug, voice_cast)))
+    super::file_worker::project_write(window, move |root, _| {
+        save_voice_cast_doc(root, &slug, voice_cast)
+    }).await
 }
 
 /// 使用捏音色 Prompt 在线创建全新角色音色（MiniMax Voice Design）。
@@ -147,17 +151,16 @@ pub async fn design_character_voice_cmd(
 
 /// 上传本地参考音频（`.mp3/.wav/.m4a`）绑定至指定角色。
 #[tauri::command]
-pub fn upload_reference_audio_cmd(
+pub async fn upload_reference_audio_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     character_name: String,
     file_name: String,
     base64_audio: String,
 ) -> IpcResponse<ProjectDetail> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
-        upload_local_reference_audio(&state.root(), &slug, &character_name, &file_name, &base64_audio)
-    }))
+    super::file_worker::project_write(window, move |root, _| {
+        upload_local_reference_audio(root, &slug, &character_name, &file_name, &base64_audio)
+    }).await
 }
 
 /// 播放本地参考音频或调用 MiniMax Speech 2.8 实时合成试听。
@@ -181,31 +184,27 @@ pub async fn preview_character_voice_cmd(
 
 /// 导出独立通用的创作交付目录包（不绑定任何特定下游软件）。
 #[tauri::command]
-pub fn export_general_pack_cmd(
+pub async fn export_general_pack_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     options: GeneralExportOptions,
 ) -> IpcResponse<GeneralExportReceipt> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
-        export_general_standard_pack(&state.root(), &slug, options)
-    }))
+    super::file_worker::WRITE.tracked(window, "general", move |root, _| {
+        export_general_standard_pack(root, &slug, options)
+    }).await
 }
 
 /// 打包导出 AI-Canvas 深度融合 `.aicanvas` 与 `.aicassets` 归档包。
 #[tauri::command]
-pub fn export_bundle_cmd(
+pub async fn export_bundle_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     options: Option<AiCanvasExportOptions>,
 ) -> IpcResponse<ExportBundleReceipt> {
-    IpcResponse::from_result(
-        ensure_trusted_window(&window).and_then(|_| {
-            let data = window.path().data_dir().ok();
-            export_ai_canvas_bundle_for_desktop(&state.root(), &slug, options, data.as_deref())
-        }),
-    )
+    super::file_worker::WRITE.tracked(window, "pack", move |root, window| {
+        let data = window.path().data_dir().ok();
+        export_ai_canvas_bundle_for_desktop(root, &slug, options, data.as_deref())
+    }).await
 }
 
 /// 查询作品在同一用户的 AI Canvas 中是否已有唯一关联。
@@ -214,14 +213,10 @@ pub async fn ai_canvas_sync_target_cmd(
     window: WebviewWindow,
     slug: String,
 ) -> IpcResponse<Option<SyncTarget>> {
-    let result = async {
-        ensure_trusted_window(&window)?;
+    super::file_worker::READ.command(window, move |root, window| {
         let data = window.path().data_dir().map_err(|_| AppError::io("无法定位本机同步目录"))?;
-        let root = window.state::<StudioAppState>().root();
-        tauri::async_runtime::spawn_blocking(move || sync_delivery::target(&root, &data, &slug)).await
-            .map_err(|_| AppError::io("读取 AI Canvas 关联失败"))?
-    }.await;
-    IpcResponse::from_result(result)
+        sync_delivery::target(root, &data, &slug)
+    }).await
 }
 
 /// 将当前已保存的作品交付给先前关联的 AI Canvas 项目。
@@ -233,14 +228,10 @@ pub async fn ai_canvas_sync_start_cmd(
     lineage_id: String,
     options: Option<AiCanvasExportOptions>,
 ) -> IpcResponse<SyncTicket> {
-    let result = async {
-        ensure_trusted_window(&window)?;
+    super::file_worker::WRITE.tracked(window, "sync", move |root, window| {
         let data = window.path().data_dir().map_err(|_| AppError::io("无法定位本机同步目录"))?;
-        let root = window.state::<StudioAppState>().root();
-        tauri::async_runtime::spawn_blocking(move || sync_delivery::start(&root, &data, &slug, &lineage_id, &project_id, options)).await
-            .map_err(|_| AppError::io("发送 AI Canvas 同步请求失败"))?
-    }.await;
-    IpcResponse::from_result(result)
+        sync_delivery::start(root, &data, &slug, &lineage_id, &project_id, options)
+    }).await
 }
 
 /// 读取 AI Canvas 对这一次同步请求的回执。
@@ -249,35 +240,32 @@ pub async fn ai_canvas_sync_receipt_cmd(
     window: WebviewWindow,
     request_id: String,
 ) -> IpcResponse<Option<SyncReceipt>> {
-    let result = async {
-        ensure_trusted_window(&window)?;
+    super::file_worker::READ.command(window, move |_, window| {
         let data = window.path().data_dir().map_err(|_| AppError::io("无法定位本机同步目录"))?;
-        tauri::async_runtime::spawn_blocking(move || sync_delivery::receipt(&data, &request_id)).await
-            .map_err(|_| AppError::io("读取 AI Canvas 同步回执失败"))?
-    }.await;
-    IpcResponse::from_result(result)
+        sync_delivery::receipt(&data, &request_id)
+    }).await
 }
 
 /// 在 Finder 中定位导出目录/文件，或直接唤起打开。
 #[tauri::command]
-pub fn reveal_export_cmd(
+pub async fn reveal_export_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     target_path: String,
     open_directly: bool,
 ) -> IpcResponse<String> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
-        reveal_or_open_export(&state.root(), &target_path, open_directly)
-    }))
+    super::file_worker::READ.command(window, move |root, _| {
+        reveal_or_open_export(root, &target_path, open_directly)
+    }).await
 }
 
 /// 一键拉起或切到前台本机已安装的 AI Canvas 桌面应用。
 #[tauri::command]
-pub fn launch_ai_canvas_cmd(
+pub async fn launch_ai_canvas_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
 ) -> IpcResponse<String> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| launch_ai_canvas_app(&state.root())))
+    super::file_worker::READ.command(window, move |root, _| {
+        launch_ai_canvas_app(root)
+    }).await
 }
 
 /// 运行专职「单章场记与资产账本 Agent」逐章补全人物、换装、独立道具与剧情简要。
@@ -300,43 +288,43 @@ pub async fn sync_archivist_cmd(
 
 /// 读取用户全局「★ 我的自建音色库」全部条目。
 #[tauri::command]
-pub fn list_custom_voices_cmd(
+pub async fn list_custom_voices_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
 ) -> IpcResponse<Vec<CustomVoiceEntry>> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| list_custom_voices(&state.root())))
+    super::file_worker::READ.command(window, move |root, _| {
+        list_custom_voices(root)
+    }).await
 }
 
 /// 保存新增或更新的自建音色（捏音色入库 / 字节MiniMax克隆ID登记 / 本地音频建音色）。
 #[tauri::command]
-pub fn save_custom_voice_cmd(
+pub async fn save_custom_voice_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     input: SaveCustomVoiceInput,
 ) -> IpcResponse<Vec<CustomVoiceEntry>> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| save_custom_voice(&state.root(), input)))
+    super::file_worker::project_write(window, move |root, _| {
+        save_custom_voice(root, input)
+    }).await
 }
 
 /// 删除一条自建音色。
 #[tauri::command]
-pub fn delete_custom_voice_cmd(
+pub async fn delete_custom_voice_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     custom_id: String,
 ) -> IpcResponse<Vec<CustomVoiceEntry>> {
-    IpcResponse::from_result(
-        ensure_trusted_window(&window).and_then(|_| delete_custom_voice(&state.root(), &custom_id)),
-    )
+    super::file_worker::project_write(window, move |root, _| {
+        delete_custom_voice(root, &custom_id)
+    }).await
 }
 
 /// 试听自建音色库中的音频小样。
 #[tauri::command]
-pub fn preview_custom_voice_cmd(
+pub async fn preview_custom_voice_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     custom_id: String,
 ) -> IpcResponse<VoicePreviewResult> {
-    IpcResponse::from_result(
-        ensure_trusted_window(&window).and_then(|_| preview_custom_voice_sample(&state.root(), &custom_id)),
-    )
+    super::file_worker::AUDIO.tracked(window, "audio", move |root, _| {
+        preview_custom_voice_sample(root, &custom_id)
+    }).await
 }

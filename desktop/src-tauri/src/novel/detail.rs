@@ -111,6 +111,10 @@ pub fn read_latest_ledger(proj_dir: &Path) -> Option<Value> {
 
 /// 从单个项目目录构建书架摘要。
 pub fn build_overview(proj_dir: &Path) -> Option<ProjectOverview> {
+    overview(proj_dir, None)
+}
+
+fn overview(proj_dir: &Path, index: Option<&[ChapterIndexItem]>) -> Option<ProjectOverview> {
     let slug = proj_dir.file_name()?.to_str()?.to_string();
     if slug.starts_with('.') {
         return None;
@@ -133,18 +137,13 @@ pub fn build_overview(proj_dir: &Path) -> Option<ProjectOverview> {
         .to_string();
     let logline = bible.get("logline").and_then(Value::as_str).unwrap_or("").to_string();
 
-    let nums = list_chapter_numbers(proj_dir);
-    let word_mode = is_word_counted_language(&profile.content_language);
-    let mut total_chars = 0usize;
-    for n in &nums {
-        if let Ok(txt) = fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{n:03}.md"))) {
-            total_chars += if word_mode {
-                txt.split_whitespace().count()
-            } else {
-                txt.chars().filter(|c| !c.is_whitespace()).count()
-            };
-        }
-    }
+    let (chapter_count, total_chars) = if let Some(rows) = index {
+        (rows.len(), rows.iter().map(|row| row.char_count).sum())
+    } else {
+        let nums = list_chapter_numbers(proj_dir);
+        let words = is_word_counted_language(&profile.content_language);
+        (nums.len(), nums.iter().map(|&n| super::chapter_stats::display(proj_dir, n, words, None).count).sum())
+    };
 
     let ledger = read_latest_ledger(proj_dir);
     let continuity_facts_count = ledger
@@ -166,7 +165,7 @@ pub fn build_overview(proj_dir: &Path) -> Option<ProjectOverview> {
         orientation: profile.orientation,
         content_language: profile.content_language,
         logline,
-        chapter_count: nums.len(),
+        chapter_count,
         total_chars,
         continuity_facts_count,
         parent_project: meta.get("parent_project").and_then(Value::as_str).map(String::from),
@@ -181,15 +180,17 @@ pub fn build_overview(proj_dir: &Path) -> Option<ProjectOverview> {
 
 /// 列出 `projects/` 下所有有效项目并按最近更新时间降序排列。
 pub fn list_projects(workspace_root: &Path) -> AppResult<Vec<ProjectOverview>> {
-    let projects_root = crate::security::path_policy::resolve_projects_root(workspace_root);
-    if !projects_root.is_dir() {
-        return Ok(Vec::new());
-    }
+    let projects_root = crate::security::path_policy::checked_projects_root(workspace_root)?;
+    let entries = match fs::read_dir(&projects_root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+            && projects_root == workspace_root.join("projects") => return Ok(Vec::new()),
+        Err(e) => return Err(AppError::io(format!("无法读取项目目录，请检查连接和权限（{}）", e.kind()))),
+    };
     let mut list = Vec::new();
-    let entries = fs::read_dir(&projects_root)
-        .map_err(|e| AppError::io(format!("读取 projects 目录失败: {e}")))?;
-    for entry in entries.flatten() {
-        let path = entry.path();
+    for entry in entries {
+        crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
+        let path = entry.map_err(|_| AppError::io("读取书架目录项失败，请刷新重试"))?.path();
         if path.is_dir() {
             if let Some(ov) = build_overview(&path) {
                 list.push(ov);
@@ -203,7 +204,6 @@ pub fn list_projects(workspace_root: &Path) -> AppResult<Vec<ProjectOverview>> {
 /// 加载指定项目的完整五阶段归一化详情数据。
 pub fn get_project_detail(workspace_root: &Path, slug: &str) -> AppResult<ProjectDetail> {
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
-    let overview = build_overview(&proj_dir).ok_or_else(|| AppError::not_found("无法解析项目摘要"))?;
     let story_bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
     let creation_profile = load_creation_profile(&proj_dir, &story_bible);
     let greenlight_session = read_json_opt(&proj_dir.join("greenlight_session.json"));
@@ -234,7 +234,8 @@ pub fn get_project_detail(workspace_root: &Path, slug: &str) -> AppResult<Projec
 
     let titles = collect_chapter_titles(&proj_dir);
     let chapter_index = build_chapter_index(&proj_dir, &story_bible);
-    let all_nums = list_chapter_numbers(&proj_dir);
+    let overview = overview(&proj_dir, Some(&chapter_index)).ok_or_else(|| AppError::not_found("无法解析项目摘要"))?;
+    let all_nums: Vec<_> = chapter_index.iter().map(|row| row.chapter_num).collect();
     // 超长篇（>40章，如千章连载）仅预载前20章与最新2章正文，其余章节点击时毫秒级按需读取
     let preload_nums: Vec<u32> = if all_nums.len() <= 40 {
         all_nums.clone()
@@ -251,6 +252,7 @@ pub fn get_project_detail(workspace_root: &Path, slug: &str) -> AppResult<Projec
     let mut chapters = Vec::new();
     let word_mode = is_word_counted_language(&creation_profile.content_language);
     for n in preload_nums {
+        crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
         let text = fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{n:03}.md"))).unwrap_or_default();
         let char_count = if word_mode {
             text.split_whitespace().count()

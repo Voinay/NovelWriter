@@ -109,29 +109,27 @@ pub async fn confirm_premise_and_write_cmd(
 
 /// 列出指定章节的历史备份快照列表（用于重写后一键撤销恢复）。
 #[tauri::command]
-pub fn list_chapter_revisions_cmd(
+pub async fn list_chapter_revisions_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     chapter_num: u32,
 ) -> IpcResponse<Vec<ChapterRevision>> {
-    IpcResponse::from_result(
-        ensure_trusted_window(&window).and_then(|_| list_chapter_revisions(&state.root(), &slug, chapter_num)),
-    )
+    super::file_worker::READ.tracked(window, "scan", move |root, _| {
+        list_chapter_revisions(root, &slug, chapter_num)
+    }).await
 }
 
 /// 恢复指定章节的历史版本快照（恢复前先备份当前稿件）。
 #[tauri::command]
-pub fn restore_chapter_revision_cmd(
+pub async fn restore_chapter_revision_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     slug: String,
     chapter_num: u32,
     file_name: String,
 ) -> IpcResponse<ProjectDetail> {
-    IpcResponse::from_result(ensure_trusted_window(&window).and_then(|_| {
-        restore_chapter_revision(&state.root(), &slug, chapter_num, &file_name)
-    }))
+    super::file_worker::project_write(window, move |root, _| {
+        restore_chapter_revision(root, &slug, chapter_num, &file_name)
+    }).await
 }
 
 /// 推翻重写单章，或从指定章起连带重编并重写至末章（自动备份全部旧稿）。

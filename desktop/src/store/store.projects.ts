@@ -54,7 +54,7 @@ export interface ProjectSlice {
   lastGeneralReceipt: GeneralExportReceipt | null;
   lastExportReceipt: ExportBundleReceipt | null;
   bootstrapStudio: () => Promise<void>;
-  refreshProjects: () => Promise<void>;
+  refreshProjects: () => Promise<boolean>;
   startNewProjectDraft: () => void;
   selectProject: (slug: string, autoPickStage?: boolean) => Promise<void>;
   renameProject: (slug: string, newTitle: string) => Promise<boolean>;
@@ -70,243 +70,281 @@ export interface ProjectSlice {
 
 type FullState = ProjectSlice & UISlice & ToastSlice & GenerationSlice;
 
-export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> = (set, get) => ({
-  projects: [],
-  genrePresets: [],
-  contentLanguages: [],
-  activeSlug: null,
-  activeDetail: null,
-  activeChapterNum: 1,
-  detailTimestamp: 0,
-  settings: null,
-  voiceCatalogs: null,
-  customVoices: [],
-  lastGeneralReceipt: null,
-  lastExportReceipt: null,
+export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> = (set, get) => {
+  // 每个 store 独立计数。A → B → A 时，同名项目也不能接收前一次的回包。
+  let selection = 0;
+  let shelf = 0;
+  return {
+    projects: [],
+    genrePresets: [],
+    contentLanguages: [],
+    activeSlug: null,
+    activeDetail: null,
+    activeChapterNum: 1,
+    detailTimestamp: 0,
+    settings: null,
+    voiceCatalogs: null,
+    customVoices: [],
+    lastGeneralReceipt: null,
+    lastExportReceipt: null,
 
-  bootstrapStudio: async () => {
-    try {
-      const [settingsRes, genresRes, langsRes, voicesRes, customVoicesRes, listRes] =
-        await Promise.all([
-          fetchStudioSettings(),
-          fetchGenrePresets(),
-          fetchContentLanguages(),
-          fetchVoiceCatalogs(),
-          fetchCustomVoices(),
-          fetchProjectList(),
-        ]);
-      set({
-        settings: settingsRes.data,
-        genrePresets: genresRes.data,
-        contentLanguages: langsRes.data,
-        voiceCatalogs: voicesRes.data,
-        customVoices: customVoicesRes.data,
-        projects: listRes.data,
-      });
-      if (listRes.data.length > 0 && !get().activeSlug) {
-        await get().selectProject(listRes.data[0].slug, true);
-      }
-    } catch (err) {
-      get().pushToast("error", err instanceof Error ? err.message : String(err));
-    }
-  },
-
-  refreshProjects: async () => {
-    try {
-      const res = await fetchProjectList();
-      set({ projects: res.data });
-    } catch (err) {
-      get().pushToast("error", err instanceof Error ? err.message : String(err));
-    }
-  },
-
-  startNewProjectDraft: () => {
-    set({
-      activeSlug: null,
-      activeDetail: null,
-      lastGeneralReceipt: null,
-      lastExportReceipt: null,
-      bibleUpdatedHint: false,
-      activeStage: "setup",
-    });
-  },
-
-  selectProject: async (slug, autoPickStage = false) => {
-    set({
-      activeSlug: slug,
-      lastGeneralReceipt: null,
-      lastExportReceipt: null,
-      bibleUpdatedHint: false,
-    });
-    try {
-      const { data, timestamp } = await fetchProjectDetail(slug);
-      if (get().activeSlug !== slug) return;
-      const firstChapter = data.chapterIndex[0]?.chapterNum ?? data.chapters[0]?.chapterNum ?? 1;
-      set((state) => {
-        const exists = state.projects.some((p) => p.slug === data.overview.slug);
-        const nextProjects = exists
-          ? state.projects.map((p) => (p.slug === data.overview.slug ? data.overview : p))
-          : [data.overview, ...state.projects];
-        return {
-          projects: nextProjects,
-          activeDetail: data,
-          detailTimestamp: timestamp,
-          activeChapterNum: firstChapter,
-        };
-      });
-      if (autoPickStage) {
-        set({ activeStage: data.chapterIndex.length > 0 ? "novel" : "setup" });
-      }
-    } catch (err) {
-      get().pushToast("error", err instanceof Error ? err.message : String(err));
-    }
-  },
-
-  renameProject: async (slug, newTitle) => {
-    const clean = newTitle.trim();
-    if (!clean) {
-      get().pushToast("info", "书名不能为空。");
-      return false;
-    }
-    try {
-      const { data, timestamp } = await renameProjectTitle(slug, clean);
-      set((state) => {
-        const exists = state.projects.some((p) => p.slug === data.overview.slug);
-        const nextProjects = exists
-          ? state.projects.map((p) => (p.slug === data.overview.slug ? data.overview : p))
-          : [data.overview, ...state.projects];
-        const isCurrent = state.activeSlug === data.overview.slug;
-        return {
-          projects: nextProjects,
-          ...(isCurrent ? { activeDetail: data, detailTimestamp: timestamp } : {}),
-        };
-      });
-      get().pushToast("success", `书名已更新为《${clean}》！`);
-      return true;
-    } catch (err) {
-      get().pushToast("error", err instanceof Error ? err.message : String(err));
-      return false;
-    }
-  },
-
-  applyUpdatedDetail: (detail, timestamp) => {
-    set((state) => {
-      if (timestamp < state.detailTimestamp && state.activeSlug === detail.overview.slug) {
-        return state;
-      }
-      const hasCurrent = detail.chapterIndex.some((c) => c.chapterNum === state.activeChapterNum);
-      const nextCh =
-        state.activeSlug === detail.overview.slug && hasCurrent
-          ? state.activeChapterNum
-          : detail.chapterIndex[detail.chapterIndex.length - 1]?.chapterNum ?? 1;
-      const exists = state.projects.some((p) => p.slug === detail.overview.slug);
-      const nextProjects = exists
-        ? state.projects.map((p) => (p.slug === detail.overview.slug ? detail.overview : p))
-        : [detail.overview, ...state.projects];
-      return {
-        projects: nextProjects,
-        activeSlug: detail.overview.slug,
-        activeDetail: detail,
-        detailTimestamp: timestamp,
-        activeChapterNum: nextCh,
-      };
-    });
-  },
-
-  setActiveChapterNum: (activeChapterNum) => {
-    set({ activeChapterNum });
-    const detail = get().activeDetail;
-    const slug = get().activeSlug;
-    if (!detail || !slug) return;
-    if (!detail.chapters.some((c) => c.chapterNum === activeChapterNum)) {
-      void fetchChapterFull(slug, activeChapterNum)
-        .then(({ data }) => {
-          set((state) => {
-            if (!state.activeDetail || state.activeSlug !== slug) return state;
-            if (state.activeDetail.chapters.some((c) => c.chapterNum === data.chapterNum)) {
-              return state;
-            }
-            const nextChapters = [...state.activeDetail.chapters, data].sort(
-              (a, b) => a.chapterNum - b.chapterNum,
-            );
-            return {
-              activeDetail: { ...state.activeDetail, chapters: nextChapters },
-            };
-          });
-        })
-        .catch((err) => {
-          get().pushToast("error", err instanceof Error ? err.message : String(err));
+    bootstrapStudio: async () => {
+      const list = ++shelf;
+      const selected = selection;
+      try {
+        const [settingsRes, genresRes, langsRes, voicesRes, customVoicesRes, listRes] =
+          await Promise.all([
+            fetchStudioSettings(),
+            fetchGenrePresets(),
+            fetchContentLanguages(),
+            fetchVoiceCatalogs(),
+            fetchCustomVoices(),
+            fetchProjectList().catch((err) => {
+              if (list === shelf) get().pushToast("error", err instanceof Error ? err.message : String(err));
+              return null;
+            }),
+          ]);
+        set({
+          settings: get().settings ?? settingsRes.data,
+          genrePresets: genresRes.data,
+          contentLanguages: langsRes.data,
+          voiceCatalogs: voicesRes.data,
+          customVoices: customVoicesRes.data,
+          ...(listRes && list === shelf ? { projects: listRes.data } : {}),
         });
-    }
-  },
+        if (listRes && list === shelf && selected === selection && listRes.data.length > 0 && !get().activeSlug) {
+          await get().selectProject(listRes.data[0].slug, true);
+        }
+      } catch (err) {
+        get().pushToast("error", err instanceof Error ? err.message : String(err));
+      }
+    },
 
-  setSettingsState: (settings) => set({ settings }),
-  setCustomVoices: (customVoices) => set({ customVoices }),
+    refreshProjects: async () => {
+      const list = ++shelf;
+      try {
+        const res = await fetchProjectList();
+        if (list !== shelf) return false;
+        set({ projects: res.data });
+        return true;
+      } catch (err) {
+        if (list === shelf) get().pushToast("error", err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    },
 
-  triggerSyncArchivist: async (forceRescan = false) => {
-    const slug = get().activeSlug;
-    if (!slug || get().busyLabel) return;
-    set({ busyLabel: "🧭 专职场记 Agent 正在逐章清点角色、换装、独立道具与剧情简要..." });
-    try {
-      const { data, timestamp } = await runSyncArchivist(slug, forceRescan);
-      get().applyUpdatedDetail(data, timestamp);
-      get().pushToast("success", "专职场记已完成逐章角色、换装、独立道具与剧情简要入账！");
-    } catch (err) {
-      get().pushToast("error", err instanceof Error ? err.message : String(err));
-    } finally {
-      set({ busyLabel: null, progressEvent: null });
-    }
-  },
+    startNewProjectDraft: () => {
+      ++selection;
+      set({
+        activeSlug: null,
+        activeDetail: null,
+        lastGeneralReceipt: null,
+        lastExportReceipt: null,
+        bibleUpdatedHint: false,
+        activeStage: "setup",
+      });
+    },
 
-  triggerCompileDrama: async (config) => {
-    const slug = get().activeSlug;
-    if (!slug || get().busyLabel) return;
-    set({ busyLabel: "正在按所选规格编译音画分镜、后期 BGM 卡点与多语种声线..." });
-    try {
-      const { data, timestamp } = await compileDramaPack(slug, config);
-      get().applyUpdatedDetail(data, timestamp);
-      set({ bibleUpdatedHint: false });
-      get().pushToast("success", "分集音画同步分镜、后期 BGM 卡点建议单与声画设定已就绪！");
-    } catch (err) {
-      get().pushToast("error", err instanceof Error ? err.message : String(err));
-    } finally {
-      set({ busyLabel: null, progressEvent: null });
-    }
-  },
+    selectProject: async (slug, autoPickStage = false) => {
+      const selected = ++selection;
+      const changed = get().activeSlug !== slug;
+      set({
+        activeSlug: slug,
+        ...(changed ? { activeDetail: null, detailTimestamp: 0, lastGeneralReceipt: null, lastExportReceipt: null } : {}),
+        bibleUpdatedHint: false,
+      });
+      const baseline = get().detailTimestamp;
+      try {
+        const { data, timestamp } = await fetchProjectDetail(slug);
+        if (selected !== selection || get().activeSlug !== slug || get().detailTimestamp !== baseline) return;
+        const firstChapter = data.chapterIndex[0]?.chapterNum ?? data.chapters[0]?.chapterNum ?? 1;
+        set((state) => {
+          const exists = state.projects.some((p) => p.slug === data.overview.slug);
+          const nextProjects = exists
+            ? state.projects.map((p) => (p.slug === data.overview.slug ? data.overview : p))
+            : [data.overview, ...state.projects];
+          return {
+            projects: nextProjects,
+            activeDetail: data,
+            detailTimestamp: timestamp,
+            activeChapterNum: firstChapter,
+          };
+        });
+        if (autoPickStage) {
+          set({ activeStage: data.chapterIndex.length > 0 ? "novel" : "setup" });
+        }
+      } catch (err) {
+        if (selected !== selection) return;
+        get().pushToast("error", err instanceof Error ? err.message : String(err));
+      }
+    },
 
-  triggerGeneralExport: async (opts) => {
-    const slug = get().activeSlug;
-    if (!slug || get().busyLabel) return null;
-    set({ busyLabel: "正在导出松耦合通用创作材料包..." });
-    try {
-      const { data } = await exportGeneralPack(slug, opts);
-      set({ lastGeneralReceipt: data });
-      await get().selectProject(slug, false);
-      get().pushToast("success", `已导出 ${data.exportedFilesCount} 份标准创作文件！`);
-      return data;
-    } catch (err) {
-      get().pushToast("error", err instanceof Error ? err.message : String(err));
-      return null;
-    } finally {
-      set({ busyLabel: null });
-    }
-  },
+    renameProject: async (slug, newTitle) => {
+      const selected = selection;
+      const baseline = get().detailTimestamp;
+      const clean = newTitle.trim();
+      if (!clean) {
+        get().pushToast("info", "书名不能为空。");
+        return false;
+      }
+      try {
+        const { data, timestamp } = await renameProjectTitle(slug, clean);
+        if (selected !== selection || baseline !== get().detailTimestamp) return true;
+        set((state) => {
+          const exists = state.projects.some((p) => p.slug === data.overview.slug);
+          const nextProjects = exists
+            ? state.projects.map((p) => (p.slug === data.overview.slug ? data.overview : p))
+            : [data.overview, ...state.projects];
+          const isCurrent = state.activeSlug === data.overview.slug;
+          return {
+            projects: nextProjects,
+            ...(isCurrent ? { activeDetail: data, detailTimestamp: timestamp } : {}),
+          };
+        });
+        get().pushToast("success", `书名已更新为《${clean}》！`);
+        return true;
+      } catch (err) {
+        get().pushToast("error", err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    },
 
-  triggerExportBundle: async (opts) => {
-    const slug = get().activeSlug;
-    if (!slug || get().busyLabel) return null;
-    set({ busyLabel: "正在打包 AI-Canvas 归档..." });
-    try {
-      const { data } = await exportAiCanvasBundle(slug, opts);
-      set({ lastExportReceipt: data });
-      await get().selectProject(slug, false);
-      get().pushToast("success", `已生成 ${data.slug}.aicanvas (${data.assetCount} 项资产)！`);
-      return data;
-    } catch (err) {
-      get().pushToast("error", err instanceof Error ? err.message : String(err));
-      return null;
-    } finally {
-      set({ busyLabel: null });
-    }
-  },
-});
+    applyUpdatedDetail: (detail, timestamp) => {
+      set((state) => {
+        if (timestamp < state.detailTimestamp && state.activeSlug === detail.overview.slug) {
+          return state;
+        }
+        const hasCurrent = detail.chapterIndex.some((c) => c.chapterNum === state.activeChapterNum);
+        const nextCh =
+          state.activeSlug === detail.overview.slug && hasCurrent
+            ? state.activeChapterNum
+            : detail.chapterIndex[detail.chapterIndex.length - 1]?.chapterNum ?? 1;
+        const exists = state.projects.some((p) => p.slug === detail.overview.slug);
+        const nextProjects = exists
+          ? state.projects.map((p) => (p.slug === detail.overview.slug ? detail.overview : p))
+          : [detail.overview, ...state.projects];
+        return {
+          projects: nextProjects,
+          activeSlug: detail.overview.slug,
+          activeDetail: detail,
+          detailTimestamp: timestamp,
+          activeChapterNum: nextCh,
+        };
+      });
+    },
+
+    setActiveChapterNum: (activeChapterNum) => {
+      set({ activeChapterNum });
+      const detail = get().activeDetail;
+      const slug = get().activeSlug;
+      if (!detail || !slug) return;
+      if (!detail.chapters.some((c) => c.chapterNum === activeChapterNum)) {
+        const selected = selection;
+        const baseline = get().detailTimestamp;
+        void fetchChapterFull(slug, activeChapterNum)
+          .then(({ data }) => {
+            set((state) => {
+              if (selected !== selection || state.detailTimestamp !== baseline || !state.activeDetail || state.activeSlug !== slug) return state;
+              if (state.activeDetail.chapters.some((c) => c.chapterNum === data.chapterNum)) {
+                return state;
+              }
+              const nextChapters = [...state.activeDetail.chapters, data].sort(
+                (a, b) => a.chapterNum - b.chapterNum,
+              );
+              return {
+                activeDetail: { ...state.activeDetail, chapters: nextChapters },
+              };
+            });
+          })
+          .catch((err) => {
+            if (selected !== selection || get().activeChapterNum !== activeChapterNum) return;
+            get().pushToast("error", err instanceof Error ? err.message : String(err));
+          });
+      }
+    },
+
+    setSettingsState: (settings) => {
+      const previous = get().settings;
+      if (previous && previous.projectsDir !== settings.projectsDir) {
+        ++shelf;
+        get().startNewProjectDraft();
+        set({ projects: [] });
+      }
+      set({ settings });
+    },
+    setCustomVoices: (customVoices) => set({ customVoices }),
+
+    triggerSyncArchivist: async (forceRescan = false) => {
+      const slug = get().activeSlug;
+      if (!slug || get().busyLabel) return;
+      set({ busyLabel: "🧭 专职场记 Agent 正在逐章清点角色、换装、独立道具与剧情简要..." });
+      try {
+        const { data, timestamp } = await runSyncArchivist(slug, forceRescan);
+        get().applyUpdatedDetail(data, timestamp);
+        get().pushToast("success", "专职场记已完成逐章角色、换装、独立道具与剧情简要入账！");
+      } catch (err) {
+        get().pushToast("error", err instanceof Error ? err.message : String(err));
+      } finally {
+        set({ busyLabel: null, progressEvent: null });
+      }
+    },
+
+    triggerCompileDrama: async (config) => {
+      const slug = get().activeSlug;
+      if (!slug || get().busyLabel) return;
+      set({ busyLabel: "正在按所选规格编译音画分镜、后期 BGM 卡点与多语种声线..." });
+      try {
+        const { data, timestamp } = await compileDramaPack(slug, config);
+        get().applyUpdatedDetail(data, timestamp);
+        set({ bibleUpdatedHint: false });
+        get().pushToast("success", "分集音画同步分镜、后期 BGM 卡点建议单与声画设定已就绪！");
+      } catch (err) {
+        get().pushToast("error", err instanceof Error ? err.message : String(err));
+      } finally {
+        set({ busyLabel: null, progressEvent: null });
+      }
+    },
+
+    triggerGeneralExport: async (opts) => {
+      const slug = get().activeSlug;
+      const selected = selection;
+      if (!slug || get().busyLabel) return null;
+      set({ busyLabel: "正在导出松耦合通用创作材料包..." });
+      try {
+        const { data } = await exportGeneralPack(slug, opts);
+        if (selected !== selection || get().activeSlug !== slug) return null;
+        set({ lastGeneralReceipt: data });
+        void get().refreshProjects();
+        get().pushToast("success", `已导出 ${data.exportedFilesCount} 份标准创作文件！`);
+        return data;
+      } catch (err) {
+        if (selected !== selection) return null;
+        get().pushToast("error", err instanceof Error ? err.message : String(err));
+        return null;
+      } finally {
+        set({ busyLabel: null });
+      }
+    },
+
+    triggerExportBundle: async (opts) => {
+      const slug = get().activeSlug;
+      const selected = selection;
+      if (!slug || get().busyLabel) return null;
+      set({ busyLabel: "正在打包 AI-Canvas 归档..." });
+      try {
+        const { data } = await exportAiCanvasBundle(slug, opts);
+        if (selected !== selection || get().activeSlug !== slug) return null;
+        set({ lastExportReceipt: data });
+        void get().refreshProjects();
+        get().pushToast("success", `已生成 ${data.slug}.aicanvas (${data.assetCount} 项资产)！`);
+        return data;
+      } catch (err) {
+        if (selected !== selection) return null;
+        get().pushToast("error", err instanceof Error ? err.message : String(err));
+        return null;
+      } finally {
+        set({ busyLabel: null });
+      }
+    },
+  };
+};

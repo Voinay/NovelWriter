@@ -6,16 +6,14 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 
 import { AlertTriangle, ChevronDown, ChevronRight, KeyRound, RefreshCw } from "lucide-react";
 
+import { useLatestRead } from "../../lib/useLatestRead";
 import { useI18n } from "../../i18n";
 import {
   cancelAudiobookTask,
   compileAudiobookScript,
   fetchAudioSettings,
   fetchAudiobookCatalog,
-  fetchAudiobookWorkspace,
-  fetchProjectAudiobooks,
   probeBreezeStatus,
-  readAudiobookAudioUri,
   renderAudiobook,
   saveAudiobookWorkspace,
 } from "../../services/audiobookService";
@@ -24,15 +22,14 @@ import { useStudioStore } from "../../store/useStudioStore";
 
 import { AudiobookControlsCard } from "./AudiobookControlsCard";
 import { AudiobookPlayerAndHistory } from "./AudiobookPlayerAndHistory";
+import { useEpisodeReads } from "./useEpisodeReads";
 import { AudiobookScriptEditor } from "./AudiobookScriptEditor";
 
 import type {
   AudioTtsProvider,
   AudiobookCatalogView,
-  AudiobookEpisodeSummary,
   AudiobookMode,
   AudiobookRenderReceipt,
-  AudiobookWorkspaceBundle,
   BreezeStatusView,
   MaskedAudioSettings,
 } from "../../types/audiobook";
@@ -48,8 +45,6 @@ export const AudiobookStudioPanel: React.FC = () => {
   const [catalog, setCatalog] = useState<AudiobookCatalogView | null>(null);
   const [audioSettings, setAudioSettings] = useState<MaskedAudioSettings | null>(null);
   const [breezeStatus, setBreezeStatus] = useState<BreezeStatusView | null>(null);
-  const [episodes, setEpisodes] = useState<AudiobookEpisodeSummary[]>([]);
-  const [workspace, setWorkspace] = useState<AudiobookWorkspaceBundle | null>(null);
   const [chapterNum, setChapterNum] = useState<number>(1);
   const [provider, setProvider] = useState<AudioTtsProvider>("fish");
   const [mode, setMode] = useState<AudiobookMode>("full");
@@ -67,20 +62,19 @@ export const AudiobookStudioPanel: React.FC = () => {
   const [upperCollapsed, setUpperCollapsed] = useState(false);
 
   const [lastReceipt, setLastReceipt] = useState<AudiobookRenderReceipt | null>(null);
-  const [playingSrc, setPlayingSrc] = useState<string | null>(null);
-  const [playingLabel, setPlayingLabel] = useState<string>("");
 
   const slug = activeDetail?.overview.slug ?? "";
+  const beginAction = useLatestRead(JSON.stringify([slug, chapterNum]));
   const chapters = useMemo(() => activeDetail?.chapters ?? [], [activeDetail]);
 
-  const handleLoadAudio = useCallback(async (mp3Path: string, label: string) => {
-    if (!slug) return;
-    try {
-      const { data } = await readAudiobookAudioUri(slug, mp3Path);
-      setPlayingSrc(data);
-      setPlayingLabel(label);
-    } catch (err) { pushToast("error", err instanceof Error ? err.message : String(err)); }
-  }, [slug, pushToast]);
+  const { episodes, workspace, setWorkspace, refreshProjectState, handleLoadAudio, playingSrc, playingLabel } =
+    useEpisodeReads(slug, chapterNum, setProvider);
+  useEffect(() => {
+    setDirtyCount(0);
+    setLastReceipt(null);
+    setLastError(null);
+    setLastSavedAt("");
+  }, [slug, chapterNum]);
 
   const refreshMetadata = useCallback(async () => {
     try {
@@ -97,40 +91,12 @@ export const AudiobookStudioPanel: React.FC = () => {
     } catch { /* 静默降级 */ }
   }, []);
 
-  const refreshProjectState = useCallback(async () => {
-    if (!slug) return;
-    try {
-      const [listRes, wsRes] = await Promise.all([
-        fetchProjectAudiobooks(slug),
-        fetchAudiobookWorkspace(slug, chapterNum),
-      ]);
-      setEpisodes(listRes.data);
-      setWorkspace(wsRes.data);
-      const currentEp = listRes.data.find((e) => e.chapterNum === chapterNum);
-      if (currentEp?.provider && ["breeze", "fish", "doubao", "qwen", "custom"].includes(currentEp.provider)) {
-        setProvider(currentEp.provider as AudioTtsProvider);
-      }
-      if (currentEp?.hasMp3 && currentEp.outputMp3) {
-        void handleLoadAudio(
-          currentEp.outputMp3,
-          `${currentEp.title}（${currentEp.provider ?? "mp3"} · ${currentEp.durationSec ?? ""}s）`,
-        );
-      } else {
-        setPlayingSrc(null);
-        setPlayingLabel("");
-      }
-    } catch {
-      setWorkspace(null);
-    }
-  }, [slug, chapterNum, handleLoadAudio]);
-
   useEffect(() => { if (!settingsModalOpen) void refreshMetadata(); }, [refreshMetadata, settingsModalOpen]);
   useEffect(() => {
     if (chapters.length > 0 && !chapters.some((c) => c.chapterNum === chapterNum)) {
       setChapterNum(chapters[0].chapterNum);
     }
   }, [chapters, chapterNum]);
-  useEffect(() => { void refreshProjectState(); }, [refreshProjectState]);
   useEffect(() => {
     if (!busyAction) { setElapsedSec(0); setCancelling(false); return; }
     const start = Date.now();
@@ -140,15 +106,18 @@ export const AudiobookStudioPanel: React.FC = () => {
 
   useEffect(() => {
     if (!workspace || dirtyCount === 0 || !slug || busyAction) return;
+    if (workspace.script.projectSlug !== slug || workspace.script.chapterNum !== chapterNum) return;
+    let current = true;
     const timer = window.setTimeout(() => {
       void saveAudiobookWorkspace({ slug, chapterNum, script: workspace.script, cast: workspace.cast, mixConfig: workspace.mixConfig })
         .then(() => {
+          if (!current) return;
           setDirtyCount(0);
           setLastSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
         })
         .catch(() => {});
     }, 2200);
-    return () => window.clearTimeout(timer);
+    return () => { current = false; window.clearTimeout(timer); };
   }, [dirtyCount, workspace, slug, chapterNum, busyAction]);
 
   if (!activeDetail) {
@@ -171,12 +140,15 @@ export const AudiobookStudioPanel: React.FC = () => {
   const handleCompileOnly = async () => {
     setLastError(null);
     setBusyAction("compiling");
+    const current = beginAction();
     try {
       const { data } = await compileAudiobookScript({ slug, chapterNum, provider, mode, targetDurationSec: targetSec });
+      if (!current()) return;
       setWorkspace(data);
       await refreshProjectState();
       pushToast("success", `第 ${chapterNum} 章有声剧本已编译（${data.script.lines.length} 句）`);
     } catch (err) {
+      if (!current()) return;
       const msg = err instanceof Error ? err.message : String(err);
       setLastError(msg);
       pushToast("error", msg);
@@ -186,13 +158,16 @@ export const AudiobookStudioPanel: React.FC = () => {
   const handleSaveWorkspace = async () => {
     if (!workspace) return;
     setSavingScript(true);
+    const current = beginAction();
     try {
       const { data } = await saveAudiobookWorkspace({ slug, chapterNum, script: workspace.script, cast: workspace.cast, mixConfig: workspace.mixConfig });
+      if (!current()) return;
       setWorkspace(data);
       setDirtyCount(0);
       setLastSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
-      pushToast("success", "已保存全部修改（之后任意改动也会每 1.5 秒自动落盘）");
+      pushToast("success", "已保存全部修改");
     } catch (err) {
+      if (!current()) return;
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally { setSavingScript(false); }
   };
@@ -200,9 +175,11 @@ export const AudiobookStudioPanel: React.FC = () => {
   const handleRenderMp3 = async () => {
     setLastError(null);
     setBusyAction("rendering");
+    const current = beginAction();
     try {
       if (workspace) {
         const saved = await saveAudiobookWorkspace({ slug, chapterNum, script: workspace.script, cast: workspace.cast, mixConfig: workspace.mixConfig });
+        if (!current()) return;
         setWorkspace(saved.data);
       }
       const { data } = await renderAudiobook({
@@ -212,11 +189,16 @@ export const AudiobookStudioPanel: React.FC = () => {
         enableQa: Boolean(audioSettings?.audioQaEnabled && enableQa),
         mode, targetDurationSec: targetSec, recompileScript: false,
       });
+      if (!current()) return;
       setLastReceipt(data);
-      await refreshProjectState();
-      await handleLoadAudio(data.outputMp3, `${data.title}（${data.provider} · ${data.durationSec}s）`);
+      await Promise.all([
+        refreshProjectState(false),
+        handleLoadAudio(data.outputMp3, `${data.title}（${data.provider} · ${data.durationSec}s）`),
+      ]);
+      if (!current()) return;
       pushToast("success", `纯 .mp3 有声读物已生成（${data.durationSec} 秒）`);
     } catch (err) {
+      if (!current()) return;
       const msg = err instanceof Error ? err.message : String(err);
       setLastError(msg);
       pushToast("error", msg);
@@ -334,11 +316,12 @@ export const AudiobookStudioPanel: React.FC = () => {
             upperCollapsed={upperCollapsed}
             onToggleUpperCollapsed={() => setUpperCollapsed((v) => !v)}
             onChangeWorkspace={(next) => {
+              beginAction();
               setWorkspace(next);
               setDirtyCount((c) => c + 1);
             }}
             onCatalogUpdated={setCatalog}
-            onChapterRemixed={(mp3, dur) => { void handleLoadAudio(mp3, `${workspace.script.title}（${provider} · ${dur}s）`); void refreshProjectState(); }}
+            onChapterRemixed={(mp3, dur) => { void handleLoadAudio(mp3, `${workspace.script.title}（${provider} · ${dur}s）`); void refreshProjectState(false); }}
             onSave={() => void handleSaveWorkspace()}
           />
         )}

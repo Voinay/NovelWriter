@@ -12,6 +12,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tar::Archive;
 
+#[path = "support/export_fixture.rs"]
+mod export_fixture;
+use export_fixture::publish_test_fixture;
+
 struct Workspace(PathBuf);
 
 impl Workspace {
@@ -161,7 +165,8 @@ fn aicanvas_voice_export_preserves_prompt_and_bound_audio() {
     }
     let fixture_dir = std::env::var_os("NOVELWRITER_VOICE_INTEROP_OUT").map(PathBuf::from);
     if let Some(directory) = &fixture_dir {
-        fs::copy(&receipt.aicanvas_path, directory.join("rust-voice.aicanvas")).unwrap();
+        publish_test_fixture(Path::new(&receipt.aicanvas_path), &directory.join("rust-voice.aicanvas"));
+        publish_test_fixture(Path::new(&receipt.aicassets_path), &directory.join("rust-voice.aicassets"));
     }
 
     let options = AiCanvasExportOptions { include_local_voice_clips: false, ..AiCanvasExportOptions::default() };
@@ -174,7 +179,7 @@ fn aicanvas_voice_export_preserves_prompt_and_bound_audio() {
     assert!(drama.iter().all(|actor| actor["voiceClips"] == json!([]) && actor.get("primaryVoiceClipId").is_none()));
     assert!(!members.keys().any(|name| name.starts_with("assets/media/")));
     if let Some(directory) = fixture_dir {
-        fs::copy(&receipt.aicanvas_path, directory.join("rust-voice-disabled.aicanvas")).unwrap();
+        publish_test_fixture(Path::new(&receipt.aicanvas_path), &directory.join("rust-voice-disabled.aicanvas"));
     }
     println!("VOICE_INTEROP_NONCE={nonce} CLIPS=2 DEDUP=1 OPT_OUT=0");
 }
@@ -217,7 +222,7 @@ fn aicanvas_reference_image_export_hydrates_library_and_setup_canvas() {
     let beta_node = nodes.iter().find(|n| n["id"] == "node-setup-char-002").unwrap();
     assert_eq!(beta_node["data"]["status"], "idle");
     if let Some(directory) = std::env::var_os("NOVELWRITER_VOICE_INTEROP_OUT").map(PathBuf::from) {
-        fs::copy(&receipt.aicanvas_path, directory.join("rust-refimg.aicanvas")).unwrap();
+        publish_test_fixture(Path::new(&receipt.aicanvas_path), &directory.join("rust-refimg.aicanvas"));
     }
 }
 

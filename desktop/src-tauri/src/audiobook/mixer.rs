@@ -9,6 +9,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use super::render_job::CheckedCommand;
 
 use crate::audiobook::catalog::find_media_binary;
 use crate::audiobook::sfx_matcher::{match_foley_sfx, resolve_sfx_placement, SfxEntry};
@@ -62,7 +63,7 @@ fn build_bgm_volume_expr(
 fn run_ffmpeg_checked(ffmpeg: &Path, args: &[String], err_prefix: &str) -> AppResult<()> {
     let out = Command::new(ffmpeg)
         .args(args)
-        .output()
+        .checked_output()
         .map_err(|e| AppError::io(format!("{err_prefix}: {e}")))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -97,10 +98,8 @@ pub fn render_audiobook_mix(
     let soft_ratio = cfg.debreath_gate_ratio.clamp(1.3, 2.0);
     let max_overlay_sfx = ((lines.len() as f64) / 4.0).ceil().clamp(12.0, 32.0) as usize;
 
-    let work_dir = out_mp3.parent().unwrap_or_else(|| Path::new(".")).join("_mix_tmp");
-    let _ = fs::remove_dir_all(&work_dir);
-    fs::create_dir_all(&work_dir).map_err(|e| AppError::io(e.to_string()))?;
-
+    let scratch = super::publication::Stage::new(out_mp3)?;
+    let work_dir = &scratch.dir;
     let mut concat_lines: Vec<String> = Vec::with_capacity(line_paths.len() + 2);
     let mut placed_sfx: Vec<PlacedSfx> = Vec::new();
     let mut direct_sfx_log: Vec<String> = Vec::new();
@@ -307,7 +306,6 @@ pub fn render_audiobook_mix(
         out_mp3.to_string_lossy().into_owned(),
     ]);
     run_ffmpeg_checked(&ffmpeg, &args, "最终母带混音失败")?;
-    let _ = fs::remove_dir_all(&work_dir);
 
     let mut all_sfx = direct_sfx_log;
     all_sfx.extend(placed_sfx.into_iter().map(|s| s.rel));

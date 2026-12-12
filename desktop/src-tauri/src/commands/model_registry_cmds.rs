@@ -18,47 +18,43 @@ use crate::StudioAppState;
 
 /// 读取模型中心脱敏视图（接入源列表、可复用模型池、职能绑定与实时生效链）。
 #[tauri::command]
-pub fn get_model_registry_cmd(
+pub async fn get_model_registry_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
 ) -> IpcResponse<MaskedModelRegistryView> {
-    IpcResponse::from_result(
-        ensure_trusted_window(&window).map(|_| read_masked_model_registry(&state.root())),
-    )
+    super::file_worker::READ.command(window, move |root, _| {
+        Ok(read_masked_model_registry(root))
+    }).await
 }
 
 /// 保存模型中心配置（接入源 + 可复用模型库 + 职能绑定）。
 #[tauri::command]
-pub fn save_model_registry_cmd(
+pub async fn save_model_registry_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
     registry: ModelRegistryInput,
 ) -> IpcResponse<MaskedModelRegistryView> {
-    IpcResponse::from_result(
-        ensure_trusted_window(&window).and_then(|_| save_model_registry(&state.root(), registry)),
-    )
+    super::file_worker::WRITE.command(window, move |root, _| {
+        save_model_registry(root, registry)
+    }).await
 }
 
 /// 一键将工作区 `.env` / `prototype/.env` 的网关与模型导入模型中心。
 #[tauri::command]
-pub fn import_env_to_registry_cmd(
+pub async fn import_env_to_registry_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
 ) -> IpcResponse<MaskedModelRegistryView> {
-    IpcResponse::from_result(
-        ensure_trusted_window(&window).and_then(|_| import_env_into_registry(&state.root())),
-    )
+    super::file_worker::WRITE.command(window, move |root, _| {
+        import_env_into_registry(root)
+    }).await
 }
 
 /// 将模型中心当前生效的主网关与核心槽位原地同步回写到工作区 `.env`（保留其余注释与变量）。
 #[tauri::command]
-pub fn sync_registry_to_env_cmd(
+pub async fn sync_registry_to_env_cmd(
     window: WebviewWindow,
-    state: State<'_, StudioAppState>,
 ) -> IpcResponse<String> {
-    IpcResponse::from_result(
-        ensure_trusted_window(&window).and_then(|_| sync_registry_to_env(&state.root())),
-    )
+    super::file_worker::WRITE.command(window, move |root, _| {
+        sync_registry_to_env(root)
+    }).await
 }
 
 /// 按指定协议（OpenAI Chat/Responses、Gemini、Anthropic）为单个接入源拉取可用模型列表。

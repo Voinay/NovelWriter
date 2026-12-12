@@ -7,12 +7,14 @@
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::io::{Read, Write};
+use crate::security::path_policy::checked_projects_root;
 
 use crate::drama::voice_actions::VoicePreviewResult;
-use crate::novel::storage::{atomic_write_json, read_json_opt, utc_now_iso};
+use crate::novel::storage::{atomic_write_json, utc_now_iso};
 use crate::response::{AppError, AppResult};
 
 const MAX_CUSTOM_AUDIO_BYTES: usize = 25 * 1024 * 1024;
@@ -47,32 +49,44 @@ pub struct SaveCustomVoiceInput {
     pub base64_audio: Option<String>,
 }
 
-fn registry_path(workspace_root: &Path) -> std::path::PathBuf {
-    crate::security::path_policy::resolve_projects_root(workspace_root).join(".custom_voices.json")
+const MEDIA: &str = ".custom_voices_media";
+const REGISTRY: &str = ".custom_voices.json";
+
+fn plain(path: &Path, directory: bool) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else { return false };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 { return false; }
+    }
+    if directory { meta.is_dir() } else { meta.is_file() }
 }
 
-fn media_dir(workspace_root: &Path) -> std::path::PathBuf {
-    crate::security::path_policy::resolve_projects_root(workspace_root).join(".custom_voices_media")
+pub(crate) fn sample_path(root: &Path, rel: &str) -> Option<PathBuf> {
+    let name = rel.strip_prefix(".custom_voices_media/")?;
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':']) { return None; }
+    let dir = root.join(MEDIA);
+    let file = dir.join(name);
+    (plain(&dir, true) && plain(&file, false)).then_some(file)
+}
+
+fn read_registry(root: &Path) -> AppResult<Vec<CustomVoiceEntry>> {
+    let path = root.join(REGISTRY);
+    if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(Vec::new());
+    }
+    if !plain(&path, false) { return Err(AppError::io("自建音色目录不可读")); }
+    #[derive(Deserialize)]
+    struct Registry { voices: Vec<CustomVoiceEntry> }
+    let file = fs::File::open(path).map_err(|_| AppError::io("无法读取自建音色清单"))?;
+    serde_json::from_reader::<_, Registry>(std::io::BufReader::new(file))
+        .map(|r| r.voices)
+        .map_err(|_| AppError::io("音色清单损坏，已保留原文件"))
 }
 
 /// 读取用户全局自建音色列表。
 pub fn list_custom_voices(workspace_root: &Path) -> AppResult<Vec<CustomVoiceEntry>> {
-    let path = registry_path(workspace_root);
-    let Some(doc) = read_json_opt(&path) else {
-        return Ok(Vec::new());
-    };
-    let arr = doc
-        .get("voices")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut out = Vec::new();
-    for item in arr {
-        if let Ok(parsed) = serde_json::from_value::<CustomVoiceEntry>(item) {
-            out.push(parsed);
-        }
-    }
-    Ok(out)
+    read_registry(&checked_projects_root(workspace_root)?)
 }
 
 /// 保存一条自建音色（支持附带在线捏音色试听流或本地上传 `.mp3/.wav/.m4a`）。
@@ -91,6 +105,8 @@ pub fn save_custom_voice(
         .unwrap_or(1);
     let entry_id = format!("cv-{ts_ms}");
 
+    let root = checked_projects_root(workspace_root)?;
+    let mut list = read_registry(&root)?;
     let mut preview_rel: Option<String> = None;
     if let Some(raw_b64) = input.base64_audio.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let fname = input.file_name.as_deref().unwrap_or("sample.mp3").to_ascii_lowercase();
@@ -108,10 +124,12 @@ pub fn save_custom_voice(
         if bytes.is_empty() || bytes.len() > MAX_CUSTOM_AUDIO_BYTES {
             return Err(AppError::invalid("音频文件为空或超过 25MB 限制"));
         }
-        let dir = media_dir(workspace_root);
+        let dir = root.join(MEDIA);
         fs::create_dir_all(&dir).map_err(|e| AppError::io(e.to_string()))?;
         let saved_name = format!("{entry_id}.{ext}");
-        fs::write(dir.join(&saved_name), &bytes).map_err(|e| AppError::io(e.to_string()))?;
+        if !plain(&dir, true) { return Err(AppError::io("音色目录已变化")); }
+        let mut file = fs::File::create_new(dir.join(&saved_name)).map_err(|_| AppError::io("无法独占创建音频文件"))?;
+        file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|_| AppError::io("试听文件未完整写入"))?;
         preview_rel = Some(format!(".custom_voices_media/{saved_name}"));
     }
 
@@ -141,7 +159,6 @@ pub fn save_custom_voice(
         created_at: utc_now_iso(),
     };
 
-    let mut list = list_custom_voices(workspace_root)?;
     // 若同一个 voice_id 已存在则原地更新，否则置顶插入
     if let Some(existing) = list.iter_mut().find(|v| v.voice_id == new_entry.voice_id) {
         *existing = new_entry;
@@ -149,8 +166,9 @@ pub fn save_custom_voice(
         list.insert(0, new_entry);
     }
 
+    if checked_projects_root(workspace_root)? != root { return Err(AppError::io("项目目录已切换")); }
     atomic_write_json(
-        &registry_path(workspace_root),
+        &root.join(REGISTRY),
         &json!({ "updated_at": utc_now_iso(), "voices": list }),
     )?;
     Ok(list)
@@ -161,17 +179,18 @@ pub fn delete_custom_voice(
     workspace_root: &Path,
     custom_id: &str,
 ) -> AppResult<Vec<CustomVoiceEntry>> {
-    let mut list = list_custom_voices(workspace_root)?;
+    let root = checked_projects_root(workspace_root)?;
+    let mut list = read_registry(&root)?;
     if let Some(pos) = list.iter().position(|v| v.id == custom_id) {
         let removed = list.remove(pos);
+        if checked_projects_root(workspace_root)? != root { return Err(AppError::io("项目目录已切换")); }
+        atomic_write_json(&root.join(REGISTRY), &json!({ "updated_at": utc_now_iso(), "voices": list }))?;
         if let Some(rel) = removed.preview_audio_rel {
-            let full = workspace_root.join("projects").join(rel);
-            let _ = fs::remove_file(full);
+            let owned = ["mp3", "wav", "m4a"].iter().any(|ext| rel == format!("{MEDIA}/{custom_id}.{ext}"));
+            if owned && !list.iter().any(|v| v.preview_audio_rel.as_ref() == Some(&rel)) {
+                if let Some(path) = sample_path(&root, &rel) { let _ = fs::remove_file(path); }
+            }
         }
-        atomic_write_json(
-            &registry_path(workspace_root),
-            &json!({ "updated_at": utc_now_iso(), "voices": list }),
-        )?;
     }
     Ok(list)
 }
@@ -181,15 +200,20 @@ pub fn preview_custom_voice_sample(
     workspace_root: &Path,
     custom_id: &str,
 ) -> AppResult<VoicePreviewResult> {
-    let list = list_custom_voices(workspace_root)?;
+    let root = checked_projects_root(workspace_root)?;
+    let list = read_registry(&root)?;
     let entry = list
         .into_iter()
         .find(|v| v.id == custom_id || v.voice_id == custom_id)
         .ok_or_else(|| AppError::not_found("未找到该自建音色条目"))?;
 
     if let Some(rel) = &entry.preview_audio_rel {
-        let full = workspace_root.join("projects").join(rel);
-        if let Ok(bytes) = fs::read(&full) {
+        if let Some(path) = sample_path(&root, rel) {
+            let file = fs::File::open(path).map_err(|_| AppError::io("无法打开音色小样"))?;
+            let mut bytes = Vec::new();
+            crate::file_job::Meter(file).take(MAX_CUSTOM_AUDIO_BYTES as u64 + 1)
+                .read_to_end(&mut bytes).map_err(|_| AppError::io("无法读取音色小样"))?;
+            if bytes.len() > MAX_CUSTOM_AUDIO_BYTES { return Err(AppError::invalid("音色小样超过 25MB")); }
             let mime = if rel.ends_with(".wav") {
                 "audio/wav"
             } else if rel.ends_with(".m4a") {

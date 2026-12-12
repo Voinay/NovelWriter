@@ -2,12 +2,12 @@
  * AudiobookScriptEditor.tsx —— 有声读物配音表、音效全透明总览与逐句精修器（支持光标拆分/插行/合并/删除与双语情绪）。
  */
 
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useState } from "react";
 
 import { ChevronDown, ChevronRight, Gauge, Maximize2, Minimize2, Save, ShieldCheck } from "lucide-react";
 
 import { measureTextHeight } from "../../lib/pretextLayout";
-import { previewAudiobookSfx } from "../../services/audiobookService";
+import { useSfxPreview } from "./useEpisodeReads";
 import { useStudioStore } from "../../store/useStudioStore";
 import { PretextVirtualList, type VirtualScrollTarget } from "../ui/PretextVirtualList";
 
@@ -79,7 +79,7 @@ export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
   });
   const sfxNames = catalog?.sfxNames ?? [];
   const speakerNames = Array.from(new Set(["旁白", ...script.characters.map((c) => c.name)]));
-  const sfxAudioRef = useRef<HTMLAudioElement | null>(null);
+  const handlePreviewSfx = useSfxPreview(script.projectSlug, script.chapterNum);
   const [highlightIdx, setHighlightIdx] = useState<number | null>(null);
   const [scrollTarget, setScrollTarget] = useState<VirtualScrollTarget | null>(null);
   const [castCollapsed, setCastCollapsed] = useState(false);
@@ -188,21 +188,6 @@ export const AudiobookScriptEditor: React.FC<AudiobookScriptEditorProps> = ({
     setScrollTarget({ index: idx, nonce: Date.now() });
     setHighlightIdx(idx);
     window.setTimeout(() => setHighlightIdx((cur) => (cur === idx ? null : cur)), 2000);
-  };
-
-  const handlePreviewSfx = async (sfxName: string) => {
-    try {
-      if (sfxAudioRef.current) {
-        sfxAudioRef.current.pause();
-        sfxAudioRef.current = null;
-      }
-      const { data } = await previewAudiobookSfx(sfxName);
-      const el = new Audio(data);
-      sfxAudioRef.current = el;
-      await el.play();
-    } catch (err) {
-      pushToast("error", err instanceof Error ? err.message : String(err));
-    }
   };
 
   return (

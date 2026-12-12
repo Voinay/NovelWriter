@@ -3,5 +3,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    novelwriter_studio_lib::storage_probe::desktop_entry();
     novelwriter_studio_lib::run();
 }

@@ -1,7 +1,9 @@
 //! 覆盖原生直接投递和共享已发布版本记录，用隔离目录代替真实用户数据。
 
 use super::*;
-use novelwriter_studio_lib::files::project_archive::{export_ai_canvas_bundle_for_desktop, sync_delivery};
+#[cfg(windows)]
+use novelwriter_studio_lib::files::project_archive::export_ai_canvas_bundle_for_desktop;
+use novelwriter_studio_lib::files::project_archive::sync_delivery;
 
 fn data_fixture() -> Workspace {
     #[cfg(windows)]
@@ -173,4 +175,34 @@ fn recovers_a_ready_delivery_while_the_previous_journal_could_not_be_replaced() 
     let receipt = export_ai_canvas_bundle_for_desktop(&workspace.path, SLUG, None, Some(&data.path)).unwrap();
     let second = read_exchange(Path::new(&receipt.aicanvas_path));
     assert_followup(&first, &second);
+}
+
+#[test]
+fn unreadable_chapter_stops_all_exports_before_overwriting_files_or_queuing_delivery() {
+    use novelwriter_studio_lib::files::general_export::{export_general_standard_pack, GeneralExportOptions};
+
+    let workspace = Workspace::new();
+    let project = workspace.init_project("可用的旧稿");
+    let data = data_fixture();
+    let archive = workspace.export();
+    let source = read_exchange(&archive);
+    let (inbox, binding) = bound_inbox(&data, &source);
+    let assets = archive.with_extension("aicassets");
+    let original = project.join("manuscripts/原文.txt");
+    let meta = project.join("project.json");
+    let previous = [&archive, &assets, &original, &meta].map(|path| fs::read(path).unwrap());
+    fs::write(project.join("chapters/ch_002.md"), [0xff]).unwrap();
+
+    let manual = export_ai_canvas_bundle(&workspace.path, SLUG, None);
+    let standard = export_general_standard_pack(&workspace.path, SLUG, GeneralExportOptions::default());
+    let sync = sync_delivery::start(
+        &workspace.path, &data.path, SLUG, source["lineageId"].as_str().unwrap(),
+        binding["projectId"].as_str().unwrap(), None,
+    );
+    for error in [manual.err(), standard.err(), sync.err()] {
+        assert!(error.unwrap().message.contains("第 2 章"));
+    }
+    assert!(!inbox.join("deliveries").exists());
+    assert!(!project.join("exports/standard_pack").exists());
+    assert_eq!(previous, [&archive, &assets, &original, &meta].map(|path| fs::read(path).unwrap()));
 }
