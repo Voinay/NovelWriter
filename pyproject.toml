@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "novel-writer"
-version = "0.5.3"
+version = "0.5.4"
 description = "Dual-axis commercial serial novel writing engine and AI-Canvas pre-production compiler"
 readme = "README.md"
 license = { file = "LICENSE" }
