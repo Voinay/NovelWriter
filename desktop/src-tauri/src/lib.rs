@@ -4,6 +4,7 @@
 //! 1. 具体 IPC 命令按领域拆分在 `commands::{novel_cmds, drama_cmds}`，100% 返回 `IpcResponse<T>`；
 //! 2. 所有接收路径或项目标识的命令均先经 `ensure_trusted_window` 与 `path_policy` 校验。
 
+mod accounts;
 pub mod audiobook;
 pub mod commands;
 mod display_cache;
@@ -17,6 +18,7 @@ pub mod security;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
+use tauri::Manager;
 
 use security::config::discover_workspace_root;
 
@@ -48,6 +50,7 @@ pub fn run() {
             audio: Default::default(),
         })
         .invoke_handler(tauri::generate_handler![
+            commands::writing_account_cmds::writing_account_cmd,
             file_job::control::control_file_job,
             commands::novel_cmds::get_studio_settings,
             commands::novel_cmds::save_studio_settings_cmd,
@@ -163,6 +166,7 @@ pub fn run() {
             commands::breeze_cmds::breeze_preview_character_voice_cmd,
         ])
         .setup(|app| {
+            accounts::install(app.path().app_local_data_dir()?.join("writing-accounts"));
             novel::llm_log::register_log_app_handle(app.handle().clone());
             Ok(())
         })

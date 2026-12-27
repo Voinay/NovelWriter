@@ -152,6 +152,14 @@ npm run tauri dev
 
 Open **Settings (top-right key icon)** → configure **Model Roles**, **Audio TTS & Music Engines**, and **Global Proxy / Projects Directory / Custom AI Canvas Path** (stored locally with `0600` permissions; API keys never leave Rust).
 
+#### Write with a ChatGPT or Google account
+
+1. Open **Settings → Model Center**. ChatGPT requires the official `codex` executable with [App Server](https://learn.chatgpt.com/docs/app-server) support. Google requires the official `agy` executable with [ACP](https://antigravity.google/docs/ide/extensions/acp/) support. If detection fails, add the native executable directory to PATH and restart Studio.
+2. Connect the account and authorize in the system browser when prompted. ChatGPT uses a separate NovelWriter login directory. Google can reuse the local agy sign-in. Connecting alone leaves your writing model unchanged.
+3. Choose a model and click **用于写作**. Prose, reasoning, fast tasks and asset review use that model until you switch back. Dedicated decision scoring pauses. Writing requests send task text to the selected service and use your account quota. Speech synthesis, music and the Python CLI keep their own settings.
+
+Disconnecting affects only NovelWriter. Disconnection, expired authorization and quota errors never trigger an automatic API key fallback. Choose **切回 API 配置** to resume your previous API role assignments.
+
 ### Option C: Run the Python CLI (`nw`)
 
 Requirements: **Python 3.11+**, [`uv`](https://docs.astral.sh/uv/), and `ffmpeg` (for `nw audiobook`).

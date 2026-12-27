@@ -20,6 +20,7 @@ import { useStudioStore } from "../../store/useStudioStore";
 import { AudioTtsSettingsSection } from "./AudioTtsSettingsSection";
 import { ModelCenterTab } from "./ModelCenterTab";
 import { NetworkAndDefaultsTab } from "./NetworkAndDefaultsTab";
+import { WritingAccounts } from "./WritingAccounts";
 
 import type {
   ApiProtocol,
@@ -220,7 +221,11 @@ export const SettingsModal: React.FC = () => {
         </div>
 
         <div className="ui-scroll flex-1 p-5">
-          {tab === "roles" && <ModelCenterTab modalOpen={open} />}
+          {tab === "roles" && (
+            <WritingAccounts>
+              <ModelCenterTab modalOpen={open} />
+            </WritingAccounts>
+          )}
 
           {tab === "audio" && <AudioTtsSettingsSection modalOpen={open} />}
 

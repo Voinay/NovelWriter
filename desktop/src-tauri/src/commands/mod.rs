@@ -10,3 +10,4 @@ pub mod music_cmds;
 pub mod novel_cmds;
 pub mod premise_cmds;
 pub mod skills_cmds;
+pub mod writing_account_cmds;

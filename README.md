@@ -154,6 +154,14 @@ npm run tauri dev
 
 点击右上角 **「设置（钥匙图标）」**，按需配置「模型路由与密钥」「有声 TTS 与音乐引擎」「全局代理 / 项目保存位置 / 自定义 AI Canvas 路径」（密钥按 `0600` 权限仅本地保存在 Rust 侧）。
 
+#### 用 ChatGPT 或 Google 账号写作
+
+1. 打开 **设置 → 模型中心**。ChatGPT 需要支持 [App Server](https://learn.chatgpt.com/docs/app-server) 的官方 `codex`，Google 需要支持 [ACP](https://antigravity.google/docs/ide/extensions/acp/) 的官方 `agy`。若未检测到程序，请将原生可执行文件所在目录加入 PATH 并重启桌面端。
+2. 选择 **登录 ChatGPT** 或 **连接 Google**，按需在系统浏览器授权。ChatGPT 使用 NovelWriter 独立的登录目录。Google 可复用本机 agy 的系统登录。仅登录不会更换写作模型。
+3. 选好账号下的模型，点击 **用于写作**。正文、推理、快速处理和资产审校统一使用该模型，独立概率评分暂停。任务文本会发给所选服务，使用账号套餐额度。语音合成、音乐和 Python CLI 保持各自配置。
+
+**断开连接** 只停用本软件的连接，其他应用的登录会保留。授权失效、额度不足或断开时不会自动调用 API Key。要恢复原有的职能分配，点击 **切回 API 配置**。
+
 ### 方式三：运行 Python CLI（`nw`）
 
 环境要求：**Python 3.11+**、[`uv`](https://docs.astral.sh/uv/) 及 `ffmpeg`。

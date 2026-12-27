@@ -24,6 +24,8 @@ use crate::response::{AppError, AppResult};
 use crate::security::config::{resolve_slot_chain, EndpointSpec};
 use crate::security::role_config::build_routed_http_client;
 
+mod account;
+
 /// 推送给前端顶部进度条的实时事件载荷。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +72,7 @@ pub fn build_http_client(timeout_sec: u64) -> Result<Client, String> {
 
 /// 绑定当前工作区与脱敏遥测目录的大模型客户端（支持流式字数心跳与运行日志）。
 pub struct LLMClient {
+    pub(crate) accounts: Option<Arc<crate::accounts::Runtime>>,
     pub workspace_root: PathBuf,
     pub log_dir: Option<PathBuf>,
     progress_ctx: Option<(AppHandle, String, String, u8)>,
@@ -80,7 +83,7 @@ impl LLMClient {
         if let Some(ref d) = log_dir {
             let _ = fs::create_dir_all(d);
         }
-        Self { workspace_root: workspace_root.to_path_buf(), log_dir, progress_ctx: None }
+        Self { workspace_root: workspace_root.to_path_buf(), log_dir, progress_ctx: None, accounts: crate::accounts::installed() }
     }
 
     /// 绑定实时进度播报上下文：在调用期间每 2 秒推送当前模型名、流式已收字数、尝试次数与耗时。
@@ -246,6 +249,9 @@ impl LLMClient {
 
     /// 调用文本生成槽位（按主备模型链自动降级）。
     pub async fn call_text(&self, slot: &str, step: &str, system_prompt: &str, user_prompt: &str, max_tokens: Option<u32>) -> AppResult<String> {
+        if let Some(text) = self.account_text(slot, step, system_prompt, user_prompt).await? {
+            return Ok(text);
+        }
         let chain = self.build_fallback_chain(slot)?;
         let chain_desc = chain.iter().map(|s| s.display_label.as_str()).collect::<Vec<_>>().join(" → ");
         let in_chars = system_prompt.chars().count() + user_prompt.chars().count();
@@ -265,11 +271,14 @@ impl LLMClient {
 
     /// 调用结构化 JSON 生成槽位（含内嵌引号防截断约束、截断诊断与残片自动降级）。
     pub async fn call_json(&self, slot: &str, step: &str, system_prompt: &str, user_prompt: &str, max_tokens: Option<u32>) -> AppResult<Value> {
-        let chain = self.build_fallback_chain(slot)?;
-        let chain_desc = chain.iter().map(|s| s.display_label.as_str()).collect::<Vec<_>>().join(" → ");
         let json_sys = format!(
             "{system_prompt}\n\n【JSON 语法硬约束】：顶层必须返回单个完整 JSON Object `{{...}}`（严禁只返回数组 `[...]` 或残缺片段）；JSON 字符串值内部引用台词、地名、法器名时一律使用『』或中文弯引号“”，严禁在字符串值内部出现未转义的英文直双引号 `\"`！"
         );
+        if let Some(raw) = self.account_text(slot, step, &json_sys, user_prompt).await? {
+            return account::parse_object(&raw);
+        }
+        let chain = self.build_fallback_chain(slot)?;
+        let chain_desc = chain.iter().map(|s| s.display_label.as_str()).collect::<Vec<_>>().join(" → ");
         let in_chars = json_sys.chars().count() + user_prompt.chars().count();
         self.push_log(step, "info", &format!("槽位 [{slot}] 启动 JSON 编译 | 输入 {in_chars} 字 | 候选链：{chain_desc}"));
         let mut errors = Vec::new();
@@ -300,6 +309,9 @@ impl LLMClient {
 
     /// 调用零输出 Token 的 Decision 门控端点（区分 Google `/decisions` 与 Qwen `/systemone`，失败显式标 `degraded: true`）。
     pub async fn decide(&self, step: &str, context_text: &str, questions: &Value) -> Value {
+        if self.accounts.as_ref().is_some_and(|a| !matches!(a.selected(), Ok(None))) {
+            return json!({"degraded": true, "provider": "none", "model": "degraded", "answers": {}});
+        }
         let Ok(chain) = resolve_slot_chain(&self.workspace_root, "decision") else {
             return json!({"degraded": true, "provider": "none", "model": "degraded", "answers": {}});
         };
