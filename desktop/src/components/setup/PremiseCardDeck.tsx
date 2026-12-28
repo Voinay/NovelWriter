@@ -10,13 +10,15 @@ import React, { useMemo, useState } from "react";
 import { AlertTriangle, Check, RefreshCw, ShieldCheck, Sparkles, Wand2 } from "lucide-react";
 
 import { useI18n } from "../../i18n";
+import { savePremiseBrief } from "../../services/campaignService";
+import { useStudioStore } from "../../store/useStudioStore";
 
 import type { PremiseCard, PremiseSession } from "../../types";
 
 const QUADRANT_META: Record<string, { label: string; desc: string; badge: string }> = {
   Q1_VAGUE_GENERATE: {
     label: "灵感拓展模式",
-    desc: "根据你的简短想法，已生成 3 套机制完全不同的候选故事方案（附开篇试读）",
+    desc: "围绕你的想法，从不同角度展开三套方案（附试读）",
     badge: "ui-badge--accent",
   },
   Q2_CLICHE_MUTATE: {
@@ -26,7 +28,7 @@ const QUADRANT_META: Record<string, { label: string; desc: string; badge: string
   },
   Q3_SHARP_SPARK_EXPAND: {
     label: "原创脑洞多风味展开",
-    desc: "锁死你的原创亮点，分别展开轻喜 / 悬疑 / 暗黑规则 3 种切入风格",
+    desc: "保留你的原创亮点，尝试三种入戏方式",
     badge: "ui-badge--success",
   },
   Q4_PRESERVE_ORIGINAL: {
@@ -39,8 +41,8 @@ const QUADRANT_META: Record<string, { label: string; desc: string; badge: string
 interface PremiseCardDeckProps {
   session: PremiseSession;
   disabled: boolean;
-  onRefreshCards: (feedback: string) => void;
-  onConfirmAndWrite: (selectedTier: string, mixNote: string, numChapters: number) => void;
+  onRefreshCards: (feedback: string, batch: string) => void;
+  onConfirmAndWrite: (selectedTier: string, mixNote: string, numChapters: number, brief: string) => void;
 }
 
 export const PremiseCardDeck: React.FC<PremiseCardDeckProps> = ({
@@ -50,6 +52,8 @@ export const PremiseCardDeck: React.FC<PremiseCardDeckProps> = ({
   onConfirmAndWrite,
 }) => {
   const { t } = useI18n();
+  const activeSlug = useStudioStore((s) => s.activeDetail?.overview.slug ?? "");
+  const pushToast = useStudioStore((s) => s.pushToast);
   const cards: PremiseCard[] = useMemo(
     () => session.cards_pack?.cards ?? [],
     [session.cards_pack],
@@ -60,8 +64,10 @@ export const PremiseCardDeck: React.FC<PremiseCardDeckProps> = ({
   }, [cards]);
 
   const [selectedTier, setSelectedTier] = useState<string>(defaultTier);
+  const [brief, setBrief] = useState(session.creative_brief ?? session.last_refresh_feedback ?? "");
   const [mixNote, setMixNote] = useState("");
-  const [numChapters, setNumChapters] = useState(3);
+  const compact = session.route?.scope === "compact";
+  const [numChapters, setNumChapters] = useState(compact ? 1 : 3);
 
   const route = session.route;
   const qKey = route?.quadrant ?? "Q1_VAGUE_GENERATE";
@@ -96,6 +102,25 @@ export const PremiseCardDeck: React.FC<PremiseCardDeckProps> = ({
         )}
       </div>
 
+      <label className="flex flex-col gap-1 text-xs text-[var(--studio-text-secondary)]">
+        <div className="flex items-center justify-between gap-2">
+          <span>{t("持续创作要求 · 换批和开写时保留，可改写或清空", "Creative brief · kept when refreshing or writing. Edit or clear to remove.")}</span>
+          {activeSlug && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => void savePremiseBrief(activeSlug, brief).then(() => pushToast("success", brief.trim() ? "持续要求已保存" : "持续要求已清空并保存")).catch((e) => pushToast("error", e instanceof Error ? e.message : String(e)))}
+              className="ui-btn ui-btn--ghost py-0.5 px-2 text-[11px]"
+            >
+              {brief.trim() ? "保存要求" : "保存清空"}
+            </button>
+          )}
+        </div>
+        <textarea className="ui-input text-xs" rows={2} disabled={disabled}
+          value={brief} onChange={(e) => setBrief(e.target.value)}
+          placeholder={t("可选。哪些人物、关系、情节或表达方式必须保留？", "Optional. Which characters, relationships, events or style should stay?")} />
+      </label>
+
       {session.status === "PRESERVE_READY" || cards.length === 0 ? (
         <div className="rounded-lg border border-[var(--studio-success)] bg-[var(--studio-elevated)] p-4 space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--studio-success)]">
@@ -109,7 +134,7 @@ export const PremiseCardDeck: React.FC<PremiseCardDeckProps> = ({
             )}
           </p>
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <button type="button" disabled={disabled} onClick={() => onRefreshCards(mixNote.trim())} className="ui-btn text-xs">
+            <button type="button" disabled={disabled} onClick={() => onRefreshCards(brief, mixNote.trim())} className="ui-btn text-xs">
               <RefreshCw className="w-3.5 h-3.5" />
               <span>{t("我仍想看 3 套备选方案", "Still Show 3 Variant Plans")}</span>
             </button>
@@ -123,7 +148,7 @@ export const PremiseCardDeck: React.FC<PremiseCardDeckProps> = ({
               <button
                 type="button"
                 disabled={disabled}
-                onClick={() => onConfirmAndWrite("ORIGINAL", mixNote, numChapters)}
+                onClick={() => onConfirmAndWrite("ORIGINAL", mixNote, numChapters, brief)}
                 className="ui-btn ui-btn--primary text-xs"
               >
                 <Check className="w-3.5 h-3.5" />
@@ -183,7 +208,7 @@ export const PremiseCardDeck: React.FC<PremiseCardDeckProps> = ({
 
                   <div className="rounded border border-[var(--studio-border)] bg-[var(--studio-surface)] p-3 space-y-1">
                     <div className="text-[11px] font-semibold text-[var(--studio-text-muted)]">
-                      第 1 章开篇 150 字实景切片（直观试读文风）
+                      {compact ? t("短故事试读 · 起因、行动和结果", "Short story · setup, action and outcome") : t("第 1 章开篇试读", "Chapter 1 preview")}
                     </div>
                     <p className="m-0 text-xs leading-relaxed text-[var(--studio-text)] whitespace-pre-wrap">
                       {card.opening_150_scene_slice}
@@ -203,8 +228,8 @@ export const PremiseCardDeck: React.FC<PremiseCardDeckProps> = ({
           <div className="pt-2 border-t border-[var(--studio-border)] flex flex-col gap-2">
             <label className="text-[11.5px] font-medium text-[var(--studio-text-secondary)]">
               {t(
-                "想换一批或微调？可选告诉 AI 你的想法（换一批时会自动继承你原来的设定，不用重输）：",
-                "Want to refresh or tweak? Optional note for AI (your original idea is preserved automatically):",
+                "本次补充 · 换批时仅探索一次，直接开写时用于调整所选方案",
+                "One-time note · explore this batch or refine the selected plan when writing.",
               )}
             </label>
             <input
@@ -222,16 +247,12 @@ export const PremiseCardDeck: React.FC<PremiseCardDeckProps> = ({
               <button
                 type="button"
                 disabled={disabled}
-                onClick={() => {
-                  const fb = mixNote.trim();
-                  setMixNote("");
-                  onRefreshCards(fb);
-                }}
+                onClick={() => onRefreshCards(brief, mixNote.trim())}
                 className="ui-btn text-xs"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>
-                  {mixNote.trim()
+                  {mixNote.trim() || brief.trim()
                     ? t(`按意见换一批（第 ${(session.batch_no ?? 1) + 1} 批）`, `Refresh with Feedback (Batch ${(session.batch_no ?? 1) + 1})`)
                     : t(`换一批全新方案（第 ${(session.batch_no ?? 1) + 1} 批）`, `Refresh Fresh Plans (Batch ${(session.batch_no ?? 1) + 1})`)}
                 </span>
@@ -247,7 +268,7 @@ export const PremiseCardDeck: React.FC<PremiseCardDeckProps> = ({
                 <button
                   type="button"
                   disabled={disabled}
-                  onClick={() => onConfirmAndWrite(activeTier, mixNote, numChapters)}
+                  onClick={() => onConfirmAndWrite(activeTier, mixNote, numChapters, brief)}
                   className="ui-btn ui-btn--primary text-xs"
                 >
                   <Wand2 className="w-3.5 h-3.5" />

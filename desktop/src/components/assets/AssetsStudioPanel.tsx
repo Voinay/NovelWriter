@@ -5,6 +5,9 @@
  */
 
 import React from "react";
+import { refreshAfterCasting } from "../fitting/refreshAfterCasting";
+import { PendingCast } from "../fitting/PendingCast";
+import { FittingRoom } from "../fitting/FittingRoom";
 
 import { BookMarked, Clapperboard, Compass, Mic, Music, Sparkles, Users } from "lucide-react";
 
@@ -17,6 +20,7 @@ import { useI18n } from "../../i18n";
 import { useStudioStore } from "../../store/useStudioStore";
 
 export const AssetsStudioPanel: React.FC = () => {
+  const [room, setRoom] = React.useState(false);
   const activeDetail = useStudioStore((s) => s.activeDetail);
   const tab = useStudioStore((s) => s.assetsTab);
   const setTab = useStudioStore((s) => s.setAssetsTab);
@@ -45,7 +49,12 @@ export const AssetsStudioPanel: React.FC = () => {
 
   return (
     <div className="ui-scroll h-full p-6">
+      {room && <FittingRoom invitedIds={activeDetail.pendingCast?.actors.map(m => m.actorId)} title={activeDetail.overview.seriesTitle} slug={activeDetail.overview.slug} onClose={(changed) => {
+        setRoom(false);
+        if (changed) void refreshAfterCasting(activeDetail.overview.slug);
+      }} />}
       <div className="max-w-6xl mx-auto space-y-5">
+        {!!activeDetail.pendingCast?.actors.length && <PendingCast slug={activeDetail.overview.slug} invite={activeDetail.pendingCast}/>}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="serif-heading text-xl font-bold m-0">
@@ -63,6 +72,7 @@ export const AssetsStudioPanel: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
+            <button className="ui-btn ui-btn--primary px-3 py-2 text-xs" disabled={!!busyLabel || !(charCount + spCount)} onClick={() => setRoom(true)}>选角与定妆</button>
             <button type="button" onClick={() => setBibleDrawerOpen(true)} className="ui-btn text-xs">
               <BookMarked className="w-3.5 h-3.5" />
               <span>{t("改原著设定与规则", "Edit Bible")}</span>

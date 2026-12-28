@@ -11,6 +11,16 @@ saved_audiobook_voices.json
 projects/
 exports/
 skills/user/
+# Local research packs. Bundled skills live under shared/skills/builtin/.
+/skills/
+**/.ip_vault.json
+**/.ip_vault_media/
+*.aicanvas
+*.aicassets
+*.aicproj
+.aicanvas/
+.playwright-cli/
+/output/playwright/
 prototype/
 test/
 docs/archive/

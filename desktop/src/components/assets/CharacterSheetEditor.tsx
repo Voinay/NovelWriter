@@ -4,6 +4,7 @@
  * 支持修改外貌骨相、默认常服、器物/非人角色开关（`is_object_speaker`）、换装子卡与完整生图提示词。
  */
 
+import { CollectButton } from "../fitting/CollectButton";
 import React, { useEffect, useState } from "react";
 
 import { Copy, Link2, Plus, Save, Trash2, X } from "lucide-react";
@@ -104,6 +105,8 @@ export const CharacterSheetEditor: React.FC = () => {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-1">
                 <span className="ui-badge ui-badge--accent font-mono">{ch.asset_id}</span>
+                <CollectButton name={ch.name} slug={activeDetail.overview.slug} roleId={ch.asset_id}
+                  disabled={!activeDetail.styledAssets.character_sheets.some(s => s.asset_id === ch.asset_id && s.name === ch.name)}/>
                 {absentSet.has(ch.name) && (
                   <span className="ui-badge text-[10px]" title="该角色在当前全书正文中暂未出场（已删戏或待后续登场），绝不自动删除，可按需手动移除">
                     未在正文出场

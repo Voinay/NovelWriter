@@ -71,9 +71,9 @@ def test_cli_project_archive_keeps_role_voice(tmp_path: Path, cached: bool) -> N
     result = export_ai_canvas_bundle(project)
     archive = Path(result["aicanvas_archive"])
     with tarfile.open(archive, "r:gz") as tar:
-        owner = json.load(tar.extractfile("project.json"))
+        owner = json.load(tar.extractfile("contents.json"))["project"]["data"]
         manifest = json.load(tar.extractfile("manifest.json"))
-        assert manifest["formatVersion"] == 2
+        assert manifest["formatVersion"] == 4
         cards = {card["name"]: card for card in owner["dramaAssets"]["characters"]}
         assert cards[names[0]]["voiceNotes"] == prompt
         assert cards[names[1]]["voiceNotes"] == nested_prompt
@@ -95,8 +95,8 @@ def test_cli_project_archive_keeps_role_voice(tmp_path: Path, cached: bool) -> N
     with tarfile.open(result["aicassets_archive"], "r:gz") as tar:
         transfer = json.load(tar.extractfile("manifest.json"))
         media = transfer["media"]
-        assert len(media) == 1
-        assert tar.extractfile(f"assets/{media[0]['path']}").read() == generated_audio
+        assert len(media) == 2
+        assert {tar.extractfile(f"assets/{m['path']}").read() for m in media} == {bound_audio, generated_audio}
 
     if cached and (fixture_path := os.environ.get("NOVELWRITER_CLI_VOICE_INTEROP_OUT")):
         shutil.copyfile(archive, fixture_path)

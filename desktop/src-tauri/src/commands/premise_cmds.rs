@@ -58,6 +58,8 @@ pub async fn diagnose_premise_cards_cmd(
     ref_title: String,
     refresh_cards: bool,
     refresh_feedback: Option<String>,
+    batch_note: Option<String>,
+    launch_cast: Option<crate::drama::actor_launch::Invitation>,
 ) -> Result<IpcResponse<ProjectDetail>, String> {
     if let Err(e) = ensure_trusted_window(&window) {
         return Ok(IpcResponse::err(e));
@@ -73,7 +75,9 @@ pub async fn diagnose_premise_cards_cmd(
             flavor_ids,
             ref_title,
             refresh_cards,
-            refresh_feedback.unwrap_or_default(),
+            refresh_feedback,
+            batch_note,
+            launch_cast,
         )
         .await,
     ))
@@ -88,6 +92,7 @@ pub async fn confirm_premise_and_write_cmd(
     slug: String,
     selected_tier: String,
     mix_note: String,
+    creative_brief: Option<String>,
     num_chapters: u32,
 ) -> Result<IpcResponse<ProjectDetail>, String> {
     if let Err(e) = ensure_trusted_window(&window) {
@@ -101,6 +106,7 @@ pub async fn confirm_premise_and_write_cmd(
             &slug,
             &selected_tier,
             &mix_note,
+            creative_brief.as_deref(),
             num_chapters,
         )
         .await,
@@ -168,4 +174,17 @@ pub async fn quick_fix_chapter_bugs_cmd(
     Ok(IpcResponse::from_result(
         quick_fix_chapter_bugs(Some(&app), &root, &slug, chapter_num).await,
     ))
+}
+
+/// 零模型调用持久化设定工坊持续创作要求（支持清空最后一条意见不复活）。
+#[tauri::command]
+pub async fn save_premise_brief_cmd(
+    window: WebviewWindow,
+    slug: String,
+    creative_brief: String,
+) -> IpcResponse<Value> {
+    super::file_worker::project_write(window, move |root, _| {
+        crate::novel::premise_intent::save_premise_brief(root, &slug, &creative_brief)
+    })
+    .await
 }

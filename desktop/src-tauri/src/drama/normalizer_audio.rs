@@ -219,7 +219,32 @@ pub fn normalize_drama_pack(raw: Option<Value>) -> Option<Value> {
             let title = ep.get("title").or_else(|| ep.get("episode_title")).and_then(Value::as_str).unwrap_or("分集剧本").to_string();
             let script = ep.get("episode_script").or_else(|| ep.get("dehydrated_script")).and_then(Value::as_str).unwrap_or("").to_string();
             let outline = ep.get("episode_outline").or_else(|| ep.get("one_line_conflict")).and_then(Value::as_str).unwrap_or("").to_string();
-            let blocks = ep.get("video_15s_blocks").or_else(|| ep.get("blocks_15s")).and_then(Value::as_array).cloned().unwrap_or_default();
+            let mut blocks = ep.get("video_15s_blocks").or_else(|| ep.get("blocks_15s")).and_then(Value::as_array).cloned().unwrap_or_default();
+            for (b_i, blk) in blocks.iter_mut().enumerate() {
+                if let Some(obj) = blk.as_object_mut() {
+                    let has_subs = obj.get("subshots").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+                    let mode = obj.get("production_mode").and_then(Value::as_str).unwrap_or(if has_subs { "relay_action" } else { "dynamic_clip" });
+                    let valid_mode = match mode { "relay_action" | "hybrid_cutaway" if has_subs => mode, "single_15s" => "single_15s", _ => "dynamic_clip" };
+                    obj.insert("production_mode".into(), json!(valid_mode));
+                    let cm = obj.get("continuity_mode").and_then(Value::as_str).unwrap_or("independent");
+                    obj.insert("continuity_mode".into(), json!(if cm == "continue_tail" { "continue_tail" } else { "independent" }));
+                    let nt = obj.get("narrative_time").and_then(Value::as_str).unwrap_or("sequential");
+                    obj.insert("narrative_time".into(), json!(if matches!(nt, "simultaneous" | "insert" | "flashback" | "time_skip") { nt } else { "sequential" }));
+                    let gen_d = obj.get("generation_duration_sec").or_else(|| obj.get("duration_sec")).and_then(Value::as_u64).unwrap_or(15);
+                    obj.entry("generation_duration_sec".to_string()).or_insert_with(|| json!(gen_d));
+                    obj.entry("target_duration_sec".to_string()).or_insert_with(|| json!(gen_d as f64));
+                    if let Some(subs) = obj.get_mut("subshots").and_then(Value::as_array_mut) {
+                        for (s_i, sub) in subs.iter_mut().enumerate() {
+                            if let Some(so) = sub.as_object_mut() {
+                                so.entry("subshot_id".to_string()).or_insert_with(|| json!(format!("s{:02}-{}", b_i + 1, s_i + 1)));
+                                so.entry("index".to_string()).or_insert_with(|| json!(s_i + 1));
+                                so.entry("relay_mode".to_string()).or_insert_with(|| json!(if s_i == 0 { "initial" } else { "continue_tail" }));
+                                so.entry("generation_duration_sec".to_string()).or_insert_with(|| json!(5));
+                            }
+                        }
+                    }
+                }
+            }
 
             ep["title"] = json!(title);
             ep["episode_script"] = json!(script);

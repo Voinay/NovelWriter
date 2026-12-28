@@ -2,125 +2,112 @@
 
 # NovelWriter Studio
 
-**Commercial Serial Novel Engine · 15 Categorized Skills & De-AI Loop · Multi-Character Audiobook Studio (`.mp3`) · Zero-Touch `AI-Canvas` Pre-Production Workbench**
-
 [简体中文](./README.md) | English
 
 [![GitHub Stars](https://img.shields.io/github/stars/Voinay/NovelWriter?style=flat&label=Star%20on%20GitHub)](https://github.com/Voinay/NovelWriter/stargazers)
-[![Download](https://img.shields.io/badge/Download-Mac%20%26%20Windows%20v0.5.3-2563eb.svg)](https://github.com/Voinay/NovelWriter/releases/latest)
+[![Download](https://img.shields.io/badge/Download-Mac%20%26%20Windows-2563eb.svg)](https://github.com/Voinay/NovelWriter/releases/latest)
 [![License](https://img.shields.io/badge/license-source--available-f59e0b)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-0.5.3-emerald.svg)](./pyproject.toml)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust%20%2B%20React%2019-orange.svg)](./desktop)
 [![Python](https://img.shields.io/badge/CLI-Python%203.11%2B-3776AB.svg)](./pyproject.toml)
 
 </div>
 
-> ⭐ **Open-Source Plan:** When this project reaches **1,000 (1k) GitHub Stars**, the project's own source code will transition to the **[MIT License](https://opensource.org/license/mit)**, permitting free use, modification, distribution, and commercial use with copyright and license notice retention. Until then, the current terms in [LICENSE](./LICENSE) apply.
+**Write a serial, cast recurring characters, and turn a story into an audiobook or short drama.**
 
----
+NovelWriter Studio is a local-first writing and production workspace. Finish a book here, or bring the same cast back for a new story. When you’re ready to film, adapt the text, plan shots and sound, then hand the project to [AI-Canvas](https://github.com/Tenney95/AI-Canvas-tauri).
 
-NovelWriter is a source-available, local-first **commercial serial novel writing engine**, **multi-character audiobook studio**, and **AI video pre-production compiler**, available as both a native **Tauri 2 Desktop App** (`macOS Apple Silicon`, `macOS Intel`, `Windows MSI & EXE`) and an **Agent-First Python CLI (`nw`)**.
+[Quick start](#quick-start) · [Read a sample in Chinese](./examples/truth_weapon_sample.md) · [Desktop downloads](https://github.com/Voinay/NovelWriter/releases/latest)
 
-Built to eliminate the five classic LLM fiction failures — AI prose clichés, exposition dumps, cross-chapter continuity amnesia, repetitive chapter openings, and tedious manual setup in downstream video editors — NovelWriter follows one core engineering principle:
+> This guide covers the current source tree. Check the release notes for features in a packaged build. The new screenshots use a fictional project, *The Lighthouse Shift*, in the Chinese interface.
 
-> **Subtract from the writer prompt. Verify downstream. Guard with zero-cost deterministic code. Export zero-touch.**
+![The script workspace pairs three generation tasks with music cues and character voices](./docs/screenshots/script-studio.png)
 
----
+## Choose a starting point
 
-## Seven Flat Workspaces at a Glance
-
-| Workspace | Role | Key Capabilities |
+| Goal | Workspace | Output |
 |---|---|---|
-| **① Premise** | 2×2 Premise & Greenlight Studio | 1-sentence spark → 3 differentiated high-concept pitch cards + 5-point silent red-team logic check + Story Bible compiler |
-| **② Novel** | Serial Reader, De-AI & Director Stage | Wide distraction-free reader, Decision blind-reader gate, Flash continuity audit, **0–10 AI flavor score, one-click De-AI polish & pre-publish typo/compliance check** |
-| **③ Script** | Episode Scripts & Multi-Model Shotlists | Dehydrated audiovisual scripts, adaptive 15s cinematic shotlists, **native prompt outputs for Alibaba HappyWan / MiniMax H3 / Seedance 2.0 & 2.5** |
-| **④ Assets** | Cast · Scenes/Props · Voices · Music Studio | 4:5 5-panel turnarounds & likeness-locked outfits, 16:9 4-view scene anchors (`parent_scene_id` continuity), **auto-deduped recurring hero props**, book-tailored narrator & voices, **cloud/local BGM & OST** |
-| **⑤ Audiobook** | Multi-Character `.mp3` Audiobook Studio | Verbatim unabridged parser, 5 TTS engines (incl. local Breeze-TTS-2 / Fish Audio / Doubao), single-line reroll & 0-TTS splice, 5-mode smart Foley SFX |
-| **⑥ Board** | Master Asset & Voice Production Board | 1:1 preview of the `AI-Canvas` `00` Master Setup Canvas — characters, outfits, scene/prop variants, locked voiceprints & 15s video prompts |
-| **⑦ Export** | Standalone Delivery & `AI-Canvas` Sync Hub | 4 loosely-coupled delivery folders + **zero-touch `AI-Canvas` v4 direct sync** (custom app path, one-click launch, `SH01..SH06` shot groups & automatic `@drama` refs) |
+| Start a book or continue a serial | ① Setup → ② Novel | Story bible, chapters and revisions |
+| Bring a cast into another story | IP Vault → ① Setup | Acting credits, casting choices and new roles |
+| Plan a holiday short, merchandise story or brand collaboration | ① Setup → Single-IP stories and promotion | Brief, pitches, approved draft or standalone copy |
+| Record an audiobook | ④ Assets → ⑤ Audiobook | Voice references, line readings and chapter MP3s |
+| Adapt a story for the screen | ③ Script → ④ Assets → ⑥ Board → ⑦ Export | Scripts, shot lists, model prompts and a production project |
 
----
+## Write and revise fiction
 
-## Highlights & Capabilities
+Explore several openings from one idea or import existing chapters. Keep character notes, world rules and chapter history alongside the manuscript. Run a blind read, check continuity and spot repetitive phrasing before publication.
 
-### 1. Creator Skills Library (15 Categorized Built-Ins + Import + Distill from Novel)
-- **15 Curated Built-In Skills across 5 Categories (3 per category)** with source × category filtering and grouped browsing:
-  - **Structure (`structure`)**: World Rules & Consequence Chains · Character Depth & Antagonist Ladder · Goldfinger & Upgrade Cap
-  - **Plot & Hooks (`plot`)**: Strong Hooks & Cliffhangers · Payoff Loop & Pacing Doctor · Twist & Suspense Evidence Chains
-  - **Prose & Craft (`craft`)**: Dialogue Subtext & Voice Fingerprints · Show Emotion & Sensory Scenes · Comedy & Banter Timing
-  - **De-AI & Review (`polish`)**: Deep De-AI Humanizer · Pre-Publish Proofread & Compliance · Short-Story Paywall Hooks
-  - **Storyboard (`cinema`)**: Cinematic Blocking & Spatial Continuity · Fight Scene Director · Visual Storytelling Beats
-- **Zero-Overhead Invariant**: Enable per project or as global new-book defaults (**0 tokens injected when disabled**). Import local Markdown/Skill directories (with `references/*.md`), or **distill custom style skills directly from your best chapters via LLM**.
+Select a passage, describe the change and accept individual edits from a diff. The **30 bundled skills** cover character work, dialogue, pacing and audiovisual direction. You can also import your own.
 
-### 2. Calibrated De-AI Engine & Pre-Publish Proofread Loop
-- **Zero-Cost Deterministic AI Flavor Score (`0.0–10.0`)**:
-  - **Strips single-line quoted dialogue before scanning narration**, preventing false positives on natural character speech;
-  - Covers 7 real-corpus-calibrated high-risk prose patterns (narrative em-dash overuse, voice-contrast clichés, negation parades, reverse `is-A-not-B`, chapter-end trailer summaries, stock body-reaction clustering, report-style reasoning chains);
-  - Measures **sentence-length variance**, **3–5 sentence paragraph uniformity**, and includes an **anti-telegraphic over-polish guard** so de-AI passes never chop prose into robotic fragments.
-- **One-Click De-AI Humanizer (`Gentle` / `Deep`)**: Auto-backs up chapter snapshots before editing (1-click rollback anytime), protects plot beats/foreshadowing, and displays **Before → After AI flavor score diffs**.
-- **Pre-Publish Proofread & Compliance Check**: Tailored for General / Tomato / Qidian / Zhihu platforms; verifies every typo exists verbatim in the chapter with **1-click inline replacement**, plus heuristic sensitive-topic/trademark/format warnings.
+![Reading a chapter and reviewing prose style](./docs/screenshots/reader-stage.png)
 
-### 3. Dual-Axis Serial Engine & Long-Serial Continuity Guards
-- **Dual-Axis Narrative Routing (`5 Engines × 4 Opening Curves`)** sharing a single source of truth ([`shared/writing_rules/`](./shared/writing_rules/)) between Python CLI and Rust Desktop.
-- **Anti-Repetition Chapter Anchors**: Each chapter plan sets a distinct `chapter_entry_mode`, `pacing_mood`, and 1 memorable `signature_visual_moment`, injected cleanly without bloating writer rules.
-- **Overdue Foreshadowing & Payoff-Scale Tracking**: Rolling hard-fact ledger every 3 chapters + `PROTECTED_STORY_BEATS` surgical polish; subsequent batch plans automatically surface **planted loops unresolved for ≥ 4 chapters** and escalate payoff stakes.
+<details>
+<summary>Explore opening concepts and writing skills</summary>
 
-### 4. Cloud & Local BGM / Character-Voice OST Studio (`④ Assets · Music`)
-- **Dual Creative Directions (Direction A & B)**: Pure instrumental beds, timed scene cues (`-16dB` ducking / comedic hard-mutes), and character-voice theme songs (OST) linked to locked character voiceprints.
-- **Cloud + Local Providers**: Configure custom cloud endpoints (Suno `chirp-v6`, MiniMax Music `2.0 / 2.5`) alongside local engines (e.g., ACE-Step), preview adapted prompts, render tracks, and promote directly to the Audiobook BGM library.
+![Premise options](./docs/screenshots/premise-studio.png)
 
-### 5. Multi-Character Audiobook Studio (Pure `.mp3`, `⑤ Audiobook`)
-- **Unabridged Verbatim Mode (Default) & 60s Teaser Mode** with narration/dialogue/inner-monologue separation and standalone onomatopoeia SFX replacement.
-- **5 TTS Engines**: **Local Breeze-TTS-2** (zero cloud cost; Voice Design / `cfg_scale=1.0` zero-drift Pure Clone / gentle direction), **Fish Audio** (`$0` `s3-pro-free` + voice browser + cross-project favorites), **Volcengine Doubao Seed-TTS 3.0**, **DashScope Qwen TTS**, and **Custom OpenAI-Compatible TTS**.
-- **Single-Line Audition/Reroll & 5-Mode Smart Foley SFX**: Reroll any line with the same locked voice and splice into the chapter `.mp3` with zero re-synthesis; 18 emotion tags, cursor split/merge, natural breathing mastering, and 5-mode SFX alignment.
+![Browsing the skills library by category](./docs/screenshots/skills-library.png)
 
-### 6. Zero-Touch `AI-Canvas` v4 Direct Sync (`⑥ Board` + `⑦ Export`)
-- Deeply fused with [`AI-Canvas-tauri`](https://github.com/Tenney95/AI-Canvas-tauri) for immediate image & video generation upon import:
-  - **`00` Master Setup Canvas**: 4:5 5-panel character turnarounds, likeness-anchored outfit variants (opt-in prop refs), 16:9 4-view scene anchors with parent-scene material inheritance & pure-positive 2×2 state variants, deduplicated `#808080` core props (opt-in prop variants to keep the board clean), and locked reference audio nodes;
-  - **Ready-to-Run Episode Canvases**: Every 15s video shot is pre-wrapped in standard `SH01..SH06` shot groups with rich shotlist rows (`@drama` visual + speaking-character voice references) and selectable HappyWan / H3 / Seedance prompt dialects;
-  - **1→10 Model Center Wizard + True SSE Streaming + One-Click Sync**: Reusable model pool with bidirectional `.env` sync, live execution log drawer, custom `AI Canvas.app` path, and `archive_v4` roster ID preservation.
+</details>
 
----
+## Invite an actor or a character
 
-## Screenshots
+The bookshelf holds your projects. The **IP Vault** tracks the works and actors you choose to keep. Casting is optional. You can invite several actors from different projects, cast them in existing roles or write new parts for them.
 
-### 1. Serial Reader Stage — Decision Gate, AI Flavor Score, One-Click De-AI & Proofread (`② Novel`)
-![NovelWriter Studio Reader Stage](./docs/screenshots/reader-stage.png)
+Qinghe plays Jiang Lan in *The Lighthouse Shift*. Invite **Qinghe** to play a ship captain in a new production. Invite **Jiang Lan** for a cameo and she returns as the lighthouse keeper. Choose the look and voice for this production in the [fitting room](./docs/renderlab-lite.md).
 
-### 2. Creator Skills Library — 15 Built-In Skills Across 5 Categories, Import & Novel Distillation
-![NovelWriter Studio Skills Library](./docs/screenshots/skills-library.png)
+![One actor with three credits and separate invitations for each character](./docs/screenshots/actor-profile.png)
 
-### 3. 2×2 Premise Studio & 3-Tier High-Concept Cards (`① Premise`)
-![NovelWriter Studio Premise Studio](./docs/screenshots/premise-studio.png)
+## Create another story with the same IP
 
-### 4. Dual-Direction BGM & Character-Voice OST Generation Studio (`④ Assets · Music`)
-![NovelWriter Studio BGM & OST Studio](./docs/screenshots/bgm-music-studio.png)
+Choose characters, locations and props. Specify the story facts to keep, the runtime and the sound requirements. A campaign brief can also include product assets, required claims, exclusions and rights limits. Save a draft, compare pitches, request revisions and approve a version. Promotional copy can stand alone. Review rights and claims before publishing.
 
-### 5. Multilingual Voice Studio & Local Breeze Reference Locking (`④ Assets · Voices`)
-![NovelWriter Studio Voice Studio](./docs/screenshots/voice-studio.png)
+![Planning a holiday short with an existing cast and props](./docs/screenshots/ip-story.png)
 
-### 6. Multi-Character Audiobook Studio — 5 TTS Engines & One-Click `.mp3` (`⑤ Audiobook`)
-![NovelWriter Studio Audiobook Studio](./docs/screenshots/audiobook-studio.png)
+## Direct what the viewer sees
 
-### 7. Focus Polish Editor — Single-Line Reroll & 5-Mode Smart Foley SFX (`⑤ Focus Mode`)
-![NovelWriter Studio Audiobook Editor](./docs/screenshots/audiobook-editor.png)
+As Xiaoman says “This letter took twenty years to arrive,” cut from her face to the postmark. Then watch Jiang Lan pull out an empty chair. **One video generation task can contain multiple camera shots.** Action and dialogue determine the duration, up to 15 seconds per task or the model’s lower limit.
 
-### 8. Master Asset & Voice Production Board (`⑥ Board` — 1:1 `AI-Canvas` Setup Preview)
-![NovelWriter Studio Production Board](./docs/screenshots/production-board.png)
+The script workspace at the top of this page lets you edit each prompt, check continuity between tasks, place music cues and review voice assignments. Check outfits, scene states and props on the production board.
 
-### 9. Standalone Delivery & Zero-Touch `AI-Canvas` Sync Hub (`⑦ Export`)
-![NovelWriter Studio Export Hub](./docs/screenshots/export-hub.png)
+- **Experimental H3 workflow.** Select MiniMax H3 with native audio and video to enable screenplay-first direction and v2 per-shot assembly. Both are opt-in. Optional action timing review makes a separate model request. With v2 repair enabled, validation failures can trigger up to two additional billable calls per episode to the same model.
+- **Changing models.** Generate missing prompt variants while keeping the existing main draft. Review references, duration and dialogue for the target model. See [screenplay-first direction and H3](./docs/screenplay-first.md).
 
-### 10. Multi-Protocol 5-Role LLM, Audio/Music Engines & Global Proxy Settings
-![NovelWriter Studio LLM Settings](./docs/screenshots/llm-settings.png)
+![Production board with cast, locations and linked assets](./docs/screenshots/production-board.png)
 
----
+## Produce a multi-voice audiobook
 
-## Showcase Sample
+Assign voices, preview an excerpt or synthesize the full chapter. Rerecord a single line, adjust pauses, place sound effects and mix in music before exporting an MP3. Voice options include local Breeze, Fish Audio, Doubao and Qwen.
 
-Read an unedited 3-chapter sample generated end-to-end by the Dual-Axis Engine (0 high-severity continuity bugs, 3/3 blind-reader `pass`):
+![Editing individual performances and placing sound effects](./docs/screenshots/audiobook-editor.png)
 
-- [`examples/truth_weapon_sample.md`](./examples/truth_weapon_sample.md) — *Truth Weapon* (`COMEDY_MISUNDERSTANDING_GROWTH × NOVICE_AWAKENING_GROWTH`, 3 chapters)
+<details>
+<summary>Explore audiobook, voice and music workspaces</summary>
+
+![Multi-character narration](./docs/screenshots/audiobook-studio.png)
+
+![Voice casting and reference audio](./docs/screenshots/voice-studio.png)
+
+![Score directions and theme songs](./docs/screenshots/bgm-music-studio.png)
+
+</details>
+
+## Hand off to AI-Canvas or another editor
+
+| Format | When to use it |
+|---|---|
+| Standard package | Send text, shot lists and selected assets to an editor or another tool |
+| Local project | Open `project.aicproj` in AI-Canvas on the same computer. Move the entire folder, including the hidden `.aicanvas/project.db` and media. Each export creates an independent copy |
+| Archives and sync | Transfer `.aicanvas` and `.aicassets` to another machine. Confirm the linked destination before updating an existing project |
+
+See [local projects and archives](./docs/ai-canvas-native.md). Desktop [automatic post-production](./docs/auto-post.md) is off by default and requires an authorized local MCP connection to AI-Canvas. Once the clips are ready, it can populate an empty timeline with video, music and sound effects. Manual timeline edits stop automation. You control model selection and video generation in AI-Canvas.
+
+![Export options for standalone projects, archives and post-production](./docs/screenshots/export-hub.png)
+
+## Choose a writing model
+
+Configure APIs by task, or connect a ChatGPT or Google account and explicitly select it for writing. Projects live on your computer. Remote models receive relevant content and may incur charges. Speech, music and the Python CLI have separate settings.
+
+![Writing account connections and API settings](./docs/screenshots/llm-settings.png)
 
 ---
 
@@ -132,11 +119,11 @@ Download the pre-built installer from [GitHub Releases](https://github.com/Voina
 
 | Platform | Architecture | Installer |
 |---|---|---|
-| **macOS** | Apple Silicon (M1/M2/M3/M4) | `*_aarch64.dmg` |
+| **macOS** | Apple Silicon (M series) | `*_aarch64.dmg` |
 | **macOS** | Intel (x64) | `*_x64.dmg` |
 | **Windows** | x64 | `*_x64_en-US.msi` & `*_x64-setup.exe` |
 
-> **macOS Gatekeeper note**: Releases are ad-hoc signed (`APPLE_SIGNING_IDENTITY="-"`). If macOS displays an unidentified developer warning on first launch, run `xattr -cr "/Applications/NovelWriter Studio.app"` or right-click → **Open**.
+> **macOS** Verify where the installer came from and follow system prompts on first launch.
 >
 > **Audiobook requirement**: Pure `.mp3` audiobook mixing requires `ffmpeg` (`brew install ffmpeg` on macOS, or `winget install Gyan.FFmpeg` on Windows).
 
@@ -150,7 +137,7 @@ npm install
 npm run tauri dev
 ```
 
-Open **Settings (top-right key icon)** → configure **Model Roles**, **Audio TTS & Music Engines**, and **Global Proxy / Projects Directory / Custom AI Canvas Path** (stored locally with `0600` permissions; API keys never leave Rust).
+Open model settings in the top right to configure writing, voice and music providers. Global settings include the proxy, project folder and AI-Canvas path.
 
 #### Write with a ChatGPT or Google account
 
@@ -164,15 +151,18 @@ Disconnecting affects only NovelWriter. Disconnection, expired authorization and
 
 Requirements: **Python 3.11+**, [`uv`](https://docs.astral.sh/uv/), and `ffmpeg` (for `nw audiobook`).
 
+Export uses the desktop Rust engine. A source checkout needs Cargo and cached Rust dependencies. Writing and speech commands below may incur charges. Preview those calls first with `--dry-run --json`.
+
 ```bash
 # 1. Install dependencies
 uv sync --extra dev
 
 # 2. Configure credentials
-cp .env.example .env
+cp -n .env.example .env
 
 # 3. Inspect CLI schema (agent-first JSON output)
-uv run nw schema
+uv run nw schema --json
+uv run nw schema export --json
 
 # 4. Generate a 3-chapter pilot from a 1-sentence spark
 uv run nw express my_novel --idea "A timid night-shift security guard discovers the building's furniture gossips about previous tenants." --chapters 3
@@ -182,7 +172,9 @@ uv run nw continue my_novel --chapters 3
 uv run nw rewrite my_novel --chapter 2 --brief "Tighten the confrontation pacing"
 uv run nw audit my_novel
 uv run nw audiobook my_novel --chapter 1 --provider fish --json
-uv run nw export my_novel
+uv run nw export my_novel --json
+# For a local project, use this instead
+# uv run nw export my_novel --native-project --json
 ```
 
 ---
@@ -194,8 +186,7 @@ uv run nw export my_novel
 uv run pytest -q
 
 # Rust unit tests & archive integration tests
-cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib
-cargo test --manifest-path desktop/src-tauri/Cargo.toml --test aicanvas_voice_export
+cargo test --manifest-path desktop/src-tauri/Cargo.toml --tests
 cargo check --manifest-path desktop/src-tauri/Cargo.toml --bins
 
 # Desktop code standards (<= 360 lines/file, ESLint 0 warnings, TypeScript strict) & build
@@ -212,4 +203,4 @@ This project is released under the **NovelWriter Studio Source-Available License
 
 Learning, research, internal use, modification, and integration use are permitted. Unauthorized rebranding for sale, white-label distribution, source-code resale, commercial redistribution, and commercializing the project as a competing product are prohibited.
 
-> ⭐ **Open-Source Plan:** When this project reaches **1,000 (1k) GitHub Stars**, the project's own source code will transition to the **[MIT License](https://opensource.org/license/mit)**, permitting free use, modification, distribution, and commercial use with copyright and license notice retention. Until then, the current terms in [LICENSE](./LICENSE) apply.
+> ⭐ **Open-source plan** · When this project reaches **1,000 (1k) GitHub Stars**, the project's own source code will transition to the **[MIT License](https://opensource.org/license/mit)**, permitting free use, modification, distribution, and commercial use with copyright and license notice retention. Until then, the current terms in [LICENSE](./LICENSE) apply.

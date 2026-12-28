@@ -41,7 +41,9 @@ fn options(id: &str) -> Value {
 fn reply(prompt: &str, provider: Provider) -> String {
     let nonce = prompt.split("MARK=").nth(1).unwrap().split_whitespace().next().unwrap();
     assert!(prompt.contains("SYSTEM-TEXT"));
-    if prompt.contains("JSON 语法硬约束") {
+    if prompt.contains("PATCH-FIXTURE") {
+        json!({"edits":[{"path":"/field","value":nonce}]}).to_string()
+    } else if prompt.contains("JSON 语法硬约束") {
         json!({"provider":provider,"nonce":nonce}).to_string()
     } else {
         format!("正文 {provider:?} {nonce}")

@@ -4,11 +4,12 @@
 
 import React, { useState } from "react";
 
-import { CheckCircle2, Edit3, Plus, Save, Trash2, Wifi, X, XCircle } from "lucide-react";
+import { CheckCircle2, Edit3, Plus, Trash2, Wifi, XCircle } from "lucide-react";
 
 import { testConnection } from "../../services/modelRegistryService";
 
-import type { ThinkingMode } from "../../types/audiobook";
+import { SavedModelEditCard, type ModelProviderPatch } from "./SavedModelEditCard";
+
 import {
   protocolShortLabel,
   THINKING_LABELS,
@@ -23,10 +24,7 @@ interface SavedModelsListProps {
   maskedById: Record<string, MaskedApiProviderView>;
   models: ModelProfile[];
   saving: boolean;
-  onUpdateModel: (
-    model: ModelProfile,
-    providerPatch?: { name: string; baseUrl: string; apiKey: string },
-  ) => Promise<void>;
+  onUpdateModel: (model: ModelProfile, providerPatch?: ModelProviderPatch) => Promise<void>;
   onDeleteModel: (modelId: string) => Promise<void>;
   onAddMoreFromProvider: (providerId: string) => void;
 }
@@ -41,34 +39,14 @@ export const SavedModelsList: React.FC<SavedModelsListProps> = ({
   onAddMoreFromProvider,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editModel, setEditModel] = useState<ModelProfile | null>(null);
-  const [editProvName, setEditProvName] = useState("");
-  const [editBaseUrl, setEditBaseUrl] = useState("");
-  const [editApiKey, setEditApiKey] = useState("");
-
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testById, setTestById] = useState<Record<string, ConnectionTestResult>>({});
 
   const provById = Object.fromEntries(providers.map((p) => [p.id, p]));
 
-  const startEdit = (m: ModelProfile) => {
-    const prov = provById[m.providerId];
-    setEditingId(m.id);
-    setEditModel({ ...m });
-    setEditProvName(prov?.name ?? "");
-    setEditBaseUrl(prov?.baseUrl ?? "");
-    setEditApiKey("");
-  };
-
-  const handleSaveEdit = async () => {
-    if (!editModel) return;
-    await onUpdateModel(editModel, {
-      name: editProvName.trim(),
-      baseUrl: editBaseUrl.trim(),
-      apiKey: editApiKey.trim(),
-    });
+  const handleSaveEdit = async (nextModel: ModelProfile, patch?: ModelProviderPatch) => {
+    await onUpdateModel(nextModel, patch);
     setEditingId(null);
-    setEditModel(null);
   };
 
   const handleTest = async (m: ModelProfile) => {
@@ -113,143 +91,20 @@ export const SavedModelsList: React.FC<SavedModelsListProps> = ({
         const prov = provById[m.providerId];
         const masked = maskedById[m.providerId];
         const keyReady = Boolean(masked?.keyConfigured || prov?.apiKey.trim());
-        const isEditing = editingId === m.id && editModel !== null;
+        const isEditing = editingId === m.id;
         const testRes = testById[m.id];
 
-        if (isEditing && editModel) {
+        if (isEditing) {
           return (
-            <div
+            <SavedModelEditCard
               key={m.id}
-              className="rounded-lg border border-[var(--studio-accent)] bg-[var(--studio-surface)] p-3 space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-[11.5px]">编辑模型：{m.alias || m.modelId}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingId(null);
-                    setEditModel(null);
-                  }}
-                  className="ui-btn ui-btn--ghost p-1"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
-                <label className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--studio-text-muted)]">Model ID</span>
-                  <input
-                    value={editModel.modelId}
-                    onChange={(e) => setEditModel({ ...editModel, modelId: e.target.value })}
-                    className="ui-input py-1 text-xs font-mono"
-                  />
-                </label>
-                <label className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--studio-text-muted)]">别名 Alias（留空用 Model ID）</span>
-                  <input
-                    value={editModel.alias}
-                    onChange={(e) => setEditModel({ ...editModel, alias: e.target.value })}
-                    className="ui-input py-1 text-xs"
-                  />
-                </label>
-                <label className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--studio-text-muted)]">Max Tokens</span>
-                  <input
-                    type="number"
-                    min={128}
-                    step={512}
-                    value={editModel.maxTokens ?? ""}
-                    onChange={(e) =>
-                      setEditModel({ ...editModel, maxTokens: e.target.value ? Number(e.target.value) : null })
-                    }
-                    placeholder="默认"
-                    className="ui-input py-1 text-xs"
-                  />
-                </label>
-                <label className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--studio-text-muted)]">Temperature</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={2}
-                    step={0.1}
-                    value={editModel.temperature ?? ""}
-                    onChange={(e) =>
-                      setEditModel({
-                        ...editModel,
-                        temperature: e.target.value !== "" ? Number(e.target.value) : null,
-                      })
-                    }
-                    placeholder="默认"
-                    className="ui-input py-1 text-xs"
-                  />
-                </label>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <label className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--studio-text-muted)]">默认思考模式</span>
-                  <select
-                    value={editModel.thinking}
-                    onChange={(e) => setEditModel({ ...editModel, thinking: e.target.value as ThinkingMode })}
-                    className="ui-select py-1 text-xs"
-                  >
-                    <option value="off">关闭思考</option>
-                    <option value="auto">模型默认</option>
-                    <option value="on">开启思考</option>
-                  </select>
-                </label>
-                <label className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--studio-text-muted)]">归属名称（同源共享）</span>
-                  <input
-                    value={editProvName}
-                    onChange={(e) => setEditProvName(e.target.value)}
-                    className="ui-input py-1 text-xs"
-                  />
-                </label>
-                <label className="space-y-0.5">
-                  <span className="text-[10.5px] text-[var(--studio-text-muted)]">重置 API Key（留空不改）</span>
-                  <input
-                    type="password"
-                    value={editApiKey}
-                    onChange={(e) => setEditApiKey(e.target.value)}
-                    placeholder={masked?.keyConfigured ? `已保存 ${masked.keyMasked}` : "输入新 API Key"}
-                    className="ui-input py-1 text-xs font-mono"
-                  />
-                </label>
-              </div>
-
-              <label className="block space-y-0.5">
-                <span className="text-[10.5px] text-[var(--studio-text-muted)]">Base URL（同源共享）</span>
-                <input
-                  value={editBaseUrl}
-                  onChange={(e) => setEditBaseUrl(e.target.value)}
-                  className="ui-input py-1 text-xs font-mono"
-                />
-              </label>
-
-              <div className="flex justify-end gap-1.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingId(null);
-                    setEditModel(null);
-                  }}
-                  className="ui-btn py-1 px-2.5 text-[11px]"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  disabled={saving || !editModel.modelId.trim()}
-                  onClick={() => void handleSaveEdit()}
-                  className="ui-btn ui-btn--primary py-1 px-3 text-[11px]"
-                >
-                  <Save className="w-3 h-3" /> {saving ? "保存中..." : "保存修改"}
-                </button>
-              </div>
-            </div>
+              model={m}
+              provider={prov}
+              masked={masked}
+              saving={saving}
+              onSave={handleSaveEdit}
+              onCancel={() => setEditingId(null)}
+            />
           );
         }
 
@@ -324,7 +179,7 @@ export const SavedModelsList: React.FC<SavedModelsListProps> = ({
                 <Wifi className={`w-3 h-3 ${testingId === m.id ? "animate-pulse" : ""}`} />
                 <span>{testingId === m.id ? "测试中" : "测试"}</span>
               </button>
-              <button type="button" onClick={() => startEdit(m)} className="ui-btn py-1 px-2 text-[11px]">
+              <button type="button" onClick={() => setEditingId(m.id)} className="ui-btn py-1 px-2 text-[11px]">
                 <Edit3 className="w-3 h-3" /> 编辑
               </button>
               <button

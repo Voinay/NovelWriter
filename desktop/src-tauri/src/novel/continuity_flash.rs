@@ -94,6 +94,7 @@ pub async fn audit_continuity_flash(
 3. **跨章撞梗与配角口癖复读**：是否把前文用过的核心台词/笑料/配角夸张动作原样复读？\n\
 4. **上帝视角与姓名漏引入**：主角是否凭空说出未查证外部秘密或陌生人全名？（豁免：① 同场景他人喊出/自报/铭牌亮过不算漏引入；② 下方【合法人物背景与暗线白名单】里的过往隐情首次自然揭露属合法展开，严禁误判！）\n\
 5. **过早遗书/长对白倒设定**：是否借完整遗书或长段说教一次性倒光全书终极危机与天选身份？\n\n\
+6. 如有作者要求，仅核对本章适用的明确约束与动作因果，给出原句证据。区分出声对白与内心、当下与回忆、第一人称与换主角。以明确改向和已发生事实为准。\n\
 注意：如果你自己判断某条不构成硬穿帮，绝不要放进 bugs 数组！\n\
 严格输出 JSON Object：{\"has_high_bugs\": bool, \"bugs\": [{\"severity\": \"high\"|\"low\", \"category\": str, \"quote_or_loc\": str, \"fix_suggestion\": str}]}";
 
@@ -101,8 +102,9 @@ pub async fn audit_continuity_flash(
         let chars: Vec<char> = prior_tail.chars().collect();
         chars[chars.len().saturating_sub(1000)..].iter().collect()
     };
+    let intent = bible["creative_intent"].as_str().map(|s|format!("【作者要求】{s}\n")).unwrap_or_default();
     let user_p = format!(
-        "【本书核心能力/规则锚点】：{anchor}\n【规则硬断言】：{assertions}\n\n\
+        "{intent}【本书核心能力/规则锚点】：{anchor}\n【规则硬断言】：{assertions}\n\n\
 【合法人物背景与暗线白名单（勿误杀！）】：\n{}\n\n\
 【前文各章硬事实承接卡】：\n{}\n\n【上一章末尾节选】：\n{}\n\n【待校对的第 {ch_num} 章正文】：\n{ch_text}",
         serde_json::to_string_pretty(&json!({"characters": visible_chars, "open_loops": loops})).unwrap_or_default(),
@@ -157,12 +159,13 @@ pub async fn surgical_polish_v31(
     let mut cur_scan = scan.clone();
     let mut cur_cont = cont_audit.clone();
     let min_len = if is_zh { ((target_words as f64) * 0.55).max(1200.0) as usize } else { 400 };
-    let protected = json!({
+    let mut protected = json!({
         "must_preserve_core_setup": ch_plan.get("scene_1_setup"),
         "must_preserve_payoff_and_climax": ch_plan.get("asymmetric_payoff_and_cost"),
         "must_preserve_end_hook": ch_plan.get("chapter_end_strong_hook")
     });
 
+    if let Some(note) = bible["creative_intent"].as_str() { protected["creative_intent"] = json!(note); }
     for pass in 0..2 {
         let high_bugs = cur_cont.get("high_bugs").and_then(Value::as_array).cloned().unwrap_or_default();
         let bloated = is_zh && target_words > 0 && cur_scan.char_count > ((target_words as f64) * 1.38) as usize;

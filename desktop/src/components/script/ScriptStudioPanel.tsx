@@ -15,6 +15,8 @@ import { ChevronLeft, ChevronRight, Clapperboard, FileText, Layers, RefreshCw, S
 import { EpisodeBgmCueCard } from "./EpisodeBgmCueCard";
 import { EpisodeScriptCard } from "./EpisodeScriptCard";
 import { EpisodeShotlistColumn } from "./EpisodeShotlistColumn";
+import { DirectorRecovery, PreflightNotes } from "./DirectorRecovery";
+import { ActionTimingPanel } from "./ActionTimingPanel";
 import { ScriptConfigBar } from "./ScriptConfigBar";
 
 import { adaptEpisodePromptDialects, fetchChapterFull, recompileSingleEpisode, saveDramaPack } from "../../services/studioService";
@@ -45,21 +47,24 @@ export const ScriptStudioPanel: React.FC = () => {
     dialogueMode: "audio_video_sync",
     targetVideoModel: "minimax_h3",
   });
+  const [dirty, setDirty] = useState(false);
   const [draftPack, setDraftPack] = useState<DramaPack | null>(null);
   const [selectedEpNum, setSelectedEpNum] = useState<number>(1);
   const [lazyChapter, setLazyChapter] = useState<ChapterFull | null>(null);
 
   useEffect(() => {
+    setDirty(false);
     if (activeDetail?.dramaPack) {
       const cloned = structuredClone(activeDetail.dramaPack);
+      const { forceFullRecompile: _discardForce, ...cleanCfg } = cloned.compile_config ?? {};
+      void _discardForce;
       setDraftPack(cloned);
-      if (cloned.compile_config) {
-        setCfg((prev) => ({ ...prev, ...cloned.compile_config }));
-      }
+      setCfg((prev) => ({ ...prev, actionTiming: false, ...cleanCfg, forceFullRecompile: false }));
       if (!cloned.episodes.some((e) => e.episode_num === selectedEpNum)) {
         setSelectedEpNum(cloned.episodes[0]?.episode_num ?? 1);
       }
     } else {
+      setCfg((prev) => ({ ...prev, actionTiming: false, forceFullRecompile: false }));
       setDraftPack(null);
     }
   }, [activeDetail?.dramaPack, activeDetail?.overview.slug, selectedEpNum]);
@@ -99,6 +104,10 @@ export const ScriptStudioPanel: React.FC = () => {
 
   const updateCurrentEp = (patch: Partial<NonNullable<typeof currentEp>>) => {
     if (!draftPack || !currentEp) return;
+    if (currentEp.action_timing_review && (patch.video_15s_blocks || patch.episode_script !== undefined)) {
+      patch = { ...patch, action_timing_review: { status: "stale" } };
+    }
+    setDirty(true);
     setDraftPack({
       ...draftPack,
       episodes: draftPack.episodes.map((ep) =>
@@ -121,17 +130,37 @@ export const ScriptStudioPanel: React.FC = () => {
     }
   };
 
-  const handleRecompileEpisode = async () => {
+  const handleRecompileEpisode = async (forceFull = false) => {
     if (!currentEp || busyLabel) return;
+    if (!forceFull && dirty) {
+      pushToast("error", "当前有未保存的剧本或分镜修改，请先点击「保存修改」后再重编，避免未保存内容丢失。");
+      return;
+    }
+    const hasPending = (currentEp.director_review_tasks?.length ?? 0) > 0 || currentEp.quality_gate_status === "needs_review";
+    if (!forceFull && hasPending) {
+      const ok = window.confirm(`第 ${currentEp.episode_num} 集存在人工修改或待复核分镜。点击确定将自动保存可恢复备份（ep${String(currentEp.episode_num).padStart(3, "0")}_manual_backup.json）并强制全量重编；取消则保留原稿。`);
+      if (!ok) return;
+      forceFull = true;
+    }
+    const runOnce = (force: boolean) =>
+      recompileSingleEpisode(activeDetail.overview.slug, currentEp.episode_num, { ...cfg, forceFullRecompile: force });
     setBusyLabel(`正在按最新设定重编 EP${String(currentEp.episode_num).padStart(3, "0")}...`);
     try {
-      const { data, timestamp } = await recompileSingleEpisode(
-        activeDetail.overview.slug,
-        currentEp.episode_num,
-        cfg,
-      );
-      applyUpdatedDetail(data, timestamp);
-      pushToast("success", `第 ${currentEp.episode_num} 集已按最新设定重编完成！`);
+      let res;
+      try {
+        res = await runOnce(forceFull);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!forceFull && (msg.includes("--force-full") || msg.includes("已保留原稿"))) {
+          if (!window.confirm(`${msg}\n\n是否自动保存可恢复备份并强制全量重编本集？`)) return;
+          forceFull = true;
+          res = await runOnce(true);
+        } else {
+          throw err;
+        }
+      }
+      applyUpdatedDetail(res.data, res.timestamp);
+      pushToast("success", forceFull ? `第 ${currentEp.episode_num} 集已备份原稿并完成强制全量重编！` : `第 ${currentEp.episode_num} 集已按最新设定重编完成！`);
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {
@@ -142,11 +171,15 @@ export const ScriptStudioPanel: React.FC = () => {
 
   const handleAdaptAllDialects = async () => {
     if (!currentEp || busyLabel) return;
-    setBusyLabel(`正在为 EP${String(currentEp.episode_num).padStart(3, "0")} 生成 4 套视频模型专属提示词...`);
+    if (dirty) {
+      pushToast("error", "请先保存分镜修改，再按当前稿补齐其他模型版本。");
+      return;
+    }
+    setBusyLabel(`正在为 EP${String(currentEp.episode_num).padStart(3, "0")} 补齐缺少的模型提示词...`);
     try {
       const { data, timestamp } = await adaptEpisodePromptDialects(activeDetail.overview.slug, currentEp.episode_num);
       applyUpdatedDetail(data, timestamp);
-      pushToast("success", `EP${String(currentEp.episode_num).padStart(3, "0")} 已生成 HappyWan / H3 / Seedance 2.0 / 2.5 四套模型专属提示词！`);
+      pushToast("success", `EP${String(currentEp.episode_num).padStart(3, "0")} 提示词版本核对完成，已有内容已保留。`);
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {
@@ -170,6 +203,12 @@ export const ScriptStudioPanel: React.FC = () => {
         onCompileAll={() => void triggerCompileDrama(cfg)}
       />
 
+      <DirectorRecovery
+        key={activeDetail.overview.slug}
+        slug={activeDetail.overview.slug}
+        dirty={dirty}
+        select={setSelectedEpNum}
+      />
       {!currentEp ? (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2">
           <div className="serif-heading text-lg font-semibold">当前尚未生成分集剧本与分镜</div>
@@ -255,7 +294,7 @@ export const ScriptStudioPanel: React.FC = () => {
                 disabled={Boolean(busyLabel)}
                 onClick={() => void handleAdaptAllDialects()}
                 className="ui-btn py-1 px-2.5 text-xs"
-                title="保留当前剧情与 @drama 资产不变，一次性生成 HappyWan / MiniMax H3 / Seedance 2.0 / 2.5 四套视频模型专属提示词"
+                title="仅补缺失版本，保留已有提示词。导演版在 RenderLab 仍使用 H3 原生音画。"
               >
                 <Layers className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
                 <span>补齐4模型提示词</span>
@@ -268,6 +307,8 @@ export const ScriptStudioPanel: React.FC = () => {
           </div>
 
           <div className="max-w-7xl mx-auto p-5 space-y-6 pb-12">
+            <ActionTimingPanel key={currentEp.episode_num} review={currentEp.action_timing_review} />
+            <PreflightNotes notes={currentEp.structural_verification?.preflight_notes} />
             {/* 第一屏核心黄金区：左「多切视频分镜块」 + 右「后期 BGM 卡点与音色栏」点开即见 */}
             <div id="shots-bgm-top" className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
               <div className="xl:col-span-7">

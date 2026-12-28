@@ -125,6 +125,11 @@ pub async fn compile_audiobook_script_cmd(
         return Ok(IpcResponse::err(e));
     }
     let root = state.root();
+    if let Ok(proj) = crate::security::path_policy::resolve_project_dir(&root, &slug, true) {
+        if let Err(e) = crate::novel::workspace_descriptor::ensure_workspace_action(&proj, "audiobook") {
+            return Ok(IpcResponse::err(e));
+        }
+    }
     let res = state.audio.run(move |flag, notify| async move {
         let _progress = EndProgress(app.clone(), slug.clone());
         compile_and_save_script(
@@ -172,6 +177,11 @@ pub async fn render_audiobook_cmd(
     }
     let root = state.root();
     let slug = request.slug.clone();
+    if let Ok(proj) = crate::security::path_policy::resolve_project_dir(&root, &slug, true) {
+        if let Err(e) = crate::novel::workspace_descriptor::ensure_workspace_action(&proj, "audiobook") {
+            return Ok(IpcResponse::err(e));
+        }
+    }
     let res = state.audio.run(move |flag, notify| async move {
         let _progress = EndProgress(app.clone(), slug);
         render_chapter_audiobook(Some(&app), &root, request, flag, notify).await

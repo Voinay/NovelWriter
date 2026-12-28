@@ -1,9 +1,8 @@
 /**
  * drama.ts —— `2.0` 标准视听设定、三通道角色音色、可调分镜与双轨导出领域类型。
- *
- * 1:1 匹配 Rust `drama::normalizer` 归一化后的字段（向后兼容各类历史项目归档）。
  */
-
+import type { GearStateSpec, MotionDesignSpec, OpeningFrameMode, PhysicalEventSpec, PromptLoadAssessment, SpatialInteractionSpec } from "./drama_director";
+export type { GearStateSpec, MotionDesignSpec, OpeningFrameMode, PhysicalEventSpec, PromptLoadAssessment, SpatialInteractionSpec };
 /** 标准音色库单条预设。 */
 export interface VoicePreset {
   id: string;
@@ -13,21 +12,18 @@ export interface VoicePreset {
   group?: "chinese_dialect" | "multilingual" | string;
   persona: string;
 }
-
 /** 支持的中文方言与国际多语种选项（英/日/韩/德/西 + 中文各地方言）。 */
 export interface LanguageDialectOption {
   tag: string;
   category: string;
   languageBoost: string;
 }
-
 /** 字节豆包 2.0（含全方言+外语）+ MiniMax Speech 2.8 双平台音色目录。 */
 export interface VoiceCatalogBundle {
   doubaoTts2: VoicePreset[];
   minimaxSpeech28: VoicePreset[];
   supportedLanguages: LanguageDialectOption[];
 }
-
 /** 用户全局「★ 我的自建音色库」条目。 */
 export interface CustomVoiceEntry {
   id: string;
@@ -40,7 +36,6 @@ export interface CustomVoiceEntry {
   previewAudioRel?: string | null;
   createdAt: string;
 }
-
 /** 创建或保存自建音色请求体。 */
 export interface SaveCustomVoiceInput {
   label: string;
@@ -52,7 +47,6 @@ export interface SaveCustomVoiceInput {
   fileName?: string;
   base64Audio?: string;
 }
-
 /** 角色音色实时试听或在线捏音色返回载荷。 */
 export interface VoicePreviewResult {
   characterName: string;
@@ -61,7 +55,6 @@ export interface VoicePreviewResult {
   audioDataUrl?: string | null;
   fallbackNotice?: string | null;
 }
-
 /** 情绪试音样本条目。 */
 export interface VoiceEmotionClip {
   clip_id: string;
@@ -71,7 +64,6 @@ export interface VoiceEmotionClip {
   vocal_bracket: string;
   transcript: string;
 }
-
 /** 单个角色的三通道声音档案（捏音色 Prompt + 双平台 ID + 本地参考音频 + 1+3 试音词）。 */
 export interface CharacterVoiceEntry {
   character_id: string;
@@ -117,14 +109,12 @@ export interface CharacterVoiceEntry {
     emotion_clips?: VoiceEmotionClip[];
   };
 }
-
 /** 归一化后的 `voice_casting.json` 结构。 */
 export interface VoiceCastPack {
   schema_version?: string;
   narrator_enabled?: boolean;
   characters: CharacterVoiceEntry[];
 }
-
 /** `4:5` 上二下三人物造型定妆卡（含非人器物开关与换装子卡）。 */
 export interface CharacterSheet {
   asset_id: string;
@@ -147,7 +137,6 @@ export interface CharacterSheet {
   }>;
   weapon_ids?: string[];
 }
-
 /** 同场景多状态变化（如昼夜/天气/剧情破坏前后，共享母场景空间结构锚点）。 */
 export interface SceneStateVariant {
   variant_name: string;
@@ -190,7 +179,6 @@ export interface PropSheet {
   state_variants?: PropStateVariant[];
   aspect_ratio?: string;
 }
-
 /** 归一化后的 `styled_assets.json` 结构。 */
 export interface StyledAssetsPack {
   schema_version?: string;
@@ -211,6 +199,11 @@ export interface ScriptCompileConfig {
   noSubNoBgmLock: boolean;
   silenceLock: boolean;
   dialogueMode?: "audio_video_sync" | "silent_post_dub" | string;
+  screenplayFirst?: boolean;
+  actionTiming?: boolean;
+  screenplayV2?: boolean;
+  disableAutoRepair?: boolean;
+  forceFullRecompile?: boolean;
   targetVideoModel?: "minimax_h3" | "seedance_2_0" | "seedance_2_5" | "happywan" | string;
 }
 
@@ -218,6 +211,7 @@ export interface ScriptCompileConfig {
 export interface BgmCuePoint {
   time_range: string;
   block_id: string;
+  block_keys?: string[];
   track_title?: string;
   anchor_quote: string;
   action: string;
@@ -230,29 +224,26 @@ export interface BgmCueSheet {
   cues?: BgmCuePoint[];
 }
 
-/** 单个多切视频生成分镜块。 */
+/** 单个动态时长视频生成镜头（v3.0 扁平结构，兼容旧 15s 块）。 */
 export interface VideoShotBlock {
-  block_index?: number;
-  block_id?: string;
-  duration_sec?: number;
-  aspect_ratio?: string;
-  time_range?: string;
-  beat_summary?: string;
-  summary?: string;
-  referenced_assets?: string[];
+  block_index?: number; block_id?: string; row_id?: string; duration_sec?: number;
+  target_duration_sec?: number; generation_duration_sec?: number; aspect_ratio?: string; time_range?: string;
+  continuity_mode?: "independent" | "continue_tail" | string; relay_from_block_key?: string | null;
+  narrative_time?: "sequential" | "simultaneous" | "insert" | "flashback" | "time_skip" | string; screen_direction?: string; opening_frame_mode?: OpeningFrameMode;
+  physical_events?: PhysicalEventSpec[]; motion_designs?: MotionDesignSpec[]; spatial_interactions?: SpatialInteractionSpec[]; gear_states?: GearStateSpec[]; camera_cut_points?: number[]; load_assessment?: PromptLoadAssessment;
+  trim_hint?: { policy?: "keep_full" | "keep_head" | "keep_tail" | string; narrative_anchor?: string };
+  action_feasibility?: { risk_level?: string; mitigation?: string };
+  beat_summary?: string; summary?: string; referenced_assets?: string[];
   dialogue_lines?: Array<{ speaker: string; vocal_bracket?: string; line: string }>;
-  silence_lock?: boolean;
-  prompt?: string;
-  video_prompt_15s?: string;
-  prompt_dialect?: string;
-  prompt_variants?: Record<string, string>;
+  silence_lock?: boolean; prompt?: string; video_prompt_15s?: string; prompt_dialect?: string; prompt_variants?: Record<string, string>;
 }
-
 /** 单集脱水剧本与分镜包。 */
 export interface DramaEpisode {
+  action_timing_review?: import("./actionTiming").ActionTimingReview;
   episode_num: number;
   source_chapter_num?: number;
   episode_id?: string;
+  structural_verification?: { preflight_notes?: string[] };
   title: string;
   target_duration_sec?: number;
   aspect_ratio?: string;
@@ -261,11 +252,12 @@ export interface DramaEpisode {
   available_prompt_dialects?: string[];
   episode_outline: string;
   episode_script: string;
+  quality_gate_status?: string;
+  director_review_tasks?: string[];
   script_fingerprint?: string;
   bgm_cue_sheet?: BgmCueSheet | null;
   video_15s_blocks: VideoShotBlock[];
 }
-
 /** 归一化后的 `drama_pack.json` 结构。 */
 export interface DramaPack {
   schema_version?: string;
@@ -314,7 +306,6 @@ export interface MusicDirection {
     minimax_music_api?: { payload?: { refer_voice?: string; prompt?: string; lyrics?: string } };
   }>;
 }
-
 /** 归一化后的 `music_pack.json` 结构。 */
 export interface MusicPack {
   schema_version?: string;
@@ -338,6 +329,9 @@ export interface GeneralExportReceipt {
 
 /** AI-Canvas 深度融合专区导出选项与回执。 */
 export interface AiCanvasExportOptions {
+  nativeProject?: boolean;
+  postMode?: "off" | "director" | "score" | "effects";
+  postEpisode?: number;
   bgmDirectionChoice: "A" | "B" | "AB";
   videoAspectRatio: "9:16" | "16:9";
   includeLocalVoiceClips: boolean;
@@ -346,14 +340,9 @@ export interface AiCanvasExportOptions {
 }
 
 export interface ExportBundleReceipt {
-  slug: string;
-  exportDir: string;
-  aicanvasPath: string;
-  aicassetsPath: string;
-  aicanvasBytes: number;
-  aicassetsBytes: number;
-  archiveSha256: string;
-  assetCount: number;
-  episodeCount: number;
-  packedVoiceClips: number;
+  nativeProjectPath?: string;
+  post?: { episode: number; shots: number; seconds: number; music?: string | null; sounds: string[]; notes: string[] };
+  slug: string; exportDir: string; aicanvasPath: string; aicassetsPath: string;
+  aicanvasBytes: number; aicassetsBytes: number; archiveSha256: string;
+  assetCount: number; episodeCount: number; packedVoiceClips: number;
 }

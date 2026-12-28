@@ -144,7 +144,7 @@ export const ModelCenterTab: React.FC<ModelCenterTabProps> = ({ modalOpen }) => 
 
   const handleUpdateModel = async (
     updated: ModelProfile,
-    providerPatch?: { name: string; baseUrl: string; apiKey: string },
+    providerPatch?: { name: string; baseUrl: string; apiKey: string; fetchedModels?: string[] },
   ) => {
     const nextModels = models.map((m) => (m.id === updated.id ? updated : m));
     const nextProviders = providerPatch
@@ -155,6 +155,7 @@ export const ModelCenterTab: React.FC<ModelCenterTabProps> = ({ modalOpen }) => 
                 name: providerPatch.name || p.name,
                 baseUrl: providerPatch.baseUrl || p.baseUrl,
                 apiKey: providerPatch.apiKey || p.apiKey,
+                fetchedModels: providerPatch.fetchedModels?.length ? providerPatch.fetchedModels : p.fetchedModels,
               }
             : p,
         )

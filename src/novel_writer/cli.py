@@ -185,15 +185,17 @@ CLI_SCHEMA: dict[str, Any] = {
                 "--chapters": {"type": "csv_ints", "required": False},
                 "--offline": {"type": "boolean", "default": False},
                 "--pre-render-audio": {"type": "boolean", "default": False},
+                "--native-project": {"type": "boolean", "default": False},
                 "--dry-run": {"type": "boolean", "default": False},
             },
         },
         "export": {
-            "description": "导出 AI-Canvas 一键开拍母包（<slug>.aicanvas 整剧预连线项目包 + <slug>.aicassets 资产包 + 明文目录）",
+            "description": "导出 AI Canvas v4 归档、资产包和明文目录，可另建 SQLite 直开工程",
             "args": {
                 "project": {"type": "slug", "required": True},
                 "--out": {"type": "path", "required": False},
                 "--pre-render-audio": {"type": "boolean", "default": False},
+                "--native-project": {"type": "boolean", "default": False},
             },
         },
         "audiobook": {
@@ -434,14 +436,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_drm.add_argument("--chapters", default="", help="指定编译章号列表，如 1,2,3（默认全部已写章节）")
     p_drm.add_argument("--offline", action="store_true", help="使用零成本确定性规则快速编译，不调用 LLM")
     p_drm.add_argument("--pre-render-audio", action="store_true", help="若已配置 MINIMAX_API_KEY，提前渲染角色干声与 BGM MP3")
+    p_drm.add_argument("--native-project", action="store_true", help="归档之外另建全新的 AI Canvas 本地工程")
     p_drm.add_argument("--dry-run", action="store_true")
     p_drm.add_argument("--reasoning-model", default="")
     p_drm.add_argument("--fast-model", default="")
 
     p_exp_b = sub.add_parser("export", parents=[common], help="导出 AI-Canvas 一键开拍母包（.aicanvas + .aicassets + 明文清单）")
     p_exp_b.add_argument("project")
-    p_exp_b.add_argument("--out", default="")
+    p_exp_b.add_argument("--out", default="", help="在工作区内指定空目录，独立快照不推进原工程同步历史")
     p_exp_b.add_argument("--pre-render-audio", action="store_true")
+    p_exp_b.add_argument("--native-project", action="store_true", help="另建本地 SQLite 工程，直接打开 project.aicproj")
 
     p_ab = sub.add_parser("audiobook", parents=[common], help="v0.4 纯 .mp3 多角色有声读物工坊（Fish Audio / 豆包 3.0 双引擎直出）")
     p_ab.add_argument("project")
@@ -529,10 +533,13 @@ def main(argv: list[str] | None = None) -> int:
                         "ok": True,
                         "dry_run": True,
                         "action": "drama",
+                        "compiler_engine": "python_legacy_v1",
+                        "legacy_engine_notice": "Python nw drama 为冻结旧版编译器（不含桌面端导演版/新协议能力），保持旧 JSON 输出兼容。",
                         "project": proj_dir.name,
                         "chapters": ch_nums,
                         "offline": bool(args.offline),
                         "pre_render_audio": bool(args.pre_render_audio),
+                        "native_project": args.native_project,
                     },
                     as_json,
                 )
@@ -544,16 +551,20 @@ def main(argv: list[str] | None = None) -> int:
                 chapter_nums=ch_nums,
                 prerender_audio=bool(args.pre_render_audio),
             )
-            exported = export_ai_canvas_bundle(proj_dir, prerender_audio=False)
+            exported = export_ai_canvas_bundle(proj_dir, native_project=args.native_project)
             _emit(
                 {
                     "ok": True,
+                    "compiler_engine": "python_legacy_v1",
+                    "legacy_engine_notice": "Python nw drama 为冻结旧版编译器（不含桌面端导演版/新协议能力），保持旧 JSON 输出兼容。",
                     "project": proj_dir.name,
                     "episodes_compiled": len(compiled["drama_pack"]["episodes"]),
                     "characters_cast": len(compiled["voice_cast"]["characters"]),
                     "bgm_directions": [d["direction_name"] for d in compiled["music_pack"]["directions"]],
                     "aicanvas_archive": exported["aicanvas_archive"],
                     "aicassets_archive": exported["aicassets_archive"],
+                    "native_project_path": exported["native_project_path"],
+                    "aicanvas_format_version": exported["aicanvas_format_version"],
                     "export_dir": exported["export_dir"],
                 },
                 as_json,
@@ -563,7 +574,8 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "export":
             proj_dir = resolve_project_dir(args.project, projects_root=projects_root, must_exist=True)
             out_dir = validate_safe_output_path(args.out, base_root=ROOT_DIR) if args.out else None
-            res = export_ai_canvas_bundle(proj_dir, out_dir=out_dir, prerender_audio=bool(args.pre_render_audio))
+            res = export_ai_canvas_bundle(proj_dir, out_dir=out_dir, prerender_audio=bool(args.pre_render_audio),
+                                          native_project=args.native_project)
             _emit({"ok": True, **res}, as_json)
             return 0
 

@@ -6,6 +6,7 @@ import React, { useMemo, useState } from "react";
 
 import { CheckCircle2, Info, Loader2, Mic, RefreshCw, Sparkles } from "lucide-react";
 
+import { BgmTrackCardFooter } from "./BgmTrackCardFooter";
 import { BgmTrackGenerateBar, type SelectedMusicTarget } from "./BgmTrackGenerateBar";
 
 import { regenerateVocalSong, synthesizeLongVocalReference } from "../../services/musicService";
@@ -27,6 +28,8 @@ interface VocalSongCardProps {
   voiceCharacters: CharacterVoiceEntry[];
   target: SelectedMusicTarget | null;
   existingTrack?: GeneratedMusicTrack | null;
+  hideGenerateBar?: boolean;
+  onOpenStudio?: (durationSec: number) => void;
   onChangeSong: (next: VocalSongEntry) => void;
   onGenerated: (track: GeneratedMusicTrack) => void;
 }
@@ -41,6 +44,8 @@ export const VocalSongCard: React.FC<VocalSongCardProps> = ({
   voiceCharacters,
   target,
   existingTrack,
+  hideGenerateBar = false,
+  onOpenStudio,
   onChangeSong,
   onGenerated,
 }) => {
@@ -287,27 +292,36 @@ export const VocalSongCard: React.FC<VocalSongCardProps> = ({
         />
       </div>
 
-      <BgmTrackGenerateBar
-        slug={slug}
-        trackId={`dir_${direction.direction_id}_song_${songIndex + 1}`}
-        target={target}
-        existingTrack={existingTrack}
-        onGenerated={onGenerated}
-        intent={{
-          title: song.title ?? song.song_title ?? `主题曲${songIndex + 1}`,
-          styleDescription: styleStr,
-          instruments: direction.musical_dna?.lead_instruments ?? [],
-          mood: direction.direction_name,
-          bpm: direction.musical_dna?.default_bpm ?? 108,
-          keyAndMode: direction.musical_dna?.key_and_mode ?? "",
-          isInstrumental: false,
-          lyrics: lyr,
-          vocalPersona: resolvedVocalPersona,
-          durationSec,
-          vocalLanguage: vocalLang,
-          referenceAudioRelPath: refRelPath,
-        }}
-      />
+      {onOpenStudio ? (
+        <BgmTrackCardFooter
+          slug={slug}
+          existingTrack={existingTrack}
+          onOpenStudio={() => onOpenStudio(durationSec)}
+          onLoadedAudio={onGenerated}
+        />
+      ) : !hideGenerateBar ? (
+        <BgmTrackGenerateBar
+          slug={slug}
+          trackId={`dir_${direction.direction_id}_song_${songIndex + 1}`}
+          target={target}
+          existingTrack={existingTrack}
+          onGenerated={onGenerated}
+          intent={{
+            title: song.title ?? song.song_title ?? `主题曲${songIndex + 1}`,
+            styleDescription: styleStr,
+            instruments: direction.musical_dna?.lead_instruments ?? [],
+            mood: direction.direction_name,
+            bpm: direction.musical_dna?.default_bpm ?? 108,
+            keyAndMode: direction.musical_dna?.key_and_mode ?? "",
+            isInstrumental: false,
+            lyrics: lyr,
+            vocalPersona: resolvedVocalPersona,
+            durationSec,
+            vocalLanguage: vocalLang,
+            referenceAudioRelPath: refRelPath,
+          }}
+        />
+      ) : null}
     </div>
   );
 };

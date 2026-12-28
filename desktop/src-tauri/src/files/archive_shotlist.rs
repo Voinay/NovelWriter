@@ -33,12 +33,12 @@ pub fn collect_episode_explicit_asset_ids(ep: &Value, drama_re: &Regex) -> HashS
     ids
 }
 
-/// 按用户导出选项从 `video_15s_blocks[i]` 解析目标模型提示词与对应规格（缺省回退默认主稿）。
-pub fn resolve_block_prompt_for_export(
+/// 解析目标模型提示词版本，并在目标方言缺失时显式返回 `unadapted_target`（拒绝静默伪装可执行）。
+pub fn resolve_block_export_info(
     block: &Value,
     ep_default_model: &str,
     requested_dialect: &str,
-) -> (String, VideoModelSpec) {
+) -> (String, VideoModelSpec, Option<String>) {
     let req = requested_dialect.trim();
     if !req.is_empty() && req != "active" && req != "default" {
         if let Some(vp) = block
@@ -47,7 +47,7 @@ pub fn resolve_block_prompt_for_export(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            return (vp.to_string(), resolve_video_model_spec(req));
+            return (vp.to_string(), resolve_video_model_spec(req), None);
         }
     }
     let active_model = block
@@ -61,7 +61,20 @@ pub fn resolve_block_prompt_for_export(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    (raw, resolve_video_model_spec(active_model))
+    let spec = resolve_video_model_spec(active_model);
+    let unadapted = (!req.is_empty() && req != "active" && req != "default" && req != spec.id)
+        .then(|| req.to_string());
+    (raw, spec, unadapted)
+}
+
+/// 按用户导出选项从 `video_15s_blocks[i]` 解析目标模型提示词与对应规格（缺省回退默认主稿）。
+pub fn resolve_block_prompt_for_export(
+    block: &Value,
+    ep_default_model: &str,
+    requested_dialect: &str,
+) -> (String, VideoModelSpec) {
+    let (raw, spec, _) = resolve_block_export_info(block, ep_default_model, requested_dialect);
+    (raw, spec)
 }
 
 fn extract_ordered_labels(text: &str, patterns: &[(&str, &str)], max_items: usize) -> Vec<String> {
@@ -150,17 +163,11 @@ fn extract_soundscape(prompt: &str) -> String {
 }
 
 fn pick_readable_shot_body(block: &Value, active_prompt: &str) -> String {
-    // 若当前视频节点是英文 H3，优先挑已编译的中文变体展示在分镜表里；否则从 H3 提取 detailed_description
-    let prefer_cn = active_prompt.contains("detailed_description:")
-        && ["happywan", "seedance_2_5", "seedance_2_0"].iter().find_map(|k| {
-            block.pointer(&format!("/prompt_variants/{k}")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
-        }).is_some();
-    if prefer_cn {
-        for k in ["happywan", "seedance_2_5", "seedance_2_0"] {
-            if let Some(s) = block.pointer(&format!("/prompt_variants/{k}")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-                return s.chars().take(650).collect();
-            }
-        }
+    // 分镜表与实际节点使用同一版本。导演版逐镜呈现，长镜不挤掉后续摄影镜头。
+    if active_prompt.contains("detailed_description:") && block["camera_shots"].is_array() {
+        let body = active_prompt.split_once("detailed_description:").unwrap().1;
+        let body = body.split("overall_soundscape:").next().unwrap_or("").trim();
+        if !body.is_empty() { return body.to_owned(); }
     }
     if let Some(idx) = active_prompt.find("detailed_description:") {
         let rest = active_prompt[idx + "detailed_description:".len()..].trim();
@@ -182,7 +189,40 @@ pub fn build_ai_canvas_shotlist_row(
     model_spec: VideoModelSpec,
 ) -> Value {
     let row_id = format!("shot-ep{ep_num:02}-{:02}", idx + 1);
-    let dur = block.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
+    let dur = block.get("generation_duration_sec").or_else(|| block.get("duration_sec")).and_then(Value::as_u64).unwrap_or(15);
+    let tgt_dur = block.get("target_duration_sec").and_then(Value::as_f64).unwrap_or(dur as f64);
+    let cmode = block.get("continuity_mode").and_then(Value::as_str).unwrap_or("independent");
+    let rkey = block.get("relay_from_block_key").and_then(Value::as_str).unwrap_or("");
+    let ntime = block.get("narrative_time").and_then(Value::as_str).unwrap_or("sequential");
+    let trim_pol = block.pointer("/trim_hint/policy").and_then(Value::as_str).unwrap_or("keep_full");
+    let relay_tag = if cmode == "continue_tail" && !rkey.is_empty() {
+        let snum = rkey.rsplit('-').next().and_then(|s| s.parse::<u64>().ok()).map(|n| format!("S{n:02}")).unwrap_or_else(|| rkey.to_string());
+        format!("接力←{snum}")
+    } else {
+        String::new()
+    };
+    let ntime_tag = match ntime {
+        "simultaneous" => "平行插入",
+        "insert" => "独立插入",
+        "flashback" => "插叙回忆",
+        "time_skip" => "时间跳跃",
+        _ => "",
+    };
+    let (shot_trans_tags, shot_note_tags) = crate::drama::shot_delivery_notes(block);
+    let dir_trans = block.get("transition").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let mut trans_parts: Vec<&str> = Vec::new();
+    if !relay_tag.is_empty() { trans_parts.push(&relay_tag); }
+    if !ntime_tag.is_empty() { trans_parts.push(ntime_tag); }
+    for st in &shot_trans_tags { trans_parts.push(st.as_str()); }
+    if let Some(dt) = dir_trans { trans_parts.push(dt); }
+    let transition = if trans_parts.is_empty() { "切".to_string() } else { trans_parts.join(" · ") };
+    let trim_note = if tgt_dur < (dur as f64) - 0.1 {
+        let tgt_str = format!("{tgt_dur:.1}");
+        let tgt_clean = tgt_str.strip_suffix(".0").unwrap_or(&tgt_str);
+        format!("目标{tgt_clean}s/生{dur}s({trim_pol})")
+    } else {
+        String::new()
+    };
     let time_range = block.get("time_range").and_then(Value::as_str).unwrap_or("");
     let summary = block.get("beat_summary").or_else(|| block.get("summary")).and_then(Value::as_str).unwrap_or("").trim();
     let drama_re = Regex::new(r"@drama\{[^}]+\}").unwrap();
@@ -225,11 +265,13 @@ pub fn build_ai_canvas_shotlist_row(
         .unwrap_or_else(|| "（无台词 / 纯动作与环境声）".into());
 
     let range_prefix = if time_range.is_empty() { format!("{dur}s") } else { time_range.to_string() };
-    let note = if asset_tags.is_empty() {
-        format!("{range_prefix} · {}", model_spec.display_name)
-    } else {
-        format!("{range_prefix} · {} · {}", model_spec.display_name, asset_tags.join(" "))
-    };
+    let mut note_parts = vec![range_prefix, model_spec.display_name.to_string()];
+    if !trim_note.is_empty() { note_parts.push(trim_note); }
+    if !relay_tag.is_empty() { note_parts.push(relay_tag); }
+    if !ntime_tag.is_empty() { note_parts.push(ntime_tag.to_string()); }
+    for sn in shot_note_tags { note_parts.push(sn); }
+    if !asset_tags.is_empty() { note_parts.push(asset_tags.join(" ")); }
+    let note = note_parts.join(" · ");
 
     json!({
         "id": row_id,
@@ -240,7 +282,7 @@ pub fn build_ai_canvas_shotlist_row(
         "content": content,
         "dialogue": dialogue,
         "audio": extract_soundscape(enriched_prompt),
-        "transition": "切",
+        "transition": transition,
         "duration": dur,
         "note": note
     })
@@ -281,4 +323,18 @@ mod tests {
         let row_h3 = build_ai_canvas_shotlist_row(1, 0, &blk, &p_h3, spec_h3);
         assert!(row_h3["content"].as_str().unwrap().contains("@drama{char-001:薇薇安}"));
     }
+}
+
+#[test]
+fn director_export_keeps_late_shot_and_active_model() {
+    let p = format!("detailed_description:\n[Shot 1] {}\n[Shot 2] At 00:01.600, the camera cuts to a glance.\noverall_soundscape: wind", "a".repeat(720));
+    let b = json!({"camera_shots":[{},{}],"prompt_dialect":"minimax_h3","prompt":p,
+        "prompt_variants":{"happywan":"另一版本"}});
+    let (raw, spec) = resolve_block_prompt_for_export(&b,"minimax_h3","seedance_2_0");
+    assert_eq!(spec.id,"minimax_h3");
+    let row = build_ai_canvas_shotlist_row(1,0,&b,&raw,spec);
+    let text = row["content"].as_str().unwrap();
+    assert!(text.contains("a glance.") && !text.contains("另一版本"));
+    assert!(!text.contains("overall_soundscape"));
+    assert_eq!(resolve_block_prompt_for_export(&b,"minimax_h3","happywan").0,"另一版本");
 }

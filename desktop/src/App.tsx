@@ -15,6 +15,7 @@ import { AudiobookStudioPanel } from "./components/audiobook/AudiobookStudioPane
 import { ProductionBoardPanel } from "./components/board/ProductionBoardPanel";
 import { ExportHubPanel } from "./components/export/ExportHubPanel";
 import { ForkBranchModal } from "./components/modals/ForkBranchModal";
+import { IpVaultModal } from "./components/modals/IpVaultModal";
 import { RuntimeLogDrawer } from "./components/modals/RuntimeLogDrawer";
 import { SettingsModal } from "./components/modals/SettingsModal";
 import { SkillsModal } from "./components/modals/SkillsModal";
@@ -57,6 +58,7 @@ export const App: React.FC = () => {
       <StoryBibleDrawer />
       <SettingsModal />
       <SkillsModal />
+      <IpVaultModal />
       <ForkBranchModal />
       <ToastLayer />
       <FileJobNotice />

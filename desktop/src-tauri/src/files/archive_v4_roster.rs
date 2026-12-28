@@ -8,6 +8,21 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
+/// 收集可用于导出引用校验的角色、场景和道具。
+pub(super) fn collect_valid_asset_ids(drama_lib: &Value) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    for key in ["characters", "scenes", "props"] {
+        if let Some(arr) = drama_lib.get(key).and_then(Value::as_array) {
+            for item in arr {
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    ids.insert(id.to_string());
+                }
+            }
+        }
+    }
+    ids
+}
+
 fn roster_asset_key(item: &Value) -> String {
     item.get("boundDramaAssetId")
         .and_then(Value::as_str)

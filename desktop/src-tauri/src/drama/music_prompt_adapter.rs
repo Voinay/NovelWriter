@@ -74,28 +74,27 @@ fn family_display_label(family: &str) -> &'static str {
     }
 }
 
+fn normalize_key_mode(raw: &str) -> String {
+    let head = raw.split(['；', ';', '，', ',', '。', '\n']).next().unwrap_or("").trim();
+    if head.is_empty() { return String::new(); }
+    head.replace("多利亚", " Dorian").replace("小调", " minor").replace("大调", " major").replace("  ", " ").trim().to_string()
+}
+
 fn clean_comma_tags(intent: &MusicPromptIntent) -> String {
     let mut tags: Vec<String> = Vec::new();
     if !intent.style_description.trim().is_empty() {
         tags.push(intent.style_description.trim().replace('。', ", ").replace('，', ", "));
     }
     for inst in &intent.instruments {
-        if !inst.trim().is_empty() && !tags.iter().any(|t| t.contains(inst.trim())) {
-            tags.push(inst.trim().to_string());
-        }
+        if !inst.trim().is_empty() && !tags.iter().any(|t| t.contains(inst.trim())) { tags.push(inst.trim().to_string()); }
     }
-    if !intent.mood.trim().is_empty() && !tags.iter().any(|t| t.contains(intent.mood.trim())) {
+    if !intent.mood.trim().is_empty() && intent.mood.chars().count() <= 32 && !tags.iter().any(|t| t.contains(intent.mood.trim())) {
         tags.push(intent.mood.trim().to_string());
     }
-    if !intent.is_instrumental && !intent.vocal_persona.trim().is_empty() {
-        tags.push(format!("vocals: {}", intent.vocal_persona.trim()));
-    }
-    if let Some(bpm) = intent.bpm {
-        tags.push(format!("{bpm} bpm"));
-    }
-    if !intent.key_and_mode.trim().is_empty() {
-        tags.push(intent.key_and_mode.trim().to_string());
-    }
+    if !intent.is_instrumental && !intent.vocal_persona.trim().is_empty() { tags.push(format!("vocals: {}", intent.vocal_persona.trim())); }
+    if let Some(bpm) = intent.bpm { tags.push(format!("{bpm} bpm")); }
+    let key_clean = normalize_key_mode(&intent.key_and_mode);
+    if !key_clean.is_empty() && !tags.iter().any(|t| t.to_ascii_lowercase().contains(&key_clean.to_ascii_lowercase())) { tags.push(key_clean); }
     tags.join(", ")
 }
 
@@ -212,6 +211,7 @@ pub fn compile_music_prompt(
     let family = detect_music_family(model_id, protocol_or_engine);
     let inst_str = intent.instruments.join(", ");
     let bpm_str = intent.bpm.map(|b| format!("{b} BPM")).unwrap_or_default();
+    let key_clean = normalize_key_mode(&intent.key_and_mode);
     let base_desc = intent.style_description.trim();
 
     let (style_prompt, lyrics, notes) = match family {
@@ -227,24 +227,24 @@ pub fn compile_music_prompt(
         "minimax" => {
             let mut parts = Vec::new();
             if !base_desc.is_empty() { parts.push(base_desc.to_string()); }
-            if !inst_str.is_empty() { parts.push(format!("主奏乐器：{inst_str}")); }
-            if !bpm_str.is_empty() { parts.push(format!("节奏：{bpm_str}")); }
-            if !intent.key_and_mode.trim().is_empty() { parts.push(format!("调式：{}", intent.key_and_mode.trim())); }
+            if !inst_str.is_empty() { parts.push(format!("Featured instruments: {inst_str}")); }
+            if !bpm_str.is_empty() { parts.push(bpm_str.clone()); }
+            if !key_clean.is_empty() { parts.push(key_clean.clone()); }
             if intent.is_instrumental {
-                parts.push("纯器乐影视铺底配乐，无人声，前段稀疏低存在感、中段微推、结尾留悬念尾音或干净静默收束，留出人声中频空间，原创编曲不仿写特定歌手或原声".into());
+                parts.push("pure instrumental cinematic underscore, no vocals, clean stereo mix".into());
             } else if !intent.vocal_persona.trim().is_empty() {
-                parts.push(format!("人声质感：{}", intent.vocal_persona.trim()));
+                parts.push(format!("vocals: {}", intent.vocal_persona.trim()));
             }
-            let prompt: String = parts.join("，").chars().take(1950).collect();
+            let prompt: String = parts.join(", ").chars().take(1950).collect();
             let lyr = ensure_structured_lyrics(&intent.lyrics, intent.is_instrumental, "(Instrumental intro)\n[Intro]\n##\n[Main Theme]\n##\n(Fade out)\n[Outro]", true);
-            (prompt, lyr, "已按 MiniMax Music 语法生成自然语言质感描述与演奏提示结构".into())
+            (prompt, lyr, "已按 MiniMax Music 精炼制作提示词 + 演奏提示结构生成".into())
         }
         "lyria" => {
             let mut segs = Vec::new();
             if !base_desc.is_empty() { segs.push(base_desc.to_string()); }
             if !inst_str.is_empty() { segs.push(format!("Featured instrumentation: {inst_str}.")); }
-            if !bpm_str.is_empty() || !intent.key_and_mode.trim().is_empty() {
-                segs.push(format!("Tempo {bpm_str} {}.", intent.key_and_mode.trim()).trim().to_string());
+            if !bpm_str.is_empty() || !key_clean.is_empty() {
+                segs.push(format!("Tempo {bpm_str} {key_clean}.").trim().to_string());
             }
             if intent.is_instrumental {
                 segs.push("Pure instrumental score only, no vocals, cinematic stereo mix.".into());
@@ -260,7 +260,7 @@ pub fn compile_music_prompt(
             if !base_desc.is_empty() { cap.push(base_desc.to_string()); }
             if !inst_str.is_empty() { cap.push(format!("featuring {inst_str}")); }
             if !bpm_str.is_empty() { cap.push(format!("at {bpm_str}")); }
-            if !intent.key_and_mode.trim().is_empty() { cap.push(format!("in {}", intent.key_and_mode.trim())); }
+            if !key_clean.is_empty() { cap.push(format!("in {key_clean}")); }
             if intent.is_instrumental {
                 cap.push("pure instrumental film underscore, gradual emotional build, low-profile dialogue bed with subtle silence pause before ending tail, original score, no vocals".into());
             } else if !intent.vocal_persona.trim().is_empty() {

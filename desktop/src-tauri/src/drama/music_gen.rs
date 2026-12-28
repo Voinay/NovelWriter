@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::audiobook::catalog::find_media_binary;
 use crate::security::audio_config::resolve_audio_creds;
+use crate::drama::music_lyria_pack::{build_lyria_english_pack, contains_cjk, resolve_google_ai_studio_api_key};
 use crate::drama::music_prompt_adapter::{compile_music_prompt, detect_music_family, CompiledMusicPrompt, MusicPromptIntent};
 use crate::drama::music_providers::{
     call_ace_step, call_apimart_music, call_libapi_suno, call_lyria_or_generic, call_minimax_music,
@@ -221,7 +222,13 @@ async fn call_mlx_serve_music(
 /// 生成单首音乐并落盘至 `projects/<slug>/drama/music/`。
 pub async fn generate_project_music(workspace_root: &Path, req: &GenerateMusicRequest) -> AppResult<GeneratedMusicTrack> {
     let proj_dir = resolve_project_dir(workspace_root, &req.slug, true)?;
-    let (base_url, api_key, protocol, model, engine_label) = if req.target_kind == "local" {
+    let (base_url, api_key, protocol, model, engine_label) = if req.target_kind == "google_ai_studio" {
+        let key = resolve_google_ai_studio_api_key(workspace_root).ok_or_else(|| {
+            AppError::invalid("未检测到 Google AI Studio (Gemini) API Key：请在「设置 → 模型中心」或「配乐引擎」添加你的 Google AI Studio 付费 Key")
+        })?;
+        let m = req.model_override.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("lyria-4").to_string();
+        ("https://generativelanguage.googleapis.com/v1beta".into(), key, "lyria_gemini".into(), m.clone(), format!("Google AI Studio ({m})"))
+    } else if req.target_kind == "local" {
         let loc = resolve_local_music_config(workspace_root);
         let m = req.model_override.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&loc.model).to_string();
         let p = if loc.engine == "ace_step" { "ace_step".into() } else { loc.engine.clone() };
@@ -242,6 +249,14 @@ pub async fn generate_project_music(workspace_root: &Path, req: &GenerateMusicRe
     }
     if let Some(ov) = req.lyrics_override.as_deref() {
         compiled.lyrics = ov.to_string();
+    }
+    if req.target_kind == "google_ai_studio" && (contains_cjk(&compiled.style_prompt) || contains_cjk(&compiled.lyrics)) {
+        if let Ok(en_pack) = build_lyria_english_pack(workspace_root, &req.slug, &req.intent).await {
+            let voice_line = if req.intent.is_instrumental { String::new() } else { format!(" Vocals: {}", en_pack.reference_voice_en) };
+            compiled.style_prompt = format!("{}{voice_line}", en_pack.style_prompt_en);
+            compiled.lyrics = if req.intent.is_instrumental { String::new() } else { en_pack.lyrics_en };
+            compiled.notes = "已自动转译为纯英文提示词与歌词并直连 Google AI Studio Lyria v1beta API".into();
+        }
     }
 
     let family = detect_music_family(&model, &protocol);

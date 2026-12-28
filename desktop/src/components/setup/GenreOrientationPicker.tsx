@@ -10,10 +10,27 @@ import React, { useState } from "react";
 
 import { Globe2, SlidersHorizontal, Sparkles, Users } from "lucide-react";
 
+import { GenreAdvancedControls } from "./GenreAdvancedControls";
 import { useI18n } from "../../i18n";
 import { useStudioStore } from "../../store/useStudioStore";
 
 import type { CreationProfile, GenrePreset } from "../../types";
+
+const GENRE_GROUPS: Array<{ id: string; zh: string; en: string }> = [
+  { id: "urban", zh: "都市与现实", en: "Urban & Slice" },
+  { id: "suspense", zh: "悬疑与脑洞", en: "Suspense & Loop" },
+  { id: "fantasy_scifi", zh: "奇幻·历史·科幻", en: "Fantasy & Sci-Fi" },
+  { id: "ip_special", zh: "IP 番剧与商业", en: "IP & Commercial" },
+];
+
+const SUB_FLAVOR_CHIPS = [
+  "冷幽默反差",
+  "美剧单元悬疑",
+  "高燃破次元奇观",
+  "治愈烟火日常",
+  "密集反转脑洞",
+  "爽感智斗打脸",
+];
 
 interface GenreOrientationPickerProps {
   genres: GenrePreset[];
@@ -29,9 +46,18 @@ export const GenreOrientationPicker: React.FC<GenreOrientationPickerProps> = ({
   const contentLanguages = useStudioStore((s) => s.contentLanguages);
   const { isEn, t, genreDisplay } = useI18n();
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [activeGroup, setActiveGroup] = useState<string>("urban");
 
   const selectedGenre = genres.find((g) => g.id === profile.genreId);
   const recommended = selectedGenre?.recommendedOrientation ?? "human_novel";
+  const autoGenre = genres.find((g) => g.id === "auto");
+  const groupedGenres = genres.filter((g) => g.id !== "auto" && (g.group ?? "urban") === activeGroup);
+  const subFlavors = profile.subFlavors ?? [];
+
+  const toggleSubFlavor = (tag: string) => {
+    const next = subFlavors.includes(tag) ? subFlavors.filter((x) => x !== tag) : [...subFlavors, tag].slice(0, 3);
+    onChange({ ...profile, subFlavors: next });
+  };
 
   const handleSelectGenre = (g: GenrePreset) => {
     const isAiRec = g.recommendedOrientation === "ai_visual";
@@ -89,14 +115,53 @@ export const GenreOrientationPicker: React.FC<GenreOrientationPickerProps> = ({
       </div>
 
       <div className="space-y-2">
-        <div className="text-xs font-semibold text-[var(--studio-text-secondary)]">
-          {t(
-            "第一步：选择故事题材大类（全部平级开放，也可在右侧自定义）",
-            "Step 1: Choose Story Genre (All genres unlocked, or customize)",
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-semibold text-[var(--studio-text-secondary)]">
+            {t(
+              "第一步：选择故事题材母类（18 大题材分 4 象限，支持风味混搭与自由定义）",
+              "Step 1: Choose Story Genre (18 Genres in 4 Quadrants + Mixable Flavors)",
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            {autoGenre && (
+              <button
+                type="button"
+                onClick={() => handleSelectGenre(autoGenre)}
+                className={`ui-btn py-0.5 px-2 text-[11px] ${profile.genreId === "auto" ? "ui-btn--primary" : ""}`}
+                title={autoGenre.summary}
+              >
+                <span>{genreDisplay(autoGenre.id, autoGenre.label)}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onChange({ ...profile, genreId: "custom", genreLabel: "" })}
+              className={`ui-btn py-0.5 px-2 text-[11px] ${profile.genreId === "custom" ? "ui-btn--primary" : ""}`}
+            >
+              <span>{t("✏️ 自定义题材", "✏️ Custom")}</span>
+            </button>
+          </div>
         </div>
+
+        <div className="flex flex-wrap gap-1 border-b border-[var(--studio-border)] pb-1.5">
+          {GENRE_GROUPS.map((grp) => (
+            <button
+              key={grp.id}
+              type="button"
+              onClick={() => setActiveGroup(grp.id)}
+              className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                activeGroup === grp.id
+                  ? "bg-[var(--studio-accent)]/15 text-[var(--studio-accent)] font-semibold"
+                  : "text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]"
+              }`}
+            >
+              {isEn ? grp.en : grp.zh}
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-wrap gap-2">
-          {genres.map((g) => {
+          {groupedGenres.map((g) => {
             const active = profile.genreId === g.id;
             return (
               <button
@@ -110,13 +175,27 @@ export const GenreOrientationPicker: React.FC<GenreOrientationPickerProps> = ({
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={() => onChange({ ...profile, genreId: "custom", genreLabel: "" })}
-            className={`ui-btn text-xs ${profile.genreId === "custom" ? "ui-btn--primary" : ""}`}
-          >
-            <span>{t("✏️ 自定义题材", "✏️ Custom Genre")}</span>
-          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className="text-[11px] text-[var(--studio-text-muted)]">{t("可选叠加风味（最多3个）：", "Mix Flavors (up to 3):")}</span>
+          {SUB_FLAVOR_CHIPS.map((tag) => {
+            const on = subFlavors.includes(tag);
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => toggleSubFlavor(tag)}
+                className={`rounded-full border px-2 py-0.5 text-[10.5px] cursor-pointer transition-colors ${
+                  on
+                    ? "border-[var(--studio-accent)] bg-[var(--studio-accent)]/15 text-[var(--studio-accent)] font-semibold"
+                    : "border-[var(--studio-border)] text-[var(--studio-text-secondary)]"
+                }`}
+              >
+                + {tag}
+              </button>
+            );
+          })}
         </div>
 
         {profile.genreId === "custom" && (
@@ -124,8 +203,8 @@ export const GenreOrientationPicker: React.FC<GenreOrientationPickerProps> = ({
             value={profile.genreLabel}
             onChange={(e) => onChange({ ...profile, genreLabel: e.target.value })}
             placeholder={t(
-              "输入自定义复合题材，如：狼人豪门契约 / 赛博修真",
-              "Enter custom genre, e.g. Werewolf Billionaire Romance / Cyber Fantasy",
+              "输入自定义复合题材，如：都市轻奇幻双女主 + 潮玩治愈番 / 赛博修真",
+              "Enter custom genre, e.g. Cozy Urban Fantasy / Cyber Xianxia",
             )}
             className="ui-input text-xs mt-1.5"
           />
@@ -205,58 +284,7 @@ export const GenreOrientationPicker: React.FC<GenreOrientationPickerProps> = ({
           </span>
         </button>
 
-        {showAdvanced && (
-          <div className="mt-2 p-3.5 rounded-lg bg-[var(--studio-elevated)] grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-            <div>
-              <label className="block font-semibold mb-1">{t("叙事视角", "POV")}</label>
-              <select
-                value={profile.perspective}
-                onChange={(e) => onChange({ ...profile, perspective: e.target.value })}
-                className="ui-select text-xs"
-              >
-                <option value="third">{t("第三人称限制", "3rd-Person Limited")}</option>
-                <option value="first">{t("第一人称代入", "1st-Person ('I')")}</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">
-                {t("单章基准体量", "Chapter Length")}
-              </label>
-              <select
-                value={profile.targetChapterWords}
-                onChange={(e) => onChange({ ...profile, targetChapterWords: Number(e.target.value) })}
-                className="ui-select text-xs"
-              >
-                <option value={1800}>{t("短快 (~1800字 / 1200词)", "Fast (~1200w / 1800ch)")}</option>
-                <option value={2300}>{t("紧凑 (~2300字 / 1600词)", "Compact (~1600w / 2300ch)")}</option>
-                <option value={3000}>{t("标准 (~3000字 / 2000词)", "Standard (~2000w / 3000ch)")}</option>
-                <option value={3800}>{t("长章 (~3800字 / 2600词)", "Long (~2600w / 3800ch)")}</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">{t("情绪/幽默比重", "Tone & Wit")}</label>
-              <select
-                value={profile.humorWeight}
-                onChange={(e) => onChange({ ...profile, humorWeight: e.target.value })}
-                className="ui-select text-xs"
-              >
-                <option value="serious">{t("严肃正剧冷峻", "Serious & Intense")}</option>
-                <option value="witty">{t("适度冷幽默反差", "Balanced Wit")}</option>
-                <option value="dense">{t("密集包袱爽感", "High Comedy & Payoff")}</option>
-              </select>
-            </div>
-            <div className="flex items-end pb-1">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={profile.sceneConvergence}
-                  onChange={(e) => onChange({ ...profile, sceneConvergence: e.target.checked })}
-                />
-                <span>{t("收敛常驻主场景 (3~5个)", "Converge to 3-5 Core Locations")}</span>
-              </label>
-            </div>
-          </div>
-        )}
+        {showAdvanced && <GenreAdvancedControls profile={profile} onChange={onChange} />}
       </div>
     </div>
   );

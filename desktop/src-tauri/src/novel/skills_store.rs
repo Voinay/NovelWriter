@@ -45,7 +45,7 @@ fn load_default_enabled_ids(workspace_root: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn load_project_enabled_ids(workspace_root: &Path, proj_dir: Option<&Path>) -> Vec<String> {
+pub(crate) fn load_project_enabled_ids(workspace_root: &Path, proj_dir: Option<&Path>) -> Vec<String> {
     if let Some(pd) = proj_dir {
         let cfg_path = pd.join("skills_config.json");
         if cfg_path.is_file() {
@@ -233,12 +233,24 @@ pub fn build_active_skills_prompt_block(
     scopes: &[&str],
     hint_keywords: &[&str],
 ) -> String {
+    skill_block(workspace_root, proj_dir, scopes, hint_keywords, false)
+}
+
+/// 场记只做资产清点。保留用户自定义资产规范，不加载内置声线设计及摄影编排。
+pub(crate) fn archivist_skills(root: &Path, project: &Path) -> String {
+    skill_block(root, project, &["assets"], &[], true)
+}
+
+fn skill_block(workspace_root: &Path, proj_dir: &Path, scopes: &[&str], hint_keywords: &[&str], ledger: bool) -> String {
     let enabled: HashSet<String> = load_project_enabled_ids(workspace_root, Some(proj_dir)).into_iter().collect();
     if enabled.is_empty() {
         return String::new();
     }
     let matched: Vec<LoadedSkill> = collect_all_skills(workspace_root)
         .into_iter()
+        .filter(|sk| !ledger || !sk.builtin || !matches!(sk.id.as_str(),
+            "voice-design-acoustic-7d" | "cinematic-blocking" | "fight-scene-director"
+            | "visual-storytelling-beats" | "us-high-concept-hero-shot"))
         .filter(|sk| enabled.contains(&sk.id) && sk.scopes.iter().any(|s| s == "all" || scopes.contains(&s.as_str())))
         .collect();
     if matched.is_empty() {
@@ -298,16 +310,23 @@ mod tests {
         assert!(build_active_skills_prompt_block(&tmp, &proj, &["writing"], &[]).is_empty());
 
         let all_builtin = list_skills(&tmp, Some("demo_sk")).unwrap();
-        assert_eq!(all_builtin.len(), 15);
-        for cat in ["structure", "plot", "craft", "polish", "cinema"] {
-            assert_eq!(all_builtin.iter().filter(|s| s.category == cat).count(), 3, "category {cat} should have 3 built-ins");
+        assert_eq!(all_builtin.len(), 30);
+        for cat in ["structure", "plot", "craft"] {
+            assert_eq!(all_builtin.iter().filter(|s| s.category == cat).count(), 5, "category {cat} should have 5 built-ins");
         }
+        assert_eq!(all_builtin.iter().filter(|s| s.category == "polish").count(), 3);
+        assert_eq!(all_builtin.iter().filter(|s| s.category == "cinema").count(), 6);
+        assert_eq!(all_builtin.iter().filter(|s| s.category == "commercial").count(), 6);
 
         set_project_enabled_skills(&tmp, "demo_sk", &["dialogue-subtext".into()]).unwrap();
         let w_block = build_active_skills_prompt_block(&tmp, &proj, &["writing"], &[]);
         assert!(w_block.contains("潜台词与活人对白精修"));
         assert!(build_active_skills_prompt_block(&tmp, &proj, &["storyboard"], &[]).is_empty());
         assert!(delete_user_skill(&tmp, "dialogue-subtext").is_err());
+
+        set_project_enabled_skills(&tmp, "demo_sk", &["voice-design-acoustic-7d".into()]).unwrap();
+        assert!(!build_active_skills_prompt_block(&tmp, &proj, &["assets"], &[]).is_empty());
+        assert!(archivist_skills(&tmp, &proj).is_empty());
 
         let imp = import_skill_markdown(
             &tmp,

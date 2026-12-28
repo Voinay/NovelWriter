@@ -17,6 +17,7 @@ use crate::novel::languages::is_word_counted_language;
 use crate::novel::presets::{load_creation_profile, CreationProfile};
 use crate::novel::storage::{collect_chapter_titles, list_chapter_numbers, read_json_opt};
 use crate::novel::sync_guard::{compute_project_sync_status, ProjectSyncStatus};
+use crate::novel::workspace_descriptor::{describe_workspace, WorkspaceDescriptor};
 use crate::response::{AppError, AppResult};
 use crate::security::path_policy::{resolve_project_dir, validate_project_slug};
 
@@ -40,6 +41,12 @@ pub struct ProjectOverview {
     pub has_drama_pack: bool,
     pub has_aicanvas_archive: bool,
     pub updated_at: String,
+    pub project_mode: String,
+    pub story_type: Option<String>,
+    pub ip_id: Option<String>,
+    pub ip_name: Option<String>,
+    pub workflow_status: String,
+    pub delivery_kind: String,
 }
 
 /// 单章完整正文、机检报告与 Decision 评分快照。
@@ -59,10 +66,13 @@ pub struct ChapterFull {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDetail {
     pub overview: ProjectOverview,
+    pub workspace: WorkspaceDescriptor,
     pub creation_profile: CreationProfile,
     pub story_bible: Value,
     pub greenlight_card: Option<Value>,
     pub greenlight_session: Option<Value>,
+    pub draft_session: Option<String>,
+    pub pending_cast: Option<crate::drama::actor_launch::Invitation>,
     pub premise_session: Option<Value>,
     pub latest_ledger: Option<Value>,
     pub archivist_ledger: Option<Value>,
@@ -75,6 +85,7 @@ pub struct ProjectDetail {
     pub music_pack: Option<Value>,
     pub sync_status: ProjectSyncStatus,
     pub standard_export_dir: Option<String>,
+    pub latest_canvas_project: Option<String>,
     pub aicanvas_archive_path: Option<String>,
     pub aicassets_archive_path: Option<String>,
 }
@@ -158,6 +169,7 @@ fn overview(proj_dir: &Path, index: Option<&[ChapterIndexItem]>) -> Option<Proje
         .join("ai_canvas")
         .join(format!("{slug}.aicanvas"));
 
+    let ws = describe_workspace(proj_dir, &meta, &bible, chapter_count);
     Some(ProjectOverview {
         slug,
         series_title,
@@ -175,6 +187,12 @@ fn overview(proj_dir: &Path, index: Option<&[ChapterIndexItem]>) -> Option<Proje
         has_drama_pack: proj_dir.join("drama").join("drama_pack.json").is_file(),
         has_aicanvas_archive: aicanvas_file.is_file(),
         updated_at: meta.get("updated_at").and_then(Value::as_str).unwrap_or("").to_string(),
+        project_mode: ws.project_mode,
+        story_type: ws.story_type,
+        ip_id: ws.ip_id,
+        ip_name: ws.ip_name,
+        workflow_status: ws.workflow_status,
+        delivery_kind: ws.delivery_kind,
     })
 }
 
@@ -294,12 +312,17 @@ pub fn get_project_detail(workspace_root: &Path, slug: &str) -> AppResult<Projec
     let aicanvas_p = ai_export.join(format!("{clean_slug}.aicanvas"));
     let aicassets_p = ai_export.join(format!("{clean_slug}.aicassets"));
 
+    let meta_doc = read_json_opt(&proj_dir.join("project.json")).unwrap_or_else(|| json!({}));
+    let workspace = describe_workspace(&proj_dir, &meta_doc, &story_bible, chapter_index.len());
     Ok(ProjectDetail {
         overview,
+        workspace,
         creation_profile,
         story_bible,
         greenlight_card,
         greenlight_session,
+        draft_session: crate::drama::actor_launch::latest_draft(&proj_dir).map(str::to_owned),
+        pending_cast: crate::drama::actor_launch::current(&proj_dir),
         premise_session,
         latest_ledger,
         archivist_ledger,
@@ -312,6 +335,7 @@ pub fn get_project_detail(workspace_root: &Path, slug: &str) -> AppResult<Projec
         music_pack,
         sync_status,
         standard_export_dir: std_export.is_dir().then(|| std_export.to_string_lossy().into_owned()),
+        latest_canvas_project: crate::files::native_project::latest(&ai_export),
         aicanvas_archive_path: aicanvas_p.is_file().then(|| aicanvas_p.to_string_lossy().into_owned()),
         aicassets_archive_path: aicassets_p.is_file().then(|| aicassets_p.to_string_lossy().into_owned()),
     })

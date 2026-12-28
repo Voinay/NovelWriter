@@ -103,25 +103,35 @@ pub async fn compile_music_pack_with_context(
     let ep_digest = summarize_drama_episodes(drama_pack);
 
     let sys = format!(
-        "你是院线级配乐总监兼 Suno (`chirp-v6`) / MiniMax Music (`music-01`) 专家。当前作品目标语言代码为 `{}`（主题曲 `lyrics` 请使用该目标语言创作！）。\n\
-请设计 **Direction A（贴合剧情主调的器乐母题风）** 与 **Direction B（鲜明差异化的备选情绪/律动风）** 两套可选配乐方案，严禁出现任何商业 OST 或歌手名。{note_block}\n\
-每套方向包含：\n\
-1. `musical_dna`: `lead_instruments`（3件标志乐器）、`key_and_mode`、`default_bpm`、`style_anchor_en`、`mixing_notes`；\n\
-2. `pure_instrumental_beds`: **3~4 首可跨集复用的纯音乐循环底床**（清晰覆盖开篇日常/喜剧铺底、悬疑张力/调查推进、冲突高潮/尾钩等不同剧情情绪，避开人声中频，每首写清 `usage_scenario`）；\n\
-3. `episode_scene_cues`: 对齐最新真实分集剧情的前 {episode_count} 集情景卡点（含 `dialogue_ducking_db: -16` 与 `hard_mute_points`）；\n\
-4. `character_vocal_songs`: 绑定主角声线特征的原创角色主题曲；`lyrics` 严格只用英文方括号结构标签（`[Intro]`、`[Verse]`、`[Chorus]`、`[Bridge]`、`[Outro]`），严禁中文圆括号演奏提示。\n\
+        "你是院线级音乐总监兼顶级华语/英文作词人，精通 Suno / Google Lyria / MiniMax Music / ACE-Step / YuE 提示词工程。当前作品歌词目标语种为 `{}`。\n\
+请设计 **Direction A（贴合剧情主调的标志性母题风）** 与 **Direction B（鲜明差异化的备选律动/情绪风）** 两套可选配乐方案，严禁出现任何商业 OST 或真实歌手/作曲家名。{note_block}\n\
+【核心铁律（决定生曲成败，必须严格遵守）】：\n\
+1. **所有生曲提示词与调式设置一律用精炼、地道的英文音乐制作语言（Pure English）**：\n\
+   - `key_and_mode` 只写标准调式（如 `D Dorian`、`A minor`、`F# minor`），严禁塞剧情说明！\n\
+   - 每首曲目的 `suno_api.payload.style` 与 `minimax_music_api.payload.prompt`（30~55 英文词）**必须写纯英文编曲制作提示词**（流派、氛围、核心乐器、节奏律动、人声质感、BPM、调式；纯音乐结尾加 `pure instrumental score, no vocals`）。\n\
+   - **严禁**在 `style`/`prompt` 里写小节数论文（如“共54小节、前奏4主歌8”）、后期对白闪避参数（如“-16 dB / 1.5–4 kHz”）或小说剧情解说！后期混音说明只写在 `mixing_notes`。\n\
+2. **中文主题曲歌词作词铁律（院线/国漫精品 OST 水准，彻底消灭打油诗）**：\n\
+   - **严禁写剧情流水账/汇报式顺口溜**（如“我们替城市管怪样”“货单下一页是回收”“那记者没留下去向”这类直白复述情节的机械七言句！）；\n\
+   - **必须长短句错落、有呼吸气口**（例如 4~11 字自然交替，切忌每行都是工整七字句）；\n\
+   - 用**具象感官意象 + 人物内心执念/羁绊**写词，副歌必须有一听就能哼出、有情绪爆点与回响的**核心金句钩子**；\n\
+   - 仅使用独立成行的英文方括号结构标签（`[Intro]`、`[Verse 1]`、`[Pre-Chorus]`、`[Chorus]`、`[Bridge]`、`[Outro]`），严禁中文圆括号演奏提示。\n\
+3. 每套方向包含：\n\
+   - `musical_dna`: `lead_instruments`（3件标志乐器，中英皆可但简洁）、`key_and_mode`（纯英文标准调式）、`default_bpm`、`style_anchor_en`、`mixing_notes`；\n\
+   - `pure_instrumental_beds`: **3~4 首可跨集复用的纯音乐底床**（清晰区分日常/轻喜、悬疑/探索、高燃动作/奇观、尾钩/留白，每首中文 `title` + `usage_scenario` + 纯英文精炼 `style`/`prompt`）；\n\
+   - `episode_scene_cues`: 对齐最新真实分集剧情的前 {episode_count} 集情景卡点（含 `dialogue_ducking_db: -16` 与 `hard_mute_points`）；\n\
+   - `character_vocal_songs`: 1 首精品角色主题曲（`title`、`singer_character`、精品 `lyrics`、纯英文精炼 `style`/`prompt`）。\n\
 严格输出单个 JSON Object：\n\
 {{\n\
   \"selected_direction_id\": \"A\",\n\
   \"directions\": [\n\
     {{\n\
       \"direction_id\": \"A\", \"direction_name\": str, \"recommended\": true,\n\
-      \"musical_dna\": {{\"lead_instruments\": [str], \"key_and_mode\": str, \"default_bpm\": 108, \"style_anchor_en\": str, \"mixing_notes\": str}},\n\
+      \"musical_dna\": {{\"lead_instruments\": [str], \"key_and_mode\": \"D Dorian\", \"default_bpm\": 108, \"style_anchor_en\": str, \"mixing_notes\": str}},\n\
       \"pure_instrumental_beds\": [{{\"track_id\": \"bgm-dira-bed-01\", \"title\": str, \"usage_scenario\": str, \"bpm\": 108, \"dialogue_ducking_db\": -16, \"suno_api\": {{\"payload\": {{\"model\": \"chirp-v6\", \"customMode\": true, \"instrumental\": true, \"title\": str, \"style\": str, \"prompt\": \"[Instrumental]\"}}}}, \"minimax_music_api\": {{\"payload\": {{\"model\": \"music-01\", \"is_instrumental\": true, \"prompt\": str, \"lyrics\": \"[Intro]\\n##\\n[Main Groove]\"}}}}}}],\n\
       \"episode_scene_cues\": [{{\"episode_num\": 1, \"cue_title\": str, \"dialogue_ducking_db\": -16, \"hard_mute_points\": [str], \"suno_api\": {{\"payload\": {{\"model\": \"chirp-v6\", \"instrumental\": true, \"style\": str, \"prompt\": str}}}}, \"minimax_music_api\": {{\"payload\": {{\"model\": \"music-01\", \"is_instrumental\": true, \"prompt\": str}}}}}}],\n\
       \"character_vocal_songs\": [{{\"title\": str, \"singer_character\": str, \"lyrics\": str, \"suno_api\": {{\"payload\": {{\"model\": \"chirp-v6\", \"instrumental\": false, \"title\": str, \"style\": str, \"personaName\": str, \"prompt\": str}}}}, \"minimax_music_api\": {{\"payload\": {{\"model\": \"music-01\", \"is_instrumental\": false, \"refer_voice\": str, \"prompt\": str, \"lyrics\": str}}}}}}]\n\
     }},\n\
-    {{\"direction_id\": \"B\", \"direction_name\": str, \"recommended\": false, \"musical_dna\": {{\"lead_instruments\": [str], \"key_and_mode\": str, \"default_bpm\": 120, \"style_anchor_en\": str, \"mixing_notes\": str}}, \"pure_instrumental_beds\": [], \"episode_scene_cues\": [], \"character_vocal_songs\": []}}\n\
+    {{\"direction_id\": \"B\", \"direction_name\": str, \"recommended\": false, \"musical_dna\": {{\"lead_instruments\": [str], \"key_and_mode\": \"A minor\", \"default_bpm\": 120, \"style_anchor_en\": str, \"mixing_notes\": str}}, \"pure_instrumental_beds\": [], \"episode_scene_cues\": [], \"character_vocal_songs\": []}}\n\
   ]\n\
 }}",
         profile.content_language
@@ -190,7 +200,10 @@ pub async fn regenerate_bgm_bed(
     let cur_bed = dir_obj.get("pure_instrumental_beds").and_then(Value::as_array).and_then(|a| a.get(bed_index)).cloned().unwrap_or_else(|| json!({}));
     let note_block = if user_note.trim().is_empty() { String::new() } else { format!("\n用户指定换曲/改风格要求：{}", user_note.trim()) };
     let sys = format!(
-        "你是顶级影视配乐总监兼 Suno/MiniMax/ACE-Step 纯器乐提示词专家。请按要求重写这一首纯音乐循环底床（100% 纯器乐无人声，避开人声中频便于对白闪避，严禁提及任何商业 OST 或歌手名）。{note_block}\n\
+        "你是顶级影视配乐总监兼 Suno / Lyria / MiniMax / ACE-Step 纯器乐提示词专家。请按要求重写这一首纯音乐循环底床（100% 纯器乐无人声，严禁提及商业 OST 或作曲家名）。{note_block}\n\
+【严格要求】：\n\
+1. `title`、`usage_scenario` 用简洁中文写明曲名与适用剧情；\n\
+2. `style` **必须使用 25~50 词精炼地道英文音乐制作提示词**（流派、情绪质感、具体乐器、节奏律动、BPM、调式，结尾加 `pure instrumental score, no vocals`）；严禁写小节数、`-16dB` 闪避参数或剧情解说！\n\
 严格输出单个 JSON Object：{{\"title\": str, \"usage_scenario\": str, \"bpm\": 104, \"style\": str}}"
     );
     let user = format!(

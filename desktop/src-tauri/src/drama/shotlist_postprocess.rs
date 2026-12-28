@@ -22,6 +22,17 @@ pub fn collect_visual_asset_tokens(styled_assets: &Value) -> Vec<String> {
         .flat_map(|k| styled_assets.get(*k).and_then(Value::as_array).cloned().unwrap_or_default())
         .filter_map(|it| Some(format!("@drama{{{}:{}}}", it.get("asset_id")?.as_str()?, it.get("name")?.as_str()?)))
         .collect();
+    if let Some(chars) = styled_assets.get("character_sheets").and_then(Value::as_array) {
+        for ch in chars {
+            let (cid, cnm) = (ch.get("asset_id").and_then(Value::as_str).unwrap_or(""), ch.get("name").and_then(Value::as_str).unwrap_or(""));
+            if cid.is_empty() || cnm.is_empty() { continue; }
+            for (vi, v) in ch.get("outfit_variants").and_then(Value::as_array).into_iter().flatten().enumerate() {
+                let vid = v.get("asset_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("{cid}__outfit-{:02}", vi + 1));
+                let vnm = v.get("variant_name").or_else(|| v.get("label")).and_then(Value::as_str).unwrap_or("换装形态");
+                out.push(format!("@drama{{{vid}:{cnm}·{vnm}}}"));
+            }
+        }
+    }
     if let Some(scenes) = styled_assets.get("scene_sheets").and_then(Value::as_array) {
         for sc in scenes {
             let (sid, snm) = (sc.get("asset_id").and_then(Value::as_str).unwrap_or(""), sc.get("name").and_then(Value::as_str).unwrap_or(""));
@@ -93,7 +104,7 @@ pub fn bind_block_voice_tokens(block: &mut Value, voice_cast: &Value, spec: Vide
         for l in lines {
             let spk = l.get("speaker").and_then(Value::as_str).unwrap_or("").trim();
             if spk.is_empty() { continue; }
-            let hit = locked.get(spk).or_else(|| locked.iter().find(|(k, _)| spk.contains(k.as_str())).map(|(_, v)| v));
+            let hit = locked.get(spk);
             if let Some((cid, nm)) = hit {
                 if seen.insert(cid.clone()) { ordered.push(format!("@drama{{{cid}#voice/clip-{cid}-ref:{nm}}}")); }
             }
@@ -116,11 +127,12 @@ pub fn bind_block_voice_tokens(block: &mut Value, voice_cast: &Value, spec: Vide
 
     if !add_prompt.is_empty() && !prompt_now.trim().is_empty() {
         let updated = if spec.id == "minimax_h3" {
+            let clean_now = Regex::new(r"(?i)\s*No voice references?\.?").unwrap().replace_all(&prompt_now, "").to_string();
             let clause = add_prompt.iter().map(|t| format!("{t}: reference - voice timbre only, spoken words follow Chinese script.")).collect::<Vec<_>>().join(" ");
-            if let Some(idx) = prompt_now.find("detailed_description:") {
-                format!("{}\n{clause}\n{}", prompt_now[..idx].trim_end(), &prompt_now[idx..])
+            if let Some(idx) = clean_now.find("detailed_description:") {
+                format!("{}\n{clause}\n{}", clean_now[..idx].trim_end(), &clean_now[idx..])
             } else {
-                format!("{prompt_now}\n{clause}")
+                format!("{clean_now}\n{clause}")
             }
         } else {
             let clause = format!("声纹参考{}（仅提供音色，按本段台词发声）。", add_prompt.join("、"));
@@ -197,6 +209,10 @@ pub fn sync_episode_derived_fields(ep: &mut Value, styled_assets: &Value, voice_
                 "id": row_id, "shotNo": shot_no, "frame": Value::Null,
                 "shotSize": blk.get("shot_size").and_then(Value::as_str).unwrap_or("中景"),
                 "camera": blk.get("camera").and_then(Value::as_str).unwrap_or(""),
+                "lensMm": blk.get("lens_mm").and_then(Value::as_str).unwrap_or(""),
+                "lighting": blk.get("lighting").and_then(Value::as_str).unwrap_or(""),
+                "keyframePrompt": blk.get("keyframe_prompt").and_then(Value::as_str).unwrap_or(""),
+                "i2vMotionPrompt": blk.get("i2v_motion_prompt").and_then(Value::as_str).unwrap_or(""),
                 "content": if summary.is_empty() { prompt.to_string() } else { summary },
                 "dialogue": dialogue, "audio": prompt.split("【声音】").nth(1).map(str::trim).unwrap_or(""),
                 "transition": blk.get("transition").and_then(Value::as_str).unwrap_or("切"),

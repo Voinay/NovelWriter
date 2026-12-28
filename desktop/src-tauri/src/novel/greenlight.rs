@@ -18,7 +18,7 @@ use crate::novel::storage::{
     atomic_write_json, atomic_write_text, init_project_dir, list_chapter_numbers, read_json_opt,
     utc_now_iso,
 };
-use crate::novel::writer::express_create;
+use crate::novel::writer::express_create_with_engine;
 use crate::response::{AppError, AppResult};
 use crate::security::path_policy::resolve_project_dir;
 
@@ -92,7 +92,9 @@ pub async fn diagnose_idea(
     slug: &str,
     raw_idea: &str,
     profile: CreationProfile,
+    mut launch: Option<crate::drama::actor_launch::Invitation>,
 ) -> AppResult<ProjectDetail> {
+    let brief = crate::drama::actor_launch::prepare(workspace_root, slug, &mut launch)?;
     if raw_idea.trim().is_empty() {
         return Err(AppError::invalid("请输入至少一句话的故事灵感或人物设定"));
     }
@@ -150,13 +152,13 @@ pub async fn diagnose_idea(
 }}"
     );
     let user = format!(
-        "【原始创意】：\n{raw_idea}\n\n【探针参考】：{}",
+        "【原始创意】：\n{raw_idea}{brief}\n\n【探针参考】：{}",
         serde_json::to_string(&dec["answers"]).unwrap_or_default()
     );
     let audit = client.call_json("reasoning", "gl_audit", &sys, &user, Some(3500)).await?;
 
     let session = json!({
-        "raw_input": raw_idea,
+        "launchCast": launch, "raw_input": raw_idea,
         "probes": dec["answers"],
         "audit": audit,
         "current_round": 1,
@@ -185,6 +187,8 @@ pub async fn answer_greenlight_and_maybe_write(
     let profile = load_creation_profile(&proj_dir, &bible);
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, slug, "diagnose", 50);
 
+    let mut launch = crate::drama::actor_launch::restore(&session)?;
+    let brief = crate::drama::actor_launch::prepare(workspace_root, slug, &mut launch)?;
     let cur_round = session.get("current_round").and_then(Value::as_u64).unwrap_or(1);
     let max_rounds = session.get("max_rounds").and_then(Value::as_u64).unwrap_or(2);
     let q_text = session
@@ -210,7 +214,7 @@ pub async fn answer_greenlight_and_maybe_write(
         );
         let q_user = format!(
             "【原始创意】：{}\n【已拍板记录】：{}",
-            session.get("raw_input").and_then(Value::as_str).unwrap_or(""),
+            format_args!("{}{brief}", session.get("raw_input").and_then(Value::as_str).unwrap_or("")),
             serde_json::to_string(&session["qa_history"]).unwrap_or_default()
         );
         let next_q = client.call_json("fast", "gl_next_q", &q_sys, &q_user, Some(2200)).await?;
@@ -230,5 +234,5 @@ pub async fn answer_greenlight_and_maybe_write(
         session.get("raw_input").and_then(Value::as_str).unwrap_or(""),
         serde_json::to_string_pretty(&session["qa_history"]).unwrap_or_default()
     );
-    express_create(app, workspace_root, slug, &combined_brief, chapters_to_write, profile).await
+    express_create_with_engine(app, workspace_root, slug, &combined_brief, chapters_to_write, profile, "", false, &[], launch).await
 }

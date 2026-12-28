@@ -1,18 +1,62 @@
 //! 4 协议原生大模型传输层 —— 支持 OpenAI Chat / OpenAI Responses / Anthropic Messages / Gemini 原生接口。
 //!
-//! 统一封装思考模式开关（`off` / `auto` / `on`）与响应文本抽取，使每个职能槽位都可自由切换四大主流接口。
+//! 统一封装思考模式开关、有限 400/422 参数协商与逐次物理 HTTP 请求账目回传。
 
 use reqwest::Client;
 use serde_json::{json, Map, Value};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::novel::json_parser::strip_thinking;
+use crate::novel::llm_errors::redact_error_text;
+use crate::novel::llm_negotiate::{
+    run_negotiated_loop, HttpStepOutcome, PhysicalAttempt, ProtocolOutcome,
+};
 use crate::novel::llm_stream::{
     read_openai_chat_stream, read_openai_responses_stream, ProtocolReply, StreamCounters,
 };
 use crate::security::config::EndpointSpec;
 
-/// 统一分发至对应协议并解析文本内容（OpenAI Chat 默认启用 SSE 流式防断连与字数遥测）。
+/// 统一解析生效的输出上限与来源（模型中心 `max_tokens_override` > 阶段默认值 > 供应商默认）。
+pub fn resolve_effective_max_tokens(spec: &EndpointSpec, stage_default: Option<u32>) -> (Option<u32>, &'static str) {
+    if let Some(ov) = spec.max_tokens_override {
+        (Some(ov), "model_override")
+    } else if let Some(sd) = stage_default {
+        // 旧版协议默认下限只作用在阶段建议，用户显式预算不能被抬高。
+        let floor = match spec.protocol.as_str(){
+            "openai_responses"=>4096,
+            "openai_chat" if spec.provider=="openai"=>16384,
+            _=>0,
+        };
+        (Some(sd.max(floor)), "stage_default")
+    } else {
+        (None, "provider_default")
+    }
+}
+
+/// 统一分发至对应协议并回传每次真实发出的物理 HTTP 请求账目。
+pub async fn send_protocol_request_tracked(
+    client: &Client,
+    spec: &EndpointSpec,
+    system_prompt: &str,
+    user_prompt: &str,
+    expect_json: bool,
+    max_tokens: Option<u32>,
+    counters: Option<&Arc<StreamCounters>>,
+) -> ProtocolOutcome {
+    let (eff_max, _) = resolve_effective_max_tokens(spec, max_tokens);
+    match spec.protocol.as_str() {
+        "openai_responses" => {
+            send_openai_responses(client, spec, system_prompt, user_prompt, expect_json, eff_max, counters).await
+        }
+        "anthropic" => wrap_single_attempt(send_anthropic(client, spec, system_prompt, user_prompt, eff_max)).await,
+        "gemini" => wrap_single_attempt(send_gemini_native(client, spec, system_prompt, user_prompt, expect_json, eff_max)).await,
+        _ => send_openai_chat(client, spec, system_prompt, user_prompt, expect_json, eff_max, counters).await,
+    }
+}
+
+/// 兼容旧签名的协议请求入口。
 pub async fn send_protocol_request(
     client: &Client,
     spec: &EndpointSpec,
@@ -22,14 +66,42 @@ pub async fn send_protocol_request(
     max_tokens: Option<u32>,
     counters: Option<&Arc<StreamCounters>>,
 ) -> Result<ProtocolReply, String> {
-    let eff_max = spec.max_tokens_override.or(max_tokens);
-    match spec.protocol.as_str() {
-        "openai_responses" => {
-            send_openai_responses(client, spec, system_prompt, user_prompt, expect_json, eff_max, counters).await
-        }
-        "anthropic" => send_anthropic(client, spec, system_prompt, user_prompt, eff_max).await,
-        "gemini" => send_gemini_native(client, spec, system_prompt, user_prompt, expect_json, eff_max).await,
-        _ => send_openai_chat(client, spec, system_prompt, user_prompt, expect_json, eff_max, counters).await,
+    send_protocol_request_tracked(client, spec, system_prompt, user_prompt, expect_json, max_tokens, counters)
+        .await
+        .result
+}
+
+async fn wrap_single_attempt(
+    fut: impl std::future::Future<Output = Result<ProtocolReply, (Option<u16>, String, bool)>>,
+) -> ProtocolOutcome {
+    let t0 = Instant::now();
+    let res = fut.await;
+    let elapsed = (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0;
+    match res {
+        Ok(reply) => ProtocolOutcome {
+            result: Ok(reply),
+            attempts: vec![PhysicalAttempt {
+                status_code: Some(200),
+                ok: true,
+                param_changes: vec![],
+                error: None,
+                may_have_billed: true,
+                elapsed_sec: elapsed,
+            }],
+            may_have_billed: true,
+        },
+        Err((status, msg, billed)) => ProtocolOutcome {
+            result: Err(msg.clone()),
+            attempts: vec![PhysicalAttempt {
+                status_code: status,
+                ok: false,
+                param_changes: vec![],
+                error: Some(msg),
+                may_have_billed: billed,
+                elapsed_sec: elapsed,
+            }],
+            may_have_billed: billed,
+        },
     }
 }
 
@@ -41,7 +113,7 @@ async fn send_openai_chat(
     expect_json: bool,
     max_tokens: Option<u32>,
     counters: Option<&Arc<StreamCounters>>,
-) -> Result<ProtocolReply, String> {
+) -> ProtocolOutcome {
     let url = format!("{}/chat/completions", spec.base_url.trim_end_matches('/'));
     let mut payload = Map::new();
     payload.insert("model".into(), Value::String(spec.model.clone()));
@@ -56,7 +128,7 @@ async fn send_openai_chat(
     payload.insert("temperature".into(), json!(spec.temperature));
     if let Some(mt) = max_tokens {
         if spec.provider == "openai" {
-            payload.insert("max_completion_tokens".into(), json!(mt.max(16384)));
+            payload.insert("max_completion_tokens".into(), json!(mt));
         } else {
             payload.insert("max_tokens".into(), json!(mt));
         }
@@ -67,7 +139,7 @@ async fn send_openai_chat(
     for (k, v) in &spec.extra_body {
         payload.insert(k.clone(), v.clone());
     }
-    if spec.thinking == "off" && !payload.contains_key("enable_thinking") {
+    if spec.thinking == "off" && !payload.contains_key("thinking") && !payload.contains_key("enable_thinking") {
         if spec.provider == "qwen" || spec.provider == "deepseek" {
             payload.insert("enable_thinking".into(), Value::Bool(false));
         } else if spec.provider == "google" {
@@ -77,45 +149,26 @@ async fn send_openai_chat(
         payload.insert("enable_thinking".into(), Value::Bool(true));
     }
 
-    for _ in 0..3 {
-        let resp = client
-            .post(&url)
-            .bearer_auth(&spec.api_key)
-            .json(&Value::Object(payload.clone()))
-            .send()
-            .await
-            .map_err(|e| format!("网络异常 ({}): {e}", spec.model))?;
+    let url_ref = url.as_str();
+    run_negotiated_loop("openai_chat", &spec.model, payload, |body_map| async move {
+        let before_bytes = counters.map(|c| c.received_bytes.load(Ordering::Relaxed)).unwrap_or(0);
+        let resp = match client.post(url_ref).bearer_auth(&spec.api_key).json(&Value::Object(body_map)).send().await {
+            Ok(r) => r,
+            Err(e) => return HttpStepOutcome::TransportError { message: format!("网络异常 ({}): {e}", spec.model), may_have_billed: e.is_timeout() },
+        };
         let status = resp.status();
-        if status.as_u16() == 400 {
-            let body = resp.text().await.unwrap_or_default();
-            let mut changed = false;
-            for k in ["response_format", "enable_thinking", "reasoning_effort", "temperature", "stream"] {
-                if payload.contains_key(k) && body.contains(k) {
-                    payload.remove(k);
-                    changed = true;
-                }
-            }
-            if let Some(mt) = payload.get("max_tokens").cloned() {
-                if body.contains("max_completion_tokens") {
-                    payload.remove("max_tokens");
-                    payload.insert("max_completion_tokens".into(), mt);
-                    changed = true;
-                }
-            }
-            if changed {
-                continue;
-            }
-            let brief: String = body.chars().take(180).collect();
-            return Err(format!("HTTP 400 ({}): {brief}", spec.model));
-        }
         if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            let brief: String = body.chars().take(180).collect();
-            return Err(format!("HTTP {} ({}): {brief}", status.as_u16(), spec.model));
+            return HttpStepOutcome::HttpError { status: status.as_u16(), body: resp.text().await.unwrap_or_default() };
         }
-        return read_openai_chat_stream(resp, &spec.model, counters).await;
-    }
-    Err(format!("{} 参数协商失败", spec.model))
+        match read_openai_chat_stream(resp, &spec.model, counters).await {
+            Ok(reply) => HttpStepOutcome::Success(reply),
+            Err(message) => {
+                let after = counters.map(|c| c.received_bytes.load(Ordering::Relaxed)).unwrap_or(0);
+                HttpStepOutcome::StreamOrParseError { message, received_any_bytes: after > before_bytes }
+            }
+        }
+    })
+    .await
 }
 
 async fn send_openai_responses(
@@ -126,7 +179,7 @@ async fn send_openai_responses(
     expect_json: bool,
     max_tokens: Option<u32>,
     counters: Option<&Arc<StreamCounters>>,
-) -> Result<ProtocolReply, String> {
+) -> ProtocolOutcome {
     let url = format!("{}/responses", spec.base_url.trim_end_matches('/'));
     let mut payload = Map::new();
     payload.insert("model".into(), Value::String(spec.model.clone()));
@@ -139,66 +192,41 @@ async fn send_openai_responses(
     };
     payload.insert("input".into(), Value::String(input_text));
     if let Some(mt) = max_tokens {
-        payload.insert("max_output_tokens".into(), json!(mt.max(4096)));
+        payload.insert("max_output_tokens".into(), json!(mt));
     }
     if expect_json {
         payload.insert("text".into(), json!({"format": {"type": "json_object"}}));
     }
     if spec.thinking == "off" {
         payload.insert("reasoning".into(), json!({"effort": "none"}));
+    } else if spec.thinking == "production_high" {
+        payload.insert("reasoning".into(), json!({"effort": "high"}));
+    } else if spec.thinking == "director_low" {
+        payload.insert("reasoning".into(), json!({"effort": "low"}));
     } else if spec.thinking == "on" {
         payload.insert("reasoning".into(), json!({"effort": "medium"}));
     }
 
-    for _ in 0..4 {
-        let resp = client
-            .post(&url)
-            .bearer_auth(&spec.api_key)
-            .json(&Value::Object(payload.clone()))
-            .send()
-            .await
-            .map_err(|e| format!("Responses 网络异常 ({}): {e}", spec.model))?;
+    let url_ref = url.as_str();
+    run_negotiated_loop("openai_responses", &spec.model, payload, |body_map| async move {
+        let before_bytes = counters.map(|c| c.received_bytes.load(Ordering::Relaxed)).unwrap_or(0);
+        let resp = match client.post(url_ref).bearer_auth(&spec.api_key).json(&Value::Object(body_map)).send().await {
+            Ok(r) => r,
+            Err(e) => return HttpStepOutcome::TransportError { message: format!("Responses 网络异常 ({}): {e}", spec.model), may_have_billed: e.is_timeout() },
+        };
         let status = resp.status();
-        if status.as_u16() == 400 {
-            let body = resp.text().await.unwrap_or_default();
-            let mut changed = false;
-            if let Some(cur_eff) = payload.get("reasoning").and_then(|r| r.get("effort")).and_then(Value::as_str).map(String::from) {
-                if body.contains("reasoning") || body.contains("unsupported_value") || body.contains(&cur_eff) {
-                    if cur_eff != "low" && body.contains("'low'") {
-                        payload.insert("reasoning".into(), json!({"effort": "low"}));
-                    } else {
-                        payload.remove("reasoning");
-                    }
-                    changed = true;
-                }
-            }
-            for k in ["stream", "text", "max_output_tokens"] {
-                if payload.contains_key(k) && body.contains(k) {
-                    payload.remove(k);
-                    changed = true;
-                }
-            }
-            if changed {
-                continue;
-            }
-            let brief: String = body.chars().take(180).collect();
-            return Err(format!("HTTP 400 ({}): {brief}", spec.model));
-        }
         if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            let brief: String = body.chars().take(180).collect();
-            return Err(format!("HTTP {} ({}): {brief}", status.as_u16(), spec.model));
+            return HttpStepOutcome::HttpError { status: status.as_u16(), body: resp.text().await.unwrap_or_default() };
         }
         match read_openai_responses_stream(resp, &spec.model, counters).await {
-            Ok(reply) => return Ok(reply),
-            Err(e) if payload.contains_key("stream") && (e.contains("非合法 JSON") || e.contains("流式报错") || e.contains("stream")) => {
-                payload.remove("stream");
-                continue;
+            Ok(reply) => HttpStepOutcome::Success(reply),
+            Err(message) => {
+                let after = counters.map(|c| c.received_bytes.load(Ordering::Relaxed)).unwrap_or(0);
+                HttpStepOutcome::StreamOrParseError { message, received_any_bytes: after > before_bytes }
             }
-            Err(e) => return Err(e),
         }
-    }
-    Err(format!("{} Responses 参数协商失败", spec.model))
+    })
+    .await
 }
 
 async fn send_anthropic(
@@ -207,7 +235,7 @@ async fn send_anthropic(
     system_prompt: &str,
     user_prompt: &str,
     max_tokens: Option<u32>,
-) -> Result<ProtocolReply, String> {
+) -> Result<ProtocolReply, (Option<u16>, String, bool)> {
     let base = spec.base_url.trim_end_matches('/');
     let url = if base.ends_with("/messages") { base.to_string() } else { format!("{base}/messages") };
     let mut payload = Map::new();
@@ -229,14 +257,15 @@ async fn send_anthropic(
         .json(&Value::Object(payload))
         .send()
         .await
-        .map_err(|e| format!("Anthropic 网络异常 ({}): {e}", spec.model))?;
+        .map_err(|e| (None, format!("Anthropic 网络异常 ({}): {e}", spec.model), e.is_timeout()))?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        let brief: String = body.chars().take(180).collect();
-        return Err(format!("HTTP {} ({}): {brief}", status.as_u16(), spec.model));
+        let code = status.as_u16();
+        return Err((Some(code), format!("HTTP {code} ({}): {}", spec.model, redact_error_text(&body)), false));
     }
-    let data: Value = serde_json::from_str(&body).map_err(|_| format!("{} Anthropic 响应非合法 JSON", spec.model))?;
+    let data: Value = serde_json::from_str(&body)
+        .map_err(|_| (Some(200), format!("{} Anthropic 响应非合法 JSON", spec.model), true))?;
     let texts: Vec<&str> = data
         .get("content")
         .and_then(Value::as_array)
@@ -250,7 +279,7 @@ async fn send_anthropic(
     let stripped = strip_thinking(&texts.join("\n"));
     let fr = data.get("stop_reason").and_then(Value::as_str).map(String::from);
     if stripped.is_empty() {
-        Err(format!("{} Anthropic 返回内容为空", spec.model))
+        Err((Some(200), format!("{} Anthropic 返回内容为空", spec.model), true))
     } else {
         Ok(ProtocolReply { text: stripped, finish_reason: fr, reasoning_chars: 0, streamed: false })
     }
@@ -263,7 +292,7 @@ async fn send_gemini_native(
     user_prompt: &str,
     expect_json: bool,
     max_tokens: Option<u32>,
-) -> Result<ProtocolReply, String> {
+) -> Result<ProtocolReply, (Option<u16>, String, bool)> {
     let base = spec.base_url.trim_end_matches('/').trim_end_matches("/openai");
     let url = format!("{base}/models/{}:generateContent", spec.model);
     let mut gen_cfg = Map::new();
@@ -279,7 +308,6 @@ async fn send_gemini_native(
     } else if spec.thinking == "on" {
         gen_cfg.insert("thinkingConfig".into(), json!({"thinkingBudget": 2048}));
     }
-
     let payload = json!({
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
@@ -293,14 +321,15 @@ async fn send_gemini_native(
         .json(&payload)
         .send()
         .await
-        .map_err(|e| format!("Gemini 原生网络异常 ({}): {e}", spec.model))?;
+        .map_err(|e| (None, format!("Gemini 原生网络异常 ({}): {e}", spec.model), e.is_timeout()))?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        let brief: String = body.chars().take(180).collect();
-        return Err(format!("HTTP {} ({}): {brief}", status.as_u16(), spec.model));
+        let code = status.as_u16();
+        return Err((Some(code), format!("HTTP {code} ({}): {}", spec.model, redact_error_text(&body)), false));
     }
-    let data: Value = serde_json::from_str(&body).map_err(|_| format!("{} Gemini 响应非合法 JSON", spec.model))?;
+    let data: Value = serde_json::from_str(&body)
+        .map_err(|_| (Some(200), format!("{} Gemini 响应非合法 JSON", spec.model), true))?;
     let parts: Vec<&str> = data
         .pointer("/candidates/0/content/parts")
         .and_then(Value::as_array)
@@ -309,7 +338,7 @@ async fn send_gemini_native(
     let stripped = strip_thinking(&parts.join("\n"));
     let fr = data.pointer("/candidates/0/finishReason").and_then(Value::as_str).map(String::from);
     if stripped.is_empty() {
-        Err(format!("{} Gemini 返回内容为空", spec.model))
+        Err((Some(200), format!("{} Gemini 返回内容为空", spec.model), true))
     } else {
         Ok(ProtocolReply { text: stripped, finish_reason: fr, reasoning_chars: 0, streamed: false })
     }

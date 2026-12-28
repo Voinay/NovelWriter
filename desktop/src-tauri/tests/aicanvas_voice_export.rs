@@ -227,7 +227,7 @@ fn aicanvas_reference_image_export_hydrates_library_and_setup_canvas() {
 }
 
 #[test]
-fn aicanvas_variant_cards_fallback_and_general_export_media() {
+fn aicanvas_variant_identity_and_general_export_media() {
     let workspace = Workspace::new();
     let project = workspace.0.join("projects/variant-test");
     fs::create_dir_all(project.join("chapters")).unwrap();
@@ -271,13 +271,15 @@ fn aicanvas_variant_cards_fallback_and_general_export_media() {
         }]
     }));
 
-    // 1. AI-Canvas 导出：已锁变体建正式卡+回填总览节点，未锁变体安全回落母场景
+    // 1. AI-Canvas 导出：登记的变体保留独立身份。仅有锁图的变体回填图片和总览节点。
     let receipt = export_ai_canvas_bundle(&workspace.0, "variant-test", None).unwrap();
     let members = archive_members(Path::new(&receipt.aicanvas_path));
     let contents = package_member(&members, "contents.json");
     let scenes = contents.pointer("/project/data/dramaAssets/scenes").and_then(Value::as_array).unwrap();
     assert!(scenes.iter().any(|s| s["id"] == "scene-001__state-01" && s["referenceImages"][0]["relativePath"] == "media/media-img-scene-001__state-01.png"));
-    assert!(!scenes.iter().any(|s| s["id"] == "scene-001__state-02"));
+    let empty = scenes.iter().find(|s| s["id"] == "scene-001__state-02").unwrap();
+    assert_eq!(empty["name"], "凶宅客厅·家具搬空态");
+    assert_eq!(empty["referenceImages"], json!([]));
     let chars = contents.pointer("/project/data/dramaAssets/characters").and_then(Value::as_array).unwrap();
     assert!(chars.iter().any(|c| c["id"] == "char-001__outfit-01" && c["referenceImages"][0]["relativePath"] == "media/media-img-char-001__outfit-01.png"));
 
@@ -293,7 +295,8 @@ fn aicanvas_variant_cards_fallback_and_general_export_media() {
     let p1 = vnodes.iter().find(|n| n["id"] == "node-ep-001-video-01").unwrap()["data"]["prompt"].as_str().unwrap();
     let p2 = vnodes.iter().find(|n| n["id"] == "node-ep-001-video-02").unwrap()["data"]["prompt"].as_str().unwrap();
     assert!(p1.contains("@drama{scene-001__state-01:凶宅客厅·入夜胶带布防态}"));
-    assert!(p2.contains("@drama{scene-001:凶宅客厅·家具搬空态}"));
+    assert!(p2.contains("@drama{scene-001__state-02:凶宅客厅·家具搬空态}"));
+    assert!(!p2.contains("@drama{scene-001:"));
 
     // 2. 通用导出：同步拷出声纹、定妆参考图与本地 BGM
     let gen = export_general_standard_pack(&workspace.0, "variant-test", GeneralExportOptions::default()).unwrap();

@@ -206,7 +206,7 @@ pub async fn rewrite_chapters(
             profile.genre_label = "✨ 智能匹配（推荐）".into();
         }
         emit_progress(app, slug, "bible", &format!("正在按 v3.2 引擎重编并体检前 {max_ch} 章故事圣经..."), 30);
-        bible = compile_bible_v31(&client, &proj_dir, &combined, "", max_ch, &profile, "", &flavor_ids).await?;
+        bible = compile_bible_v31(&client, &proj_dir, &combined, "", max_ch, &profile, "", &flavor_ids, bible["creative_intent"].as_str().unwrap_or_default()).await?;
         if !old_title.is_empty() && brief.trim().is_empty() {
             if let Some(obj) = bible.as_object_mut() {
                 obj.insert("series_title".into(), json!(old_title));

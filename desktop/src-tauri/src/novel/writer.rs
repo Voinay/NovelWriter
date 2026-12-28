@@ -4,18 +4,17 @@
 //! 1. 主笔提示极简减负（仅注入 1 套引擎声线 + 1 条曲线提示 + 简短规则硬断言 + 4 条底线），严禁堆砌负面禁令压垮文笔；
 //! 2. 每章走「静态机检 + Flash 规则/空间/合同审计 → 核心情节保护精修 → 曲线差异化 Decision 盲读」双轮择优闭环；
 //! 3. 长程连载自动维护去毒场记卡、每 3 章滚动硬账本与专职场记入账。
-
 use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 use tauri::AppHandle;
-
 use crate::drama::archivist::sync_single_chapter_archivist;
 use crate::novel::auditor::{normalize_cn_quotes, scan_readability_for_lang, strip_chapter_heading};
 use crate::novel::bible_v31::{compile_bible_v31, normalize_bible_v31, plan_batch_v31};
 use crate::novel::continuity_flash::{audit_continuity_flash, rank_candidate_v31, surgical_polish_v31};
 pub use crate::novel::continuity_flash::save_or_polish_chapter;
 use crate::novel::detail::{get_project_detail, ProjectDetail};
+use crate::novel::director_router::format_director_plan_prompt;
 use crate::novel::greenlight::compile_user_intent;
 use crate::novel::languages::{format_chapter_length_target, is_chinese_content};
 use crate::novel::ledger_sync::{
@@ -23,7 +22,7 @@ use crate::novel::ledger_sync::{
     refresh_rolling_ledger,
 };
 use crate::novel::llm::{emit_progress, LLMClient};
-use crate::novel::presets::{build_profile_prompt_directives, load_creation_profile, CreationProfile};
+use crate::novel::presets::{build_finale_chapter_directive_with_mode, build_profile_prompt_directives, load_creation_profile, CreationProfile};
 use crate::novel::skills_store::build_active_skills_prompt_block;
 use crate::novel::storage::{
     atomic_write_json, atomic_write_text, init_project_dir, list_chapter_numbers, read_json_opt,
@@ -34,7 +33,6 @@ use crate::novel::writing_rules::{
 };
 use crate::response::{AppError, AppResult};
 use crate::security::path_policy::resolve_project_dir;
-
 /// 按章号 `ch_num` 严格做防剧透隔离，撰写单章并完成 v3.2 双审精修与盲读门控。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn write_single_chapter(
@@ -48,40 +46,35 @@ pub(crate) async fn write_single_chapter(
     prior_tail: &str,
     prior_summary: &str,
 ) -> AppResult<String> {
+    let mut local_plan = ch_plan.clone();
+    let guest = crate::drama::actor_launch::guest::brief(proj_dir,ch_num)?;
+    if !guest.is_empty() { local_plan["guest_appearance"] = json!(guest); }
+    if let Some(note) = bible["creative_intent"].as_str() { local_plan["creative_intent"] = json!(note); }
+    let ch_plan = &local_plan;
     let is_zh = is_chinese_content(&profile.content_language);
     let len_rule = format_chapter_length_target(&profile.content_language, profile.target_chapter_words);
     let skill_scopes: &[&str] = if ch_plan.get("rewrite_director_brief").is_some() { &["writing", "rewrite"] } else { &["writing"] };
     let skills_block = build_active_skills_prompt_block(&client.workspace_root, proj_dir, skill_scopes, &[]);
-    let directives = format!("{}{skills_block}", build_profile_prompt_directives(profile));
-    let (dna, engine_label, anti_rules, rhythm_rules) =
-        resolve_engine_playbook(Some(&client.workspace_root), bible, &profile.genre_id);
+    let director_block = profile.director_plan.as_ref().or_else(|| bible.get("director_plan")).map(format_director_plan_prompt).unwrap_or_default();
+    let directives = format!("{}{director_block}{skills_block}", build_profile_prompt_directives(profile));
+    let (dna, engine_label, anti_rules, rhythm_rules) = resolve_engine_playbook(Some(&client.workspace_root), bible, &profile.genre_id);
     let curve = resolve_opening_curve(Some(&client.workspace_root), bible, &[], "", &dna);
     let voice_guide = bible.get("narrative_voice_guide").and_then(Value::as_str).unwrap_or("");
-    let anchor = bible
-        .get("core_ability_and_upgrade_anchor")
-        .or_else(|| bible.get("logline"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let assertions_str: String = bible
-        .get("rule_assertions")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).take(5).collect::<Vec<_>>().join("；"))
-        .unwrap_or_default();
+    let anchor = bible.get("core_ability_and_upgrade_anchor").or_else(|| bible.get("logline")).and_then(Value::as_str).unwrap_or("");
+    let assertions_str: String = bible.get("rule_assertions").and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).take(5).collect::<Vec<_>>().join("；")).unwrap_or_default();
     let assert_line = if assertions_str.is_empty() { String::new() } else { format!("规则硬断言（严禁违背）：{assertions_str}\n") };
     let spoilers = bible.get("forbidden_premature_spoilers").cloned().unwrap_or_else(|| json!([]));
-    let ch1_ban = bible.get("ch1_opening_forbidden_terms").cloned().unwrap_or_else(|| json!([]));
-
     let sys = format!(
-        "你是顶流商业连载小说主笔（引擎：{engine_label}）。\n\
+        "你是顶流商业连载小说主笔（基调参考：{engine_label}）。\n\
 {directives}\n叙事声线：{voice_guide}\n\n{anti_rules}\n节奏呼吸：{rhythm_rules}\n{}\n{assert_line}\n\
-【四条底线】：\n\
-1. 严禁输出章节标题行，目标体量 {len_rule}（忌注水超长）；严守本章 `scene_locations`（≤2 地点，主戏占 ≥65%）；\n\
-2. 严守物理空间、合同算术与前文硬事实卡，新人物按 `name_introduced_how` 自然引入姓名，严禁跨章复读核心台词/笑料或配角口癖；\n\
-3. 只演不讲：规则与情绪全靠具体动作与群像反应演出来，绝不写说明书或遗书倒设定，严守 `information_withheld`；\n\
-4. 禁 AI 八股、镜头词、剧透词 `{spoilers}`、首章前500字禁抛 `{ch1_ban}`；中文统一弯引号“”，只输出纯正文。",
+【四条核心准则】：\n\
+1. 禁输出章节标题行，目标体量 {len_rule}；场景随剧情呼吸自然切换，开篇允许冷开场后轻倒叙或自然补叙人物来历；\n\
+2. 零门槛常识落地与活人沉浸：前 500 字禁堆陌生行业黑话，用生活常识写清奇观与危机；保留主角鲜活内心吐槽（MRU）与情绪喘息场，让读者先爱上活人再追剧情；\n\
+3. 斩断科普问答对白 + 演透反转：严禁两人一问一答互相解释机械或设定原理；每章须演出真实的价值翻转与意料之外的反转钩子，奇观高光要写透写爽；\n\
+4. 客观底线：严守前文硬事实与伏笔账本，禁 AI 八股、禁分镜/镜头词、剧透词 `{spoilers}`；中文统一弯引号“”，只输出纯正文。",
         curve.ch_focus_hint
     );
-
     let filter_by_ch = |arr_key: &str, ch_key: &str| -> Vec<Value> {
         bible.get(arr_key).and_then(Value::as_array).map(|arr| {
             arr.iter()
@@ -96,9 +89,15 @@ pub(crate) async fn write_single_chapter(
     let end_hook = ch_plan.get("chapter_end_strong_hook").or_else(|| ch_plan.get("chapter_end_hook")).and_then(Value::as_str).unwrap_or("章末悬念瞬间");
     let next_anchor = ch_plan.get("next_chapter_opening_anchor").and_then(Value::as_str).unwrap_or("");
     let anchor_note = if next_anchor.is_empty() { String::new() } else { format!("\n【下一章既定开头（重写收尾务必自然对接）】：\n{next_anchor}") };
-    let bound_note = match next_ch_title {
-        Some(nt) => format!("【断章红线】写到「{end_hook}」瞬间立刻收刀！下一章才写《{nt}》，严禁抢跑！{anchor_note}"),
-        None => format!("【收尾强钩】精准刹在「{end_hook}」的悬念瞬间！{anchor_note}"),
+    let finale_dir = build_finale_chapter_directive_with_mode(ch_num, profile.planned_total_chapters, &profile.ending_mode);
+    let bound_note = if profile.planned_total_chapters > 0 && ch_num >= profile.planned_total_chapters {
+        finale_dir
+    } else {
+        let base = match next_ch_title {
+            Some(nt) => format!("【断章红线】写到「{end_hook}」瞬间立刻收刀！下一章才写《{nt}》，严禁抢跑！{anchor_note}"),
+            None => format!("【收尾强钩】精准刹在「{end_hook}」的悬念瞬间！{anchor_note}"),
+        };
+        if finale_dir.is_empty() { base } else { format!("{finale_dir}\n{base}") }
     };
     let tail_block = if prior_tail.trim().is_empty() { "（全书第1章开篇：按 opening_300_hook 直接进戏！）" } else { prior_tail };
     let entry_mode = ch_plan.get("chapter_entry_mode").and_then(Value::as_str).unwrap_or("").trim();
@@ -128,13 +127,11 @@ pub(crate) async fn write_single_chapter(
         if prior_summary.trim().is_empty() { String::new() } else { format!("【前文硬事实与防吃书承接账本】：\n{prior_summary}\n\n") },
         serde_json::to_string_pretty(ch_plan).unwrap_or_default()
     );
-
     let mut best_txt = String::new();
     let mut best_scan = scan_readability_for_lang("", bible, ch_num == 1, &profile.content_language);
     let mut best_cont = json!({"has_high_bugs": false, "high_bugs": [], "all_bugs": []});
     let mut best_dec = json!({"degraded": true, "verdict": "degraded_unverified", "composite": 0.0});
     let mut best_rank: (u8, u8, f64) = (0, 0, -999.0);
-
     for attempt in 0..2 {
         let raw = if attempt == 0 {
             client.call_text("prose", &format!("v31_write_ch{ch_num:02}_r0"), &sys, &user, Some(6200)).await?
@@ -162,7 +159,6 @@ pub(crate) async fn write_single_chapter(
             break;
         }
     }
-
     atomic_write_text(&proj_dir.join("chapters").join(format!("ch_{ch_num:03}.md")), &format!("{best_txt}\n"))?;
     let eval = json!({
         "chapter_num": ch_num,
@@ -175,7 +171,6 @@ pub(crate) async fn write_single_chapter(
     let _ = sync_single_chapter_archivist(client, proj_dir, ch_num, ch_title, &best_txt).await;
     Ok(best_txt)
 }
-
 /// 省心一键直出开篇或整季（默认推导 `engine_dna`）。
 pub async fn express_create(
     app: Option<&AppHandle>,
@@ -185,9 +180,8 @@ pub async fn express_create(
     num_chapters: u32,
     profile: CreationProfile,
 ) -> AppResult<ProjectDetail> {
-    express_create_with_engine(app, workspace_root, slug, raw_idea, num_chapters, profile, "", false, &[]).await
+    express_create_with_engine(app, workspace_root, slug, raw_idea, num_chapters, profile, "", false, &[], None).await
 }
-
 /// 携带明确 `engine_dna` 与口味合同直出前 1～12 章正文（设定工坊模式跳过多余 IntentCompiler）。
 #[allow(clippy::too_many_arguments)]
 pub async fn express_create_with_engine(
@@ -200,32 +194,36 @@ pub async fn express_create_with_engine(
     engine_dna_hint: &str,
     skip_intent_compile: bool,
     flavor_ids: &[String],
+    mut launch: Option<crate::drama::actor_launch::Invitation>,
 ) -> AppResult<ProjectDetail> {
     if raw_idea.trim().is_empty() {
         return Err(AppError::invalid("请输入故事灵感后再启动开篇创作"));
     }
+    let brief = crate::drama::actor_launch::prepare(workspace_root, slug, &mut launch)?;
     let count = num_chapters.clamp(1, 12);
     let proj_dir = init_project_dir(workspace_root, slug)?;
     if !list_chapter_numbers(&proj_dir).is_empty() {
         return Err(AppError::exists("该项目已有正文，已阻止覆盖重开；如需开新书请点击左侧「新书」。"));
     }
-
     let mut meta = read_json_opt(&proj_dir.join("project.json")).unwrap_or_else(|| json!({"slug": slug}));
     meta["creation_profile"] = serde_json::to_value(&profile).unwrap_or_else(|_| json!({}));
     meta["updated_at"] = json!(utc_now_iso());
     atomic_write_json(&proj_dir.join("project.json"), &meta)?;
     atomic_write_text(&proj_dir.join("raw_user_spark.txt"), &format!("{}\n", raw_idea.trim()))?;
-
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
+    crate::drama::actor_launch::save(&proj_dir, &launch)?;
+    let writing_idea = format!("{raw_idea}{brief}");
+    let raw_idea = writing_idea.as_str();
     let compiled_sheet = if skip_intent_compile {
         String::new()
     } else {
         emit_progress(app, slug, "intent", "总编室正在编译分幕戏剧执行单...", 15);
         compile_user_intent(&client, &proj_dir, raw_idea, &profile, "pilot", "").await?.0
     };
-
     emit_progress(app, slug, "bible", &format!("正在编译并体检前 {count} 章 v3.2 故事圣经..."), 24);
-    let bible = compile_bible_v31(&client, &proj_dir, raw_idea, &compiled_sheet, count, &profile, engine_dna_hint, flavor_ids).await?;
+    let approved = skip_intent_compile.then(|| read_json_opt(&proj_dir.join("premise_session.json"))).flatten();
+    let intent = approved.as_ref().and_then(|s|s["writing_note"].as_str()).unwrap_or_default();
+    let bible = compile_bible_v31(&client, &proj_dir, raw_idea, &compiled_sheet, count, &profile, engine_dna_hint, flavor_ids, intent).await?;
     let plans = bible.get("chapters_plan").and_then(Value::as_array).cloned().unwrap_or_default();
     let anchor = bible.get("core_ability_and_upgrade_anchor").or_else(|| bible.get("logline")).and_then(Value::as_str).unwrap_or("");
 
@@ -242,7 +240,8 @@ pub async fn express_create_with_engine(
         }
         let prior_summary = build_prior_summary(&base_ledger, &mini_cards);
         emit_progress(app, slug, "writing", &format!("正在撰写、穿帮审计并盲读定稿第 {idx}/{count} 章..."), 28 + ((idx * 68) / count) as u8);
-        let (ch_plan, next_title) = pick_chapter_plan(&plans, idx, (idx - 1) as usize);
+        let (mut ch_plan, next_title) = pick_chapter_plan(&plans, idx, (idx - 1) as usize);
+        if !brief.is_empty() && ch_plan.is_object() { ch_plan["acting_note"] = json!(brief); }
         let written = write_single_chapter(&client, &proj_dir, &bible, &profile, &ch_plan, next_title, idx, &prior_tail, &prior_summary).await?;
         let chars: Vec<char> = written.chars().collect();
         prior_tail = chars[chars.len().saturating_sub(1500)..].iter().collect();
@@ -298,6 +297,7 @@ pub async fn continue_or_pivot(
         effective_brief = sheet;
     }
 
+    effective_brief.push_str(&crate::drama::actor_launch::guest::brief(&proj_dir,start_ch)?);
     let preplanned = bible.get("chapters_plan").and_then(Value::as_array).cloned().unwrap_or_default();
     let has_pre = mode == "continue" && (start_ch..=end_ch).all(|n| preplanned.iter().any(|p| p.get("chapter_num").and_then(Value::as_u64) == Some(n as u64)));
     let plans = if has_pre {

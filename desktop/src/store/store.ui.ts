@@ -4,6 +4,8 @@
  * `uiLang` 仅控制软件操作界面在「简体中文」与「English」之间切换，与每部书独立的出海创作语种完全正交。
  */
 
+import { confirmLeaveUnsaved } from "./unsavedGuard";
+import type { ProjectSlice } from "./store.projects";
 import type { StateCreator } from "zustand";
 
 import type { StudioLogEvent, StudioStage, ThemeMode, UILanguage } from "../types";
@@ -53,6 +55,11 @@ export interface UISlice {
   bibleUpdatedHint: boolean;
   settingsModalOpen: boolean;
   skillsModalOpen: boolean;
+  ipVaultModalOpen: boolean;
+  vaultEntry: "actors" | "shows" | "edit" | "guest";
+  invitation: import("../types").CastPlan | null;
+  dismissPending: (slug: string, actorId: string) => void;
+  setInvitation: (invitation: import("../types").CastPlan | null) => void;
   forkModalOpen: boolean;
   logDrawerOpen: boolean;
   runtimeLogs: StudioLogEvent[];
@@ -72,6 +79,7 @@ export interface UISlice {
   setBibleUpdatedHint: (dirty: boolean) => void;
   setSettingsModalOpen: (open: boolean) => void;
   setSkillsModalOpen: (open: boolean) => void;
+  setIpVaultModalOpen: (open: boolean, entry?: "actors" | "shows" | "edit" | "guest") => void;
   setForkModalOpen: (open: boolean) => void;
   setLogDrawerOpen: (open: boolean) => void;
   appendRuntimeLog: (entry: StudioLogEvent) => void;
@@ -79,7 +87,7 @@ export interface UISlice {
   clearRuntimeLogsState: () => void;
 }
 
-export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set) => ({
+export const createUISlice: StateCreator<UISlice & ProjectSlice, [], [], UISlice> = (set) => ({
   activeStage: "setup",
   assetsTab: "characters",
   theme: readInitialTheme(),
@@ -92,14 +100,42 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set) => ({
   bibleUpdatedHint: false,
   settingsModalOpen: false,
   skillsModalOpen: false,
+  ipVaultModalOpen: false,
+  vaultEntry: "shows",
+  invitation: null,
+  setInvitation: (invitation) => set(s => {
+    const d = s.activeDetail;
+    if (!d?.draftSession || d.chapterIndex.length) return { invitation };
+    const key = d.draftSession === "greenlight_session.json" ? "greenlightSession" : "premiseSession";
+    const session = d[key];
+    return session ? { invitation, activeDetail: { ...d, [key]: { ...session, draftCast: invitation } } } : { invitation };
+  }),
+  dismissPending: (slug, id) => set(s => {
+    const d = s.activeDetail;
+    if (!d?.pendingCast || d.overview.slug !== slug) return {};
+    const actors = d.pendingCast.actors.filter(a => a.actorId !== id);
+    return { activeDetail: { ...d, pendingCast: { ...d.pendingCast, actors } } };
+  }),
   forkModalOpen: false,
   logDrawerOpen: false,
   runtimeLogs: [],
   unreadLogErrors: 0,
 
-  setActiveStage: (activeStage) => set({ activeStage }),
+  setActiveStage: (activeStage) =>
+    set((state) => {
+      if (state.activeStage !== activeStage && !confirmLeaveUnsaved("切换工作台")) {
+        return {};
+      }
+      return { activeStage };
+    }),
   setAssetsTab: (assetsTab) => set({ assetsTab }),
-  openVoiceStudio: () => set({ activeStage: "assets", assetsTab: "voices" }),
+  openVoiceStudio: () =>
+    set((state) => {
+      if (state.activeStage !== "assets" && !confirmLeaveUnsaved("打开音色工作台")) {
+        return {};
+      }
+      return { activeStage: "assets", assetsTab: "voices" };
+    }),
 
   toggleTheme: () =>
     set((state) => {
@@ -158,6 +194,7 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set) => ({
   setBibleUpdatedHint: (bibleUpdatedHint) => set({ bibleUpdatedHint }),
   setSettingsModalOpen: (settingsModalOpen) => set({ settingsModalOpen }),
   setSkillsModalOpen: (skillsModalOpen) => set({ skillsModalOpen }),
+  setIpVaultModalOpen: (ipVaultModalOpen, vaultEntry = "shows") => set({ ipVaultModalOpen, vaultEntry }),
   setForkModalOpen: (forkModalOpen) => set({ forkModalOpen }),
   setLogDrawerOpen: (logDrawerOpen) =>
     set((state) => ({ logDrawerOpen, unreadLogErrors: logDrawerOpen ? 0 : state.unreadLogErrors })),

@@ -1,11 +1,13 @@
 //! 专职「单章场记与资产账本 Agent（Chapter Archivist Agent）」—— 写一章记一章，百章百万字不漏不串。
 //!
 //! 架构设计（O(1) 单章恒定上下文开销）：
-//! 1. 每次仅读取 **单章 100% 完整正文（绝不截断）** + **极轻量已有资产花名册索引（仅 ID/名称/别名/归属）**；
+//! 1. 每次仅读取 **单章 100% 完整正文（绝不截断）** + **极轻量已有资产花名册索引（ID/名称/别名/归属，附本段相关的道具关系）**；
 //! 2. 增量产出《第 N 章资产变更单》：新增人物/器物角色、角色换装追加、新增场景、单件原子化道具（严禁合并打包）；
 //! 3. 同步写入单章剧情简要（`state/chapter_summaries.json`）与单章实际出场资产清单（`drama/archivist_ledger.json`），
 //!    保证后续改编任意单集剧本时精准挂载本章出场角色、换装与道具，绝不跨章串戏。
 
+mod contract;
+mod identity;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
@@ -26,7 +28,7 @@ use crate::novel::detail::{get_project_detail, ProjectDetail};
 use crate::novel::languages::default_voice_tag_for_lang;
 use crate::novel::llm::{emit_progress, LLMClient};
 use crate::novel::presets::load_creation_profile;
-use crate::novel::skills_store::build_active_skills_prompt_block;
+use crate::novel::skills_store::archivist_skills;
 use crate::novel::storage::{
     atomic_write_json, collect_chapter_titles, list_chapter_numbers, read_json_opt, utc_now_iso,
 };
@@ -59,6 +61,7 @@ fn build_compact_roster(styled_assets: &Value) -> Value {
                 "asset_id": c.get("asset_id").and_then(Value::as_str).unwrap_or(""),
                 "name": c.get("name").and_then(Value::as_str).unwrap_or(""),
                 "aliases": c.get("aliases").cloned().unwrap_or_else(|| json!([])),
+                "is_object_speaker": c["is_object_speaker"],
                 "role": c.get("role").and_then(Value::as_str).unwrap_or("")
             })
         })
@@ -117,51 +120,30 @@ pub async fn sync_single_chapter_archivist(
         .unwrap_or_else(|| default_visual_style(&profile))
         .to_string();
 
-    let roster = build_compact_roster(&styled);
+    let mut roster = build_compact_roster(&styled);
+    let links = identity::links(&styled, chapter_text);
+    if !links.is_empty() { roster["identity_links"] = json!(links); }
     let default_lang_tag = default_voice_tag_for_lang(&profile.content_language);
-    let skills_block = build_active_skills_prompt_block(&client.workspace_root, proj_dir, &["assets"], &[]);
+    let skills_block = archivist_skills(&client.workspace_root, proj_dir);
     let sys = format!(
-        "你是影视剧组专职「单章场记与连续性资产督导（Chapter Archivist Agent）」。当前作品创作语种代码为 `{}`（角色默认配音语种参考：`{default_lang_tag}`）。{skills_block}\n\
+        "你是影视剧组专职「单章场记与连续性资产督导（Chapter Archivist Agent）」。当前作品创作语种代码为 `{}`（角色默认配音语种参考：`{default_lang_tag}`）。{skills_block}\n以上造型规则仅供确需新增时参考。唯一交付物是单章出场账本，绝不能只交人物卡。\n\
 请完整阅读本章正文，对照《已有资产花名册》，输出本章《增量资产变更单与出场账本》：\n\
 【硬性铁律】：\n\
 1. 识别别名防重：若本章人物是花名册已有角色的外号/本名，严禁重复建新角色，归入已有角色并在 `aliases` 补充；\n\
-2. 零遗漏角色：本章新出场的有名人物、关键配角或开口植物器物角色（设 `is_object_speaker: true`）全部收入 `new_characters`，标注口音语种 `language_or_dialect`（默认 `{default_lang_tag}`）；其 `voice_design_prompt` 必须是 20~42 字自然选角句（如“一位声音清脆明亮的年轻女性，使用标准普通话，语速轻快，语气亲切自然。”），严禁写否定词、棚录术语、外貌材质、剧情梗或引号台词；\n\
+2. 非发声且无自主行动的物件只按道具规则处理，禁止放进角色表或分配音色。保留自主行动的无声角色。零遗漏角色与 8 维定妆硬门禁：本章新出场的有名人物、关键配角或开口器物角色（设 `is_object_speaker: true`）全部收入 `new_characters`；活人必须填全 `gender_age`（如“31岁女性”）、具体五官发型体型 `appearance`、2 处防变脸特征 `signature_anchors` 与基础分层常服 `wardrobe_default`（保留耳饰/发饰/常戴眼镜等固定特征，勿将剧情中需取出/转移的可变装备永久写死进基础常服）；标注 `language_or_dialect`（默认 `{default_lang_tag}`）与 20~42 字自然选角句 `voice_design_prompt`（性别必须与 `gender_age` 严格一致，禁否定词/棚录术语/外貌/引号台词）；\n\
 3. 换装与状态变化克制铁律（默认留空 `[]`）：仅角色**真正换穿另一套截然不同的服装**（如礼服/夜行衣/甲胄）或大面积显著战损才写入 `character_outfit_updates`（严禁重复默认常服或把护腕白痕/袖口沾灰拆成换装）；仅已有场景发生搬空/布防/破坏/昼夜显著变化才写 `scene_state_updates`；仅核心道具发生**剧烈不可逆形态质变**（断刃/觉醒发光/彻底损毁）才写 `prop_state_updates`（严禁把沾灰/刮灰/翘起压回/展开/贴封条等普通动作写进状态变化）；\n\
-4. 核心复用道具准入与防重铁律：`new_props` 每章限 **0～3 件**，**仅收录武器、标志性随身装备，以及后续多章反复出场的关键信物/核心机关**；严禁收录只出现一次的普通纸张文书（清单/同意书/令状/凭证/登记本/封条/蜡封）、一次性杂物或普通建筑构件；先核对花名册防重（同一物品换称呼如“剑士见习徽记”和“见习剑士别针”严禁重复建卡）；便携道具 `placement` 为 `\"portable\"` 且 `anchored_scene_name` 留空，仅大型固定布景设 `\"scene_fixture\"` 并填 `anchored_scene_name`；\n\
-5. 用与本章正文一致的语言提炼 2～3 句话 `synopsis`（本章剧情简要）与 1 句话 `hook_note`（章末悬念钩子）。\n\
-严格输出单个 JSON Object：\n\
-{{\n\
-  \"synopsis\": str,\n\
-  \"hook_note\": str,\n\
-  \"present_character_names\": [str],\n\
-  \"present_scene_names\": [str],\n\
-  \"present_prop_names\": [str],\n\
-  \"new_characters\": [\n\
-    {{\"name\": str, \"aliases\": [str], \"role\": str, \"gender_age\": str, \"is_object_speaker\": false, \"anchored_scene_name\": \"\", \"language_or_dialect\": str, \"voice_design_prompt\": str, \"appearance\": str, \"wardrobe_default\": str, \"audition_line\": str}}\n\
-  ],\n\
-  \"character_outfit_updates\": [\n\
-    {{\"name\": str, \"variant_name\": str, \"outfit_prompt\": str}}\n\
-  ],\n\
-  \"new_scenes\": [{{\"name\": str, \"place_type\": \"内景|外景\", \"time_of_day\": str, \"parent_scene_name\": \"\", \"parent_scene_relation\": \"adjacent|sub_area\", \"spatial_notes\": str}}],\n\
-  \"scene_state_updates\": [\n\
-    {{\"name\": str, \"variant_name\": str, \"time_of_day\": str, \"state_prompt\": str}}\n\
-  ],\n\
-  \"new_props\": [\n\
-    {{\"name\": str, \"is_weapon\": bool, \"importance\": \"hero|minor\", \"placement\": \"portable|scene_fixture\", \"anchored_scene_name\": \"\", \"owner_name\": str, \"scale_cm_note\": str, \"description\": str}}\n\
-  ],\n\
-  \"prop_state_updates\": [\n\
-    {{\"name\": str, \"variant_name\": str, \"condition\": str, \"state_prompt\": str}}\n\
-  ]\n\
-}}",
-        profile.content_language
+4. 同一物件跨段被独立操作、转手且独特外观承担情节线索时须收入关键道具，不能仅作常服配件。说话、行动的器物角色只登记角色，随身或附着不改变身份，勿在 new_props 或 present_prop_names 重复登记。核心复用道具准入与防重铁律：`new_props` 每章限 **0～3 件**，**仅收录武器、标志性随身装备，以及后续多章反复出场的关键信物/核心机关**；严禁收录只出现一次的普通纸张文书（清单/同意书/令状/凭证/登记本/封条/蜡封）、一次性杂物或普通建筑构件；先核对花名册防重（同一物品换称呼如“剑士见习徽记”和“见习剑士别针”严禁重复建卡）；便携道具 `placement` 为 `\"portable\"` 且 `anchored_scene_name` 留空，仅大型固定布景设 `\"scene_fixture\"` 并填 `anchored_scene_name`；\n\
+5. 提炼轻量剧情视觉锚点与器物持有状态（不泛滥建资产卡，全题材通用）：\n\
+   - `dramatic_anchors`：若本章存在**不建资产卡但绝不能在镜头中删掉的剧情关键要素**（危及对象/无辜旁观者 `stakes_target`、视觉目标物 `visual_goal`、情绪或动作抉择点 `turning_point`、突发环境险情 `hazard`），简短记录；日常平缓文戏可留空 `[]`；\n\
+   - `weapon_prop_states`：追踪本章出场武器与关键道具的多维可选状态（`owner` 原主、`holder` 当前持有者、`attachment` 佩戴/握持部位、`visibility` 可见性、`usage_state` 使用态、`physical_state` 开合/展开等形态、`condition` 完好/受损、`quantity` 数量、`form_scale` 形制尺寸、`state` 简短状态说明、`transferred_to` 易手目标，按需填写即可）；\n\
+6. 用与本章正文一致的语言提炼 2～3 句话 `synopsis`（本章剧情简要）与 1 句话 `hook_note`（章末悬念钩子）。\n\
+{}",
+        profile.content_language, contract::FIELDS
     );
 
-    let user = format!(
-        "【已有资产花名册（请核对防重）】：\n{}\n\n【第 {chapter_num} 章《{chapter_title}》完整正文】：\n{chapter_text}",
-        serde_json::to_string_pretty(&roster).unwrap_or_default()
-    );
-    let delta = client
-        .call_json("fast", &format!("archivist_ch{chapter_num:03}"), &sys, &user, Some(4800))
+    let user = contract::input(&roster, chapter_num, chapter_title, chapter_text);
+    let mut delta = client
+        .checked_json("fast", &format!("archivist_ch{chapter_num:03}"), &sys, &user, 4800, contract::prepare)
         .await?;
 
     if let Some(syn) = delta.get("synopsis").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
@@ -188,6 +170,7 @@ pub async fn sync_single_chapter_archivist(
 
     // 2. 增量合并新增角色与换装
     let mut char_arr = styled.get("character_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
+    super::asset_identity::route_passive_props(&mut delta, &char_arr, styled["prop_sheets"].as_array().map(Vec::as_slice).unwrap_or_default());
     let mut new_voice_seeds = Vec::new();
     if let Some(new_chars) = delta.get("new_characters").and_then(Value::as_array) {
         for nc in new_chars {
@@ -233,12 +216,14 @@ pub async fn sync_single_chapter_archivist(
 
     // 3. 增量合并核心复用道具（过滤一次性杂物、词序/同义去重并归入 aliases、每章上限控制）
     let mut prop_arr = styled.get("prop_sheets").and_then(Value::as_array).cloned().unwrap_or_default();
+    crate::drama::asset_identity::reconcile_roster(&mut delta, &char_arr, &prop_arr);
     let mut added_props = 0usize;
     for np in delta.get("new_props").and_then(Value::as_array).into_iter().flatten() {
         if !should_admit_prop(np) { continue; }
         let is_weapon = np.get("is_weapon").and_then(Value::as_bool) == Some(true);
         let raw_nm = np.get("name").and_then(Value::as_str).unwrap_or("").trim();
         for sub_nm in raw_nm.split(['／', '/']).map(str::trim).filter(|s| !s.is_empty()) {
+            if crate::drama::asset_identity::matching_character(&char_arr, np, sub_nm).is_some() { continue; }
             if let Some(ex) = prop_arr.iter_mut().find(|p| {
                 let al: Vec<String> = p.get("aliases").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
                 prop_names_match(p.get("name").and_then(Value::as_str).unwrap_or(""), &al, sub_nm)
@@ -289,9 +274,12 @@ pub async fn sync_single_chapter_archivist(
     let p_chars = delta.get("present_character_names").and_then(Value::as_array).cloned().unwrap_or_default();
     let p_scenes = delta.get("present_scene_names").and_then(Value::as_array).cloned().unwrap_or_default();
     let p_props = delta.get("present_prop_names").and_then(Value::as_array).cloned().unwrap_or_default();
+    let d_anchors = delta.get("dramatic_anchors").and_then(Value::as_array).cloned().unwrap_or_default();
+    let wp_raw = delta.get("weapon_prop_states").cloned().unwrap_or_else(|| json!([]));
+    let wp_states = crate::drama::asset_gear_policy::normalize_gear_states(&wp_raw);
     let has_any_signal = !p_chars.is_empty() || !p_scenes.is_empty() || !p_props.is_empty() || !new_voice_seeds.is_empty();
     let ledger_path = proj_dir.join("drama").join("archivist_ledger.json");
-    let mut ledger = read_json_opt(&ledger_path).unwrap_or_else(|| json!({"schema_version": "nw-archivist/2.0", "synced_chapters": [], "chapter_appearances": {}}));
+    let mut ledger = read_json_opt(&ledger_path).unwrap_or_else(|| json!({"schema_version": "nw-archivist/2.1", "synced_chapters": [], "chapter_appearances": {}}));
     let mut synced: Vec<u32> = ledger.get("synced_chapters").and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_u64).map(|v| v as u32).collect())
         .unwrap_or_default();
@@ -301,7 +289,14 @@ pub async fn sync_single_chapter_archivist(
     }
     ledger["synced_chapters"] = json!(synced);
     ledger["updated_at"] = json!(utc_now_iso());
-    ledger["chapter_appearances"][chapter_num.to_string()] = json!({ "present_character_names": p_chars, "present_scene_names": p_scenes, "present_prop_names": p_props });
+    ledger["chapter_appearances"][chapter_num.to_string()] = json!({
+        "present_character_names": p_chars, "present_scene_names": p_scenes, "present_prop_names": p_props,
+        "dramatic_anchors": d_anchors, "weapon_prop_states": wp_states
+    });
+    let notes = contract::notes(&delta);
+    if !notes.is_empty() {
+        ledger["chapter_appearances"][chapter_num.to_string()]["chapter_state_observations"] = json!(notes);
+    }
     atomic_write_json(&ledger_path, &ledger)?;
     Ok(())
 }
@@ -320,7 +315,12 @@ pub async fn sync_project_archivist(app: Option<&AppHandle>, workspace_root: &Pa
     if todo.is_empty() { return get_project_detail(workspace_root, slug); }
     let titles = collect_chapter_titles(&proj_dir);
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, slug, "archivist", 15);
-    ensure_initial_styled_assets(&client, &proj_dir, &todo).await;
+    if let Some(warn) = ensure_initial_styled_assets(&client, &proj_dir, &todo).await {
+        crate::novel::llm_log::emit_runtime_log(app, Some(&proj_dir.join("logs")), slug, "archivist", "warn", &warn);
+        let mut ledger = read_json_opt(&ledger_path).unwrap_or_else(|| json!({"schema_version": "nw-archivist/2.1", "synced_chapters": [], "chapter_appearances": {}}));
+        ledger["initial_stylist_warning"] = json!(warn);
+        let _ = atomic_write_json(&ledger_path, &ledger);
+    }
     for (idx, ch_num) in todo.iter().enumerate() {
         let pct = 10 + (((idx + 1) * 85) / todo.len()) as u8;
         let t = titles.get(ch_num).cloned().unwrap_or_else(|| format!("第{ch_num}章"));

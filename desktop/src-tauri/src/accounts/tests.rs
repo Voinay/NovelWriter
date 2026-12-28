@@ -249,3 +249,37 @@ async fn rejects_unbounded_input_and_streams() {
     }
     println!("AC-6 large prompt, oversized frame, wrong RPC id and null rejected {}", nonce());
 }
+
+#[tokio::test]
+async fn account_draft_validates_and_pins_original_route_for_repairs() {
+    use crate::novel::llm::JsonPolicy;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let api = gateway(root).await;
+    let service = runtime(&root.join("accounts"));
+    let mut client = LLMClient::new(root, None);
+    client.accounts = Some(service.clone());
+    let prompt = format!("MARK={}", nonce());
+    assert!(selected_model(&service).is_none());
+    for provider in [Provider::Chatgpt, Provider::Google] {
+        select(&service, provider).await;
+        let key = selected_model(&service).unwrap();
+        assert_eq!(key[0][1], json!(provider));
+        assert!(client.checked_json("reasoning", "check", "SYSTEM-TEXT", &prompt, 100,
+            |_| Err("业务校验失败".into())).await.is_err());
+        let policy = JsonPolicy::Director(|v| {
+            v["validated"] = json!(true);
+            Ok(())
+        }, false);
+        let (value, route, max) = client.json_draft("reasoning", "director", "SYSTEM-TEXT",
+            &prompt, Some(100), policy).await.unwrap();
+        assert_eq!(value["validated"], true);
+        let patch = "SYSTEM-TEXT PATCH-FIXTURE";
+        let reply = client.request_patch(&route, "repair", patch, &prompt, max).await.unwrap().unwrap();
+        assert_eq!(reply["edits"][0]["value"], nonce());
+        service.handle(Request::UseApi).await.unwrap();
+        assert!(selected_model(&service).is_none());
+        assert!(client.request_patch(&route, "repair", patch, &prompt, max).await.is_err());
+    }
+    assert_eq!(api.load(Ordering::Relaxed), 0);
+}

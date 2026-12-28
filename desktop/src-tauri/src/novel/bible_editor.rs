@@ -14,7 +14,7 @@ use crate::novel::storage::{
     atomic_write_json, list_chapter_numbers, read_json_opt, rebuild_manuscripts, utc_now_iso,
 };
 use crate::response::{AppError, AppResult};
-use crate::security::path_policy::resolve_project_dir;
+use crate::security::path_policy::{checked_projects_root, resolve_project_dir, validate_project_slug};
 
 fn sync_drama_pack_titles(proj_dir: &Path, new_title: &str) {
     let drama_dir = proj_dir.join("drama");
@@ -116,4 +116,17 @@ pub fn rename_project_title(
     }
 
     get_project_detail(workspace_root, slug)
+}
+
+/// 永久删除指定作品目录（仅允许删除位于 `projects/` 下的真实子目录，严防符号链接越界）。
+pub fn delete_project(workspace_root: &Path, slug: &str) -> AppResult<String> {
+    let clean = validate_project_slug(slug)?;
+    let root = checked_projects_root(workspace_root)?;
+    let proj_dir = resolve_project_dir(workspace_root, &clean, true)?;
+    let meta = std::fs::symlink_metadata(&proj_dir).map_err(|e| AppError::io(e.to_string()))?;
+    if !meta.is_dir() || meta.file_type().is_symlink() || proj_dir == root || !proj_dir.starts_with(&root) {
+        return Err(AppError::invalid("拒绝删除非正常作品目录"));
+    }
+    std::fs::remove_dir_all(&proj_dir).map_err(|e| AppError::io(format!("删除作品失败: {e}")))?;
+    Ok(clean)
 }

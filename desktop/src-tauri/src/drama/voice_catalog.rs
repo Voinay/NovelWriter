@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 use crate::novel::llm::LLMClient;
-use crate::novel::storage::{atomic_write_json, utc_now_iso};
+use crate::novel::storage::{atomic_write_json, read_json_opt, utc_now_iso};
 use crate::response::AppResult;
 
 /// 单条标准音色条目元数据（含分组与语种标识）。
@@ -93,7 +93,8 @@ pub fn get_voice_catalogs() -> VoiceCatalogBundle {
         preset("zh_male_tianjindougen_mars_bigtts", "🇨🇳 天津卫逗哏·相声腔男声", "male", "中文·天津话", "chinese_dialect", "市井包袱王、出租车大哥"),
         preset("zh_male_yuanboxiaoshu_moon_bigtts", "🇨🇳 沧桑沙哑老叔/老家主", "male", "中文·普通话", "chinese_dialect", "豪门老太爷、老掌柜、宗门长老"),
         preset("zh_male_aojiaobazong_moon_bigtts", "🇨🇳 低沉强势世故男声", "male", "中文·普通话", "chinese_dialect", "幕后反派、豪门家主、权谋对手"),
-        preset("zh_female_shuangkuaisisi_emo_v2_mars_bigtts", "🇨🇳 清冷利落毒舌女声·多情感", "female", "中文·普通话", "chinese_dialect", "飒爽女主、古井水灵、御姐"),
+        preset("zh_female_shuangkuaisisi_emo_v2_mars_bigtts", "🇨🇳 清冷利落毒舌女声·多情感", "female", "中文·普通话", "chinese_dialect", "飒爽女主、干练搭档、都市酷姐"),
+        preset("zh_female_gaolengyujie_moon_bigtts", "🇨🇳 高冷低沉御姐·冷冽女声", "female", "中文·普通话", "chinese_dialect", "成熟冷面反派、资深执行官、危险女猎手、宗门女首领"),
         preset("zh_female_popo_mars_bigtts", "🇨🇳 市井碎嘴主母/长辈女声", "female", "中文·普通话", "chinese_dialect", "豪门二太、包租婆、街坊大妈"),
         // 🌍 海外多语种（英语 / 日语 / 韩语 / 德语 / 西班牙语）
         preset("en_male_adam_mars_bigtts", "🌍 English · 美式低沉磁性男声 (Adam)", "male", "英语 (English)", "multilingual", "出海霸总、欧美男主、跨国特工"),
@@ -167,15 +168,29 @@ pub async fn compile_voice_cast(
         .and_then(|s| s.get("character_sheets"))
         .unwrap_or_else(|| bible.get("characters").unwrap_or(&Value::Null));
 
-    let sys = "你是资深多语种与全方言影视声音设计师。请为【本书专属旁白（`char-narrator`）】及每位角色完成稳定、可直接用于 Voice Design 捏音色的声音设定：\n\
-0. **数组第 1 条必须输出 `character_id: \"char-narrator\"`, `name: \"旁白\"`, `role: \"旁白 / 讲述人\"`, `is_narrator: true`**：必须根据本书的题材类型（`genre_and_tone`）、叙事腔调（`narrative_voice_guide`）与主角视角量身定制旁白的性别、年龄段、音色质感与语速节奏（严禁套用千篇一律的万能模板！例如：西幻/悬疑/权谋宜用沉稳克制带电影讲述感的男声或清冷知性女声，民俗恐怖宜用低沉微哑、缓缓道来的讲书人，女频情感宜用细腻温润或清冷克制女声，市井轻喜剧才用松弛风趣的讲书人）；其 `primary_timbre_line` 须贴合本书的文风与氛围（25~40字，自然讲述句）；\n\
-1. 准确标注每位角色的 `gender_age`（如“23岁女”“26岁男”“60岁老年男”）与口音/语种 `language_or_dialect`（如“中文·普通话”“中文·东北话”“中文·四川话”“中文·粤语”“英语 (English)”）；\n\
-2. 严格按【Breeze-TTS-2 官方选角笔记风格】撰写 `voice_design_prompt`（20~42 字自然完整句）：\n\
-   公式：`一位[声音质感词]的[年龄段+性别(年轻女性/年轻女孩/中年男性/中老年女性/年迈老年男性)]，[使用标准普通话/带有XX方言口音]，声音[2个直白听感词]，语速[偏快/适中/偏慢]，语气[2个性格态度词]。`\n\
-   【五项严禁】：①严禁写否定词（如“无混响”“不发虚”“不刺耳”“不喊叫”）；②严禁写录音棚工程黑话（如“近场棚录纯干声”“胸腔共鸣”“头腔共鸣”）；③严禁写剧情梗、职业职能、引号示范台词或外貌材质；④严禁写两种互相冲突的双重情绪；⑤提示词语言须与台词语言一致。\n\
-   正确示例：“一位声音清脆明亮的年轻女性，使用标准普通话，语速轻快，语气礼貌自然、带着亲和力。” / “一位声音低沉粗犷的中老年男性，带点沙哑质感，中气十足，说话干脆直爽、语速偏快有力。”。\n\
+    let existing_cast = read_json_opt(&proj_dir.join("drama").join("voice_casting.json"));
+    let mut locked_by_id: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    if let Some(arr) = existing_cast.as_ref().and_then(|v| v.get("characters")).and_then(Value::as_array) {
+        for ch in arr {
+            let is_locked = ch.get("ip_locked").and_then(Value::as_bool) == Some(true)
+                || ch.pointer("/local_reference_audio/rel_path").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
+            if is_locked {
+                if let Some(cid) = ch.get("character_id").and_then(Value::as_str) {
+                    locked_by_id.insert(cid.to_string(), ch.clone());
+                }
+            }
+        }
+    }
+
+    let sys = "你是资深影视声音导演与 Voice Design 声学架构师（精通 Qwen3-TTS / MiniMax / Breeze / ElevenLabs 声音设计）。请为【本书专属旁白（`char-narrator`）】及每位角色完成高复现、不抽卡的 7 维声学声音设定：\n\
+0. **数组第 1 条必须输出 `character_id: \"char-narrator\"`, `name: \"旁白\"`, `role: \"旁白 / 讲述人\"`, `is_narrator: true`**：必须按本书题材与叙事腔调量身定制旁白的精确声龄、音区、纹理与语速（严禁套用万能模板），其 `primary_timbre_line` 须贴合本书氛围（25~40字自然讲述句）；\n\
+1. 准确标注每位角色的 `gender_age`（如“24岁女”“22岁女”“45岁男”）与口音/语种 `language_or_dialect`（如“中文·普通话”“中文·东北话”“中文·京味市井腔”“英语 (English)”）；\n\
+2. 严格按【专业 7 维声学 Voice Design 黄金公式】撰写 `voice_design_prompt`（38~85 字自然完整句，大幅收敛随机性）：\n\
+   公式：`[精确声龄与性别]，[口音背景]，[音高音区(低音区/中低音区/中音区/中高音区)]。[声带纹理与共鸣位(胸腔共鸣/口腔前部共鸣/颗粒感/柔和气声比例)]，[咬字松紧]。[语速节奏与句尾语调走向(句尾自然下沉/句尾微翘)]，[演播或电影对话语境]。`\n\
+   【四大严禁】：①严禁写数字音效词（混响/回声/reverb/echo/电话滤波/底噪）；②严禁写否定词（如“不要刺耳”“无混响”“不喊叫”）；③严禁写剧情梗、职业职能总结、引号示范台词或视觉外貌；④严禁塞入互相冲突的双重情绪；⑤提示词语言须与台词语言一致。\n\
+   优质示例：“24岁年轻女性，标准普通话，偏中低音区。声线清冷干爽带极轻颗粒质感，发声靠中下胸腔共鸣、气声克制，咬字利落分明。语速沉稳克制，句尾自然收沉，如同都市悬疑电影女主的近距离冷静对白。” / “21岁年轻女孩，标准普通话，偏中高音区。声线清透明亮带轻柔空气感气声，口腔前部共鸣，吐字灵动轻巧。语速偏快有弹性，句尾微微上扬带笑意，如同日系青春电影女主的自然对话。”。\n\
 3. 从给定音色库挑选与性别严格一致的 `doubao_voice_id` 与 `minimax_voice_id`；\n\
-4. 为角色设计 1 句纯口语试音台词 `primary_timbre_line`（20~35字，必须是角色直接开口说出的自然原话，严禁写文学旁白、话术总结或括号动作说明）。\n\
+4. 为角色设计 1 句纯口语试音台词 `primary_timbre_line`（18~35字，必须是角色直接开口说出的自然原话，严禁文学旁白或括号说明），且**台词语气、句式与情绪能量必须与角色人设严格匹配**（例如冷面/严肃/成熟低音角色必须写短促、冷静、低能量的克制命令或判断句，严禁写成轻松寒暄或元气聊天导致克隆参考声纹音高跑偏！）。\n\
 严格输出单个 JSON Object：\n\
 {\"characters\": [{\"character_id\": \"char-narrator\", \"name\": \"旁白\", \"role\": \"旁白 / 讲述人\", \"is_narrator\": true, \"gender_age\": str, \"language_or_dialect\": str, \"voice_design_prompt\": str, \"singing_vocal_tags\": str, \"doubao_voice_id\": str, \"minimax_voice_id\": str, \"speed\": 1.0, \"primary_timbre_line\": str}]}";
 
@@ -185,7 +200,22 @@ pub async fn compile_voice_cast(
         serde_json::to_string_pretty(bible).unwrap_or_default(),
         serde_json::to_string_pretty(&catalog).unwrap_or_default()
     );
-    let raw = client.call_json("reasoning", "drama_voice_cast", sys, &user, Some(7800)).await?;
+    let voice_skills = proj_dir
+        .parent()
+        .and_then(Path::parent)
+        .map(|ws| crate::drama::episode_context::build_voice_casting_skills(ws, proj_dir).0)
+        .unwrap_or_default();
+    let sys_with_skills = format!("{sys}{voice_skills}");
+    let raw = client.call_json("reasoning", "drama_voice_cast", &sys_with_skills, &user, Some(7800)).await?;
+    let mut sheet_gender_by_id: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if let Some(arr) = styled_assets.and_then(|s| s.get("character_sheets")).and_then(Value::as_array) {
+        for ch in arr {
+            if let (Some(id), Some(ga)) = (ch.get("asset_id").and_then(Value::as_str), ch.get("gender_age").and_then(Value::as_str)) {
+                if !ga.trim().is_empty() { sheet_gender_by_id.insert(id.to_string(), ga.trim().to_string()); }
+            }
+        }
+    }
+
     let mut out_chars = Vec::new();
     if let Some(arr) = raw.get("characters").and_then(Value::as_array) {
         for (idx, c) in arr.iter().enumerate() {
@@ -196,23 +226,37 @@ pub async fn compile_voice_cast(
             let is_narr = cid == "char-narrator"
                 || c.get("is_narrator").and_then(Value::as_bool).unwrap_or(false)
                 || matches!(c.get("name").and_then(Value::as_str).unwrap_or("").trim(), "旁白" | "叙述" | "叙述者" | "Narrator");
-            out_chars.push(json!({
+            let locked = locked_by_id.get(&cid);
+            let final_lang = locked.and_then(|l| l.get("language_or_dialect")).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(lang);
+            let final_prompt = locked.and_then(|l| l.get("voice_design_prompt")).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| c.get("voice_design_prompt").and_then(Value::as_str).unwrap_or(""));
+            let gender_age = sheet_gender_by_id.get(&cid).map(String::as_str)
+                .or_else(|| c.get("gender_age").and_then(Value::as_str))
+                .unwrap_or("");
+            let is_female = gender_age.contains('女') || gender_age.to_ascii_lowercase().contains("female");
+            let default_doubao = if is_female { "zh_female_shuangkuaisisi_emo_v2_mars_bigtts" } else { "zh_male_yangguangqingnian_emo_v2_mars_bigtts" };
+            let default_mm = if is_female { "female-yujie" } else { "male-qn-qingse" };
+            let mut card = json!({
                 "character_id": if is_narr { "char-narrator".to_string() } else { cid.clone() },
                 "name": if is_narr { "旁白" } else { c.get("name").and_then(Value::as_str).unwrap_or("角色") },
                 "role": c.get("role").and_then(Value::as_str).unwrap_or(if is_narr { "旁白 / 讲述人" } else { "" }),
                 "is_narrator": is_narr,
-                "gender_age": c.get("gender_age").and_then(Value::as_str).unwrap_or(""),
-                "dialect_tag": lang,
-                "language_or_dialect": lang,
-                "voice_design_prompt": c.get("voice_design_prompt").and_then(Value::as_str).unwrap_or(""),
+                "ip_locked": locked.is_some(),
+                "gender_age": gender_age,
+                "dialect_tag": final_lang,
+                "language_or_dialect": final_lang,
+                "voice_design_prompt": final_prompt,
                 "singing_vocal_tags": c.get("singing_vocal_tags").and_then(Value::as_str).unwrap_or("cinematic expressive vocal"),
-                "doubao_tts_2_0": { "voice_id": c.get("doubao_voice_id").and_then(Value::as_str).unwrap_or("zh_male_yangguangqingnian_emo_v2_mars_bigtts"), "voice_label": lang, "speed": speed },
-                "minimax_speech_2_8": { "voice_id": c.get("minimax_voice_id").and_then(Value::as_str).unwrap_or("male-qn-qingse"), "voice_label": lang, "speed": speed, "emotion": "neutral" },
+                "doubao_tts_2_0": { "voice_id": c.get("doubao_voice_id").and_then(Value::as_str).unwrap_or(default_doubao), "voice_label": final_lang, "speed": speed },
+                "minimax_speech_2_8": { "voice_id": c.get("minimax_voice_id").and_then(Value::as_str).unwrap_or(default_mm), "voice_label": final_lang, "speed": speed, "emotion": "neutral" },
                 "voice_samples": {
-                    "primary_timbre": { "clip_id": format!("voice-{cid}-timbre"), "kind": "timbre", "label": "主干参考声纹", "minimax_emotion": "neutral", "vocal_bracket": format!("（{lang}口音）"), "transcript": primary },
+                    "primary_timbre": { "clip_id": format!("voice-{cid}-timbre"), "kind": "timbre", "label": "主干参考声纹", "minimax_emotion": "neutral", "vocal_bracket": format!("（{final_lang}口音）"), "transcript": primary },
                     "emotion_clips": []
                 }
-            }));
+            });
+            if let Some(audio) = locked.and_then(|l| l.get("local_reference_audio")).filter(|v| !v.is_null()) {
+                card["local_reference_audio"] = audio.clone();
+            }
+            out_chars.push(card);
         }
     }
 

@@ -299,6 +299,12 @@ pub fn start(
         return Err(changed());
     }
     let options = options.unwrap_or_default();
+    if options.native_project {
+        return Err(AppError::invalid("独立工程只能另建副本，不能覆盖已关联的同步目标"));
+    }
+    if options.post_mode != crate::files::post::Mode::Off {
+        return Err(AppError::invalid("自动剪辑须导入为新项目，禁止增量覆盖已有剪辑"));
+    }
     let material = load_ai_canvas_material(&project, &slug, &options)?;
     let package = project_v4_bundle(&slug, &material, &options, &publication)?;
 

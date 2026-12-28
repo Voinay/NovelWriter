@@ -112,7 +112,16 @@ fn is_character_speaking(block: &Value, raw_prompt: &str, keys: &[String]) -> bo
     false
 }
 
-/// 为单条 15 秒视频节点提示词补全缺失的 `@drama` 视觉资产（角色/器物/场景/道具）与说话人音色参考。
+/// 判断当前分镜块是否属于已锁定导演稿（`screenplay/1` 或任意非空 `director_version`）。
+/// 锁稿后导出端严禁启发式补写任何视觉或音色 `@drama` 引用，必要引用须在审稿前确认。
+pub fn is_locked_director_block(block: &Value) -> bool {
+    block
+        .get("director_version")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+/// 为单条视频节点提示词补全缺失的 `@drama` 视觉与音色参考（仅限未锁定旧稿）。
 pub fn enrich_video_block_prompt(
     raw_prompt: &str,
     block: &Value,
@@ -120,8 +129,8 @@ pub fn enrich_video_block_prompt(
     styled: &Value,
     spec: VideoModelSpec,
 ) -> String {
-    if raw_prompt.trim().is_empty() {
-        return String::new();
+    if raw_prompt.trim().is_empty() || is_locked_director_block(block) {
+        return raw_prompt.to_string();
     }
 
     let drama_re = Regex::new(r"@drama\{([^:{}]+):([^}]*)\}").unwrap();
@@ -166,31 +175,15 @@ pub fn enrich_video_block_prompt(
             let Some(id) = ch.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else { continue };
             let Some(name) = ch.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else { continue };
             let mut keys = vec![name.to_string()];
-            if let Some(als) = alias_map.get(id) {
-                for a in als {
-                    if !keys.contains(a) {
-                        keys.push(a.clone());
-                    }
-                }
-            }
-            owner_names.push(name.to_string());
-            non_prop_names.insert(name.to_string());
-            let clip_id = ch
-                .pointer("/voiceClips/0")
-                .and_then(|c| {
-                    let cid = c.get("id").and_then(Value::as_str)?.trim();
-                    let rel = c.get("relativePath").and_then(Value::as_str)?.trim();
-                    (!cid.is_empty() && !rel.is_empty()).then(|| cid.to_string())
-                });
-            let is_narrator = id == "char-narrator" || name == "旁白";
-            let is_audio_only = id.starts_with("char-ab-") || voice_only_ids.contains(id);
-            chars.push(CharEntry {
-                id: id.to_string(),
-                name: name.to_string(),
-                keys,
-                visual_eligible: !is_narrator && !is_audio_only,
-                voice_clip_id: clip_id,
+            if let Some(als) = alias_map.get(id) { for a in als { if !keys.contains(a) { keys.push(a.clone()); } } }
+            owner_names.push(name.to_string()); non_prop_names.insert(name.to_string());
+            let clip_id = ch.pointer("/voiceClips/0").and_then(|c| {
+                let cid = c.get("id").and_then(Value::as_str)?.trim();
+                let rel = c.get("relativePath").and_then(Value::as_str)?.trim();
+                (!cid.is_empty() && !rel.is_empty()).then(|| cid.to_string())
             });
+            let visual_eligible = id != "char-narrator" && name != "旁白" && !id.starts_with("char-ab-") && !voice_only_ids.contains(id);
+            chars.push(CharEntry { id: id.to_string(), name: name.to_string(), keys, visual_eligible, voice_clip_id: clip_id });
         }
     }
 
@@ -231,6 +224,17 @@ pub fn enrich_video_block_prompt(
         })
         .collect();
 
+    let relay_reserved = usize::from(block.get("continuity_mode").and_then(Value::as_str) == Some("continue_tail"));
+    let max_visual = spec.max_images.saturating_sub(relay_reserved);
+    let mut forbidden: HashSet<String> = block.get("forbid_entities").and_then(Value::as_array)
+        .into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+    for s in block.get("camera_shots").and_then(Value::as_array).into_iter().flatten() {
+        for f in s.get("forbid_entities").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            forbidden.insert(f.to_string());
+        }
+    }
+    let allowed_scenes: Option<HashSet<String>> = block.get("entry_scene_ids").and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect());
     let mut used_images = existing_visuals.len();
     let mut used_audios = existing_voices.len();
     let mut added_voices: Vec<String> = Vec::new();
@@ -238,12 +242,8 @@ pub fn enrich_video_block_prompt(
 
     // 1. 优先为本段说话人补挂已锁定音色（严守 max_audios 与 max_total_refs）
     for ch in &chars {
-        if used_audios >= spec.max_audios || used_images + used_audios >= spec.max_total_refs {
-            break;
-        }
-        if existing_voices.contains(&ch.id) {
-            continue;
-        }
+        if used_audios >= spec.max_audios || used_images + relay_reserved + used_audios >= spec.max_total_refs { break; }
+        if existing_voices.contains(&ch.id) || forbidden.contains(&ch.id) || forbidden.contains(&ch.name) { continue; }
         let Some(ref clip_id) = ch.voice_clip_id else { continue };
         if is_character_speaking(block, raw_prompt, &ch.keys) {
             existing_voices.insert(ch.id.clone());
@@ -252,14 +252,11 @@ pub fn enrich_video_block_prompt(
         }
     }
 
-    // 2. 视觉参考按 角色/器物 > 场景 > 道具 优先级补齐（严守 max_images 与 max_total_refs）
+    // 2. 视觉参考按 角色/器物 > 场景 > 道具 优先级补齐（严守接力留槽、禁入表与入场场景）
     let mut try_add_visual = |id: &str, name: &str, keys: &[String]| {
-        if used_images >= spec.max_images || used_images + used_audios >= spec.max_total_refs {
-            return;
-        }
-        if existing_visuals.contains(id) {
-            return;
-        }
+        if used_images >= max_visual || used_images + relay_reserved + used_audios >= spec.max_total_refs { return; }
+        if existing_visuals.contains(id) || forbidden.contains(id) || forbidden.contains(name) { return; }
+        if id.starts_with("scene-") && allowed_scenes.as_ref().is_some_and(|a| !a.contains(id)) { return; }
         if keys.iter().any(|k| appears_positively(raw_prompt, k)) {
             existing_visuals.insert(id.to_string());
             used_images += 1;
@@ -336,15 +333,11 @@ mod tests {
         let raw = "故事围绕接单展开。\n人物与空间：@drama{char-001:陆拾}站在@drama{scene-001:凶宅客厅}左侧。\n【镜头与时间轴】\n[00.0-03.0s] 手机屏幕余额47.80元，超大号不锈钢保温杯晃了晃，陆拾嘴部清楚说：“干了”，抽出一把锈剪刀推向老式座钟。\n【声音】\n无配乐、无旁白、无字幕、无水印。";
         let enriched = enrich_video_block_prompt(raw, &block, &drama_lib, &json!({ "character_sheets": [] }), resolve_video_model_spec("seedance_2_0"));
 
-        assert!(enriched.starts_with("故事围绕接单展开。"));
+        assert!(enriched.starts_with("故事围绕接单展开。") && !enriched.contains("。。"));
         assert!(enriched.find("角色音色参考：").unwrap() < enriched.find("【镜头与时间轴】").unwrap());
-        assert!(!enriched.contains("。。"));
-        assert!(enriched.contains("@drama{char-001#voice/clip-char-001-ref:陆拾}"));
-        assert!(!enriched.contains("#voice/clip-char-003-ref"));
-        assert!(!enriched.contains("char-narrator"));
+        assert!(enriched.contains("@drama{char-001#voice/clip-char-001-ref:陆拾}") && !enriched.contains("#voice/clip-char-003-ref") && !enriched.contains("char-narrator"));
         assert!(enriched.contains("@drama{char-003:座钟}") && enriched.contains("@drama{prop-001:超大号保温杯}"));
-        assert!(enriched.contains("@drama{prop-006:门口剪刀}") && enriched.contains("@drama{prop-009:陆拾的手机}"));
-        assert!(!enriched.contains("prop-010"));
+        assert!(enriched.contains("@drama{prop-006:门口剪刀}") && enriched.contains("@drama{prop-009:陆拾的手机}") && !enriched.contains("prop-010"));
     }
 
     #[test]

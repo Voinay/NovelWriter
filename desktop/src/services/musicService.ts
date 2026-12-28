@@ -9,6 +9,7 @@ import type {
   CompiledMusicPrompt,
   GenerateMusicRequest,
   GeneratedMusicTrack,
+  LyriaEnglishPack,
   MaskedMusicSettings,
   MusicEndpointProbeResult,
   MusicPromptIntent,
@@ -43,6 +44,20 @@ export function previewCompiledMusicPrompt(params: {
   protocolOrEngine: string;
 }) {
   return callIpc<CompiledMusicPrompt>("preview_compiled_music_prompt_cmd", params);
+}
+
+export function buildLyriaEnglishPack(slug: string, intent: MusicPromptIntent) {
+  return callIpc<LyriaEnglishPack>("build_lyria_english_pack_cmd", { slug, intent });
+}
+
+export function importProjectMusic(params: {
+  slug: string;
+  trackId: string;
+  title: string;
+  fileName: string;
+  audioBase64: string;
+}) {
+  return callIpc<GeneratedMusicTrack>("import_project_music_cmd", params);
 }
 
 export function generateProjectMusic(request: GenerateMusicRequest) {

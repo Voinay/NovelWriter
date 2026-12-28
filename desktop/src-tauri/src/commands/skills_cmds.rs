@@ -2,6 +2,9 @@
 
 use tauri::{AppHandle, State, WebviewWindow};
 
+use crate::novel::director_router::{recommend_director_setup, DirectorRecommendation};
+use crate::novel::llm::LLMClient;
+use crate::novel::presets::CreationProfile;
 use crate::novel::skills_distill::{distill_skill_from_novel, DistillSkillRequest};
 use crate::novel::skills_store::{
     delete_user_skill, import_skill_from_path, import_skill_markdown, list_skills,
@@ -136,5 +139,24 @@ pub async fn distill_skill_from_novel_cmd(
     }
     Ok(IpcResponse::from_result(
         distill_skill_from_novel(Some(&app), &state.root(), &request).await,
+    ))
+}
+
+/// 由 LLM 导演定调官阅读用户灵感与全部 Skills 清单，返回叙事骨架、开篇入戏法、推荐完结章数与 3~5 个推荐 Skills。
+#[tauri::command]
+pub async fn recommend_director_setup_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    raw_idea: String,
+    profile: CreationProfile,
+    flavor_ids: Vec<String>,
+) -> Result<IpcResponse<DirectorRecommendation>, String> {
+    if let Err(err) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(err));
+    }
+    let root = state.root();
+    let client = LLMClient::new(&root, None);
+    Ok(IpcResponse::from_result(
+        recommend_director_setup(&client, &raw_idea, &profile, &flavor_ids).await,
     ))
 }

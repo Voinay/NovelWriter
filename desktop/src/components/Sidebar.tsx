@@ -13,12 +13,15 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 
 import { isWordCountedLang, useI18n } from "../i18n";
 import { useStudioStore } from "../store/useStudioStore";
 
+import { CollectButton } from "./fitting/CollectButton";
+import { SidebarIpFilter } from "./SidebarIpFilter";
 import type { ProjectOverview } from "../types";
 
 interface ShelfCardProps {
@@ -26,28 +29,29 @@ interface ShelfCardProps {
   selected: boolean;
   onSelect: (slug: string) => void;
   onRename: (slug: string, newTitle: string) => Promise<boolean>;
+  onDelete: (slug: string) => Promise<boolean>;
+  duplicateTitle: boolean;
   t: (zh: string, en: string) => string;
   langBadge: string;
 }
 
-const ShelfCard = React.memo(({ item, selected, onSelect, onRename, t, langBadge }: ShelfCardProps) => {
+const ShelfCard = React.memo(({ item, selected, onSelect, onRename, onDelete, duplicateTitle, t, langBadge }: ShelfCardProps) => {
   const wordMode = isWordCountedLang(item.contentLanguage);
   const [renaming, setRenaming] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [draftTitle, setDraftTitle] = useState(item.seriesTitle);
   const [saving, setSaving] = useState(false);
-
   const startRename = (ev: React.MouseEvent) => {
     ev.stopPropagation();
     setDraftTitle(item.seriesTitle);
     setRenaming(true);
   };
-
   const cancelRename = (ev?: React.MouseEvent) => {
     ev?.stopPropagation();
     setRenaming(false);
     setDraftTitle(item.seriesTitle);
   };
-
   const commitRename = async () => {
     if (saving) return;
     const clean = draftTitle.trim();
@@ -60,7 +64,6 @@ const ShelfCard = React.memo(({ item, selected, onSelect, onRename, t, langBadge
     setSaving(false);
     if (ok) setRenaming(false);
   };
-
   return (
     <div
       role="button"
@@ -136,12 +139,61 @@ const ShelfCard = React.memo(({ item, selected, onSelect, onRename, t, langBadge
             >
               <Pencil className="w-3 h-3" />
             </button>
+            <button
+              type="button"
+              onClick={(ev) => {
+                ev.stopPropagation();
+                setConfirmingDelete((v) => !v);
+              }}
+              className={`ui-btn ui-btn--ghost p-0.5 shrink-0 text-rose-500 ${
+                selected || confirmingDelete ? "opacity-80 hover:opacity-100" : "opacity-0 group-hover:opacity-80 focus:opacity-100"
+              }`}
+              title={t(`删除作品 (${item.slug})`, `Delete (${item.slug})`)}
+              aria-label={t("删除作品", "Delete project")}
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
           </div>
           <span className="ui-badge shrink-0">
             {item.orientation === "ai_visual"
               ? t("🌌 AI视觉", "🌌 AI Visual")
               : t("🎭 真人细腻", "🎭 Character")}
           </span>
+        </div>
+      )}
+      {selected && item.chapterCount > 0 && !renaming && !confirmingDelete &&
+        <div className="mt-1"><CollectButton slug={item.slug} name={item.seriesTitle}/></div>}
+      {duplicateTitle && (
+        <div className="mt-0.5 text-[10px] font-mono text-[var(--studio-text-muted)] truncate" title={item.slug}>
+          #{item.slug}
+        </div>
+      )}
+      {confirmingDelete && (
+        <div
+          onClick={(ev) => ev.stopPropagation()}
+          className="mt-2 p-2 rounded-md border border-rose-500/40 bg-rose-500/10 space-y-1.5 text-[11px]"
+        >
+          <div className="text-rose-600 dark:text-rose-300 leading-snug">
+            {t(`永久删除「${item.seriesTitle}」（${item.slug}）？`, `Permanently delete "${item.seriesTitle}" (${item.slug})?`)}
+          </div>
+          <div className="flex justify-end gap-1.5">
+            <button type="button" disabled={deleting} onClick={() => setConfirmingDelete(false)} className="ui-btn py-0.5 px-2 text-[10px]">
+              {t("取消", "Cancel")}
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={async () => {
+                setDeleting(true);
+                const ok = await onDelete(item.slug);
+                setDeleting(false);
+                if (ok) setConfirmingDelete(false);
+              }}
+              className="ui-btn py-0.5 px-2 text-[10px] bg-rose-600 text-white border-rose-600 hover:bg-rose-700"
+            >
+              {deleting ? t("删除中...", "Deleting...") : t("确认删除", "Delete")}
+            </button>
+          </div>
         </div>
       )}
 
@@ -154,9 +206,7 @@ const ShelfCard = React.memo(({ item, selected, onSelect, onRename, t, langBadge
         )}
         <span>{t(`${item.chapterCount} 章`, `${item.chapterCount} Ch`)}</span>
         <span>·</span>
-        <span>
-          {(item.totalChars / 1000).toFixed(1)}k {wordMode ? t("词", "w") : t("字", "ch")}
-        </span>
+        <span>{(item.totalChars / 1000).toFixed(1)}k {wordMode ? t("词", "w") : t("字", "ch")}</span>
         {item.hasDramaPack && (
           <>
             <span>·</span>
@@ -188,12 +238,15 @@ export const Sidebar: React.FC = () => {
   const busyLabel = useStudioStore((s) => s.busyLabel);
   const selectProject = useStudioStore((s) => s.selectProject);
   const renameProject = useStudioStore((s) => s.renameProject);
+  const deleteProject = useStudioStore((s) => s.deleteProject);
   const refreshProjects = useStudioStore((s) => s.refreshProjects);
   const startNewProjectDraft = useStudioStore((s) => s.startNewProjectDraft);
   const setForkModalOpen = useStudioStore((s) => s.setForkModalOpen);
   const setBibleDrawerOpen = useStudioStore((s) => s.setBibleDrawerOpen);
   const triggerSyncArchivist = useStudioStore((s) => s.triggerSyncArchivist);
   const { t, contentLangBadge } = useI18n();
+  const [ipFilter, setIpFilter] = useState("");
+  const visibleProjects = ipFilter ? projects.filter((p) => p.ipId === ipFilter) : projects;
 
   const chapterCount = activeDetail?.chapterIndex.length ?? 0;
   const syncedCount = activeDetail?.archivistLedger?.synced_chapters?.length ?? 0;
@@ -227,18 +280,24 @@ export const Sidebar: React.FC = () => {
         </div>
       </div>
 
+      <SidebarIpFilter projects={projects} activeIpFilter={ipFilter} onChange={setIpFilter} />
       <div className="ui-scroll flex-1 space-y-2 pr-0.5">
-        {projects.map((proj) => (
-          <ShelfCard
-            key={proj.slug}
-            item={proj}
-            selected={proj.slug === activeSlug}
-            onSelect={(slug) => void selectProject(slug, true)}
-            onRename={renameProject}
-            t={t}
-            langBadge={contentLangBadge(proj.contentLanguage)}
-          />
-        ))}
+        {visibleProjects.map((proj) => {
+          const dup = projects.filter((x) => x.seriesTitle === proj.seriesTitle).length > 1;
+          return (
+            <ShelfCard
+              key={proj.slug}
+              item={proj}
+              selected={proj.slug === activeSlug}
+              onSelect={(slug) => void selectProject(slug, true)}
+              onRename={renameProject}
+              onDelete={deleteProject}
+              duplicateTitle={dup}
+              t={t}
+              langBadge={contentLangBadge(proj.contentLanguage)}
+            />
+          );
+        })}
       </div>
 
       {activeDetail && chapterCount > 0 && (

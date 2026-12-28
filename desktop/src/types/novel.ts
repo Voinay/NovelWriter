@@ -4,33 +4,29 @@
  * 所有跨组件共享的小说侧数据结构集中在此定义，禁止在视图组件内重复声明。
  */
 
+import type { WorkspaceDescriptor } from "./campaign";
 import type { DramaPack, MusicPack, StyledAssetsPack, VoiceCastPack } from "./drama";
+import type { DirectorRecommendation } from "./skills";
 
-/** 新建作品第一步平铺展示的题材预设项（含推荐导向但不锁死）。 */
 export interface GenrePreset {
   id: string;
+  group?: string;
   label: string;
   recommendedOrientation: "ai_visual" | "human_novel" | string;
   summary: string;
 }
-
-/** 支持的小说与剧本出海目标创作语种选项。 */
 export interface ContentLanguageOption {
   code: string;
   labelZh: string;
   labelEn: string;
   defaultVoiceTag: string;
 }
-
-/** 2×2 普通人设定工坊 7 大爽感配方菜单项。 */
 export interface FlavorMenuItem {
   id: string;
   label: string;
   genre_id: string;
   hint: string;
 }
-
-/** 零幻觉对标作品熟知度自检回执。 */
 export interface ReferenceCheckResult {
   ref_title: string;
   known: boolean;
@@ -43,6 +39,7 @@ export interface ReferenceCheckResult {
 
 /** Decision 2×2 完整度×俗套度智能分流回执。 */
 export interface PremiseRoute {
+  scope?: "open" | "anchored" | "serial" | "compact";
   degraded?: boolean;
   completeness: number;
   cliche_mass_market_prob: number;
@@ -69,9 +66,10 @@ export interface PremiseCard {
   opening_150_scene_slice: string;
   future_3_distinct_cases?: string[];
 }
-
 /** 2×2 设定工坊会话持久化结构（`premise_session.json`）。 */
 export interface PremiseSession {
+  launchCast?: import("./ipVault").SavedCast;
+  draftCast?: import("./ipVault").SavedCast;
   status: "PRESERVE_READY" | "CARDS_READY" | "CONFIRMED" | string;
   original_raw_idea?: string;
   raw_input: string;
@@ -81,6 +79,7 @@ export interface PremiseSession {
   route?: PremiseRoute;
   batch_no?: number;
   last_refresh_feedback?: string;
+  creative_brief?: string;
   cards_pack?: {
     detected_emotional_core?: string;
     friendly_opening_note?: string;
@@ -95,6 +94,7 @@ export interface PremiseSession {
 export interface CreationProfile {
   genreId: string;
   genreLabel: string;
+  subFlavors?: string[];
   orientation: "ai_visual" | "human_novel" | string;
   perspective: "third" | "first" | string;
   targetChapterWords: number;
@@ -102,6 +102,9 @@ export interface CreationProfile {
   humorWeight: "serious" | "witty" | "dense" | string;
   sceneConvergence: boolean;
   contentLanguage?: string;
+  plannedTotalChapters?: number;
+  endingMode?: string;
+  directorPlan?: DirectorRecommendation | null;
 }
 
 /** 左侧剧集书架展示的轻量项目摘要。 */
@@ -122,6 +125,12 @@ export interface ProjectOverview {
   hasDramaPack: boolean;
   hasAicanvasArchive: boolean;
   updatedAt: string;
+  projectMode?: string;
+  storyType?: string | null;
+  ipId?: string | null;
+  ipName?: string | null;
+  workflowStatus?: string;
+  deliveryKind?: string;
 }
 
 /** AI Canvas 本机已关联目标与单次交接回执。 */
@@ -240,6 +249,8 @@ export interface GreenlightQuestion {
 
 /** 双轨立项体检会话完整状态。 */
 export interface GreenlightSession {
+  launchCast?: import("./ipVault").SavedCast;
+  draftCast?: import("./ipVault").SavedCast;
   raw_input: string;
   status: string;
   current_round: number;
@@ -303,25 +314,20 @@ export interface ProjectSyncStatus {
   roleChangeNotice?: string | null;
 }
 
-/** 单个剧集项目的五工作区全量归一化详情。 */
 export interface ProjectDetail {
   overview: ProjectOverview;
+  workspace?: WorkspaceDescriptor;
   creationProfile: CreationProfile;
   storyBible: StoryBible;
   greenlightCard?: Record<string, unknown> | null;
   greenlightSession?: GreenlightSession | null;
+  draftSession?: string | null;
+  pendingCast?: import("./ipVault").CastPlan | null;
   premiseSession?: PremiseSession | null;
   latestLedger?: RollingLedger | null;
   archivistLedger?: {
     synced_chapters?: number[];
-    chapter_appearances?: Record<
-      string,
-      {
-        present_character_names?: string[];
-        present_scene_names?: string[];
-        present_prop_names?: string[];
-      }
-    >;
+    chapter_appearances?: Record<string, { present_character_names?: string[]; present_scene_names?: string[]; present_prop_names?: string[] }>;
   } | null;
   compiledIntentSheet?: string | null;
   chapterIndex: ChapterIndexItem[];
@@ -332,6 +338,7 @@ export interface ProjectDetail {
   musicPack?: MusicPack | null;
   syncStatus?: ProjectSyncStatus;
   standardExportDir?: string | null;
+  latestCanvasProject?: string | null;
   aicanvasArchivePath?: string | null;
   aicassetsArchivePath?: string | null;
 }

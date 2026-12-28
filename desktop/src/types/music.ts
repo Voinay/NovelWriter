@@ -46,6 +46,7 @@ export interface MusicSettingsInput {
 export interface MaskedMusicSettings {
   cloudEndpoints: MaskedMusicCloudEndpoint[];
   local: MaskedLocalMusicSettings;
+  googleAiStudioKeyConfigured?: boolean;
 }
 
 export interface MusicEndpointProbeResult {
@@ -81,7 +82,7 @@ export interface CompiledMusicPrompt {
 export interface GenerateMusicRequest {
   slug: string;
   trackId: string;
-  targetKind: "cloud" | "local";
+  targetKind: "cloud" | "local" | "google_ai_studio";
   endpointId?: string | null;
   modelOverride?: string | null;
   intent: MusicPromptIntent;
@@ -100,4 +101,16 @@ export interface GeneratedMusicTrack {
   compiledPrompt?: CompiledMusicPrompt | null;
   audioDataUrl?: string | null;
   createdAt: string;
+}
+
+export interface LyriaEnglishPack {
+  titleEn: string;
+  stylePromptEn: string;
+  settingsEn: string;
+  referenceVoiceEn: string;
+  lyricsEn: string;
+  isInstrumental: boolean;
+  referenceAudioRelPath: string;
+  referenceAudioAbsPath: string;
+  fullCopyBundleEn: string;
 }

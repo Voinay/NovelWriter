@@ -7,7 +7,7 @@ mod process;
 mod rpc;
 mod runtime;
 
-pub(crate) use runtime::{install, installed, Request, Runtime, View};
+pub(crate) use runtime::{install, installed, Choice, Request, Runtime, View};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Login {
@@ -51,19 +51,42 @@ fn valid_id(id: &str) -> bool {
         && id.len() <= 128
         && id.trim() == id
         && !id.contains("..")
-        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-/ ()+".contains(&b))
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.:-/ ()+".contains(&b))
 }
 
 fn add_model(models: &mut Vec<Model>, id: &str, name: Option<&str>) -> AppResult<()> {
     if !valid_id(id) || models.len() >= 256 {
         return Err(model_error());
     }
-    let name =
-        name.filter(|n| !n.trim().is_empty() && n.len() <= 160 && !n.chars().any(char::is_control)).unwrap_or(id);
+    let name = name
+        .filter(|n| !n.trim().is_empty() && n.len() <= 160 && !n.chars().any(char::is_control))
+        .unwrap_or(id);
     if !models.iter().any(|m| m.id == id) {
-        models.push(Model { id: id.to_owned(), name: name.to_owned() });
+        models.push(Model {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        });
     }
     Ok(())
+}
+
+/// 只为显式账号模式加入模型指纹。API 使用原指纹，断开或状态异常不冒充 API。
+pub(crate) fn writing_model() -> Option<Vec<serde_json::Value>> {
+    selected_model(installed()?.as_ref())
+}
+
+fn selected_model(service: &Runtime) -> Option<Vec<serde_json::Value>> {
+    match service.selected() {
+        Ok(None) => None,
+        Ok(Some(choice)) => Some(vec![serde_json::json!([
+            "writing-account",
+            choice.provider,
+            choice.model
+        ])]),
+        Err(_) => Some(vec![serde_json::json!(["writing-account-unavailable"])]),
+    }
 }
 
 #[cfg(test)]

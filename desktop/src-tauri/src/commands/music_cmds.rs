@@ -7,6 +7,9 @@ use crate::drama::music_gen::{
     generate_project_music, list_project_generated_music, promote_project_music_to_bgm,
     read_project_music_data_url, GenerateMusicRequest, GeneratedMusicTrack,
 };
+use crate::drama::music_lyria_pack::{
+    build_lyria_english_pack, import_project_music_file, LyriaEnglishPack,
+};
 use crate::drama::music_prompt_adapter::{compile_music_prompt, CompiledMusicPrompt, MusicPromptIntent};
 use crate::drama::music_vocal_ops::{regenerate_vocal_song, synthesize_long_vocal_reference};
 use crate::novel::detail::ProjectDetail;
@@ -78,6 +81,22 @@ pub fn preview_compiled_music_prompt_cmd(
     IpcResponse::ok(compile_music_prompt(&intent, &model_id, &protocol_or_engine))
 }
 
+/// 将单首 BGM / 角色主题曲自动转译为纯英文 Google Lyria 4 / Flow Music 一键复制包（含风格词、参数设置、参考音色与英文歌词）。
+#[tauri::command]
+pub async fn build_lyria_english_pack_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    slug: String,
+    intent: MusicPromptIntent,
+) -> Result<IpcResponse<LyriaEnglishPack>, String> {
+    if let Err(err) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(err));
+    }
+    Ok(IpcResponse::from_result(
+        build_lyria_english_pack(&state.root(), &slug, &intent).await,
+    ))
+}
+
 /// 生成单首 BGM / 主题曲并落盘至项目 `drama/music/`。
 #[tauri::command]
 pub async fn generate_project_music_cmd(
@@ -89,6 +108,22 @@ pub async fn generate_project_music_cmd(
         return Ok(IpcResponse::err(err));
     }
     Ok(IpcResponse::from_result(generate_project_music(&state.root(), &request).await))
+}
+
+/// 将用户从 Google Flow Music 或其他外部工具生成的成品音频上传并绑定至本项目 `drama/music/`。
+#[tauri::command]
+pub async fn import_project_music_cmd(
+    window: WebviewWindow,
+    slug: String,
+    track_id: String,
+    title: String,
+    file_name: String,
+    audio_base64: String,
+) -> IpcResponse<GeneratedMusicTrack> {
+    super::file_worker::project_write(window, move |root, _| {
+        import_project_music_file(root, &slug, &track_id, &title, &file_name, &audio_base64)
+    })
+    .await
 }
 
 /// 列出当前项目已生成的成品音乐列表。

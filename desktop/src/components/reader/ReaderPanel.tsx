@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { AuditRail } from "./AuditRail";
+import { CampaignWorkspacePanel } from "../campaign/CampaignWorkspacePanel";
 import { ChapterEditorBox } from "./ChapterEditorBox";
 import { ChapterOutlineRail } from "./ChapterOutlineRail";
 import { ChapterSynopsisBanner } from "./ChapterSynopsisBanner";
@@ -19,6 +20,7 @@ import { FullDirectoryModal } from "./FullDirectoryModal";
 import { ReaderToolbar } from "./ReaderToolbar";
 import { RewriteDrawerBar } from "./RewriteDrawerBar";
 
+import { useActiveBriefConstraints } from "../../hooks/useActiveBriefConstraints";
 import { useReaderArrowKeys } from "../../hooks/useReaderArrowKeys";
 import { useI18n } from "../../i18n";
 import { saveChapterSynopsis, saveOrPolishChapter } from "../../services/studioService";
@@ -58,6 +60,13 @@ export const ReaderPanel: React.FC = () => {
   const [editingSynopsis, setEditingSynopsis] = useState(false);
   const [draftText, setDraftText] = useState("");
   const [polishPrompt, setPolishPrompt] = useState("");
+  const { isIpTrack, isCommercial, briefNoDialogue, briefProtectedTerms } = useActiveBriefConstraints(activeDetail);
+  const hasVersionedBrief = activeDetail?.workspace?.currentBriefRev != null;
+  const [campaignView, setCampaignView] = useState(() => Boolean(isIpTrack && (hasVersionedBrief || chapterIndex.length === 0)));
+
+  useEffect(() => {
+    setCampaignView(Boolean(isIpTrack && (hasVersionedBrief || chapterIndex.length === 0)));
+  }, [activeDetail?.overview.slug, isIpTrack, hasVersionedBrief]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setEditing(false);
@@ -95,13 +104,24 @@ export const ReaderPanel: React.FC = () => {
     scrollContainerRef,
   });
 
+  if (activeDetail && isIpTrack && (chapterIndex.length === 0 || campaignView)) {
+    return (
+      <div className="h-full flex flex-col min-h-0">
+        {chapterIndex.length > 0 && (
+          <div className="px-4 py-2 border-b border-[var(--studio-border)] flex items-center gap-2 text-xs">
+            <button type="button" onClick={() => setCampaignView(true)} className="ui-btn ui-btn--primary py-1 text-xs">Brief · 三案比稿 · 交付</button>
+            <button type="button" onClick={() => setCampaignView(false)} className="ui-btn py-1 text-xs">正文审读与精修</button>
+          </div>
+        )}
+        <div className="flex-1 min-h-0"><CampaignWorkspacePanel /></div>
+      </div>
+    );
+  }
   if (!activeDetail || chapterIndex.length === 0) {
     return (
       <div className="h-full flex flex-col items-center justify-center p-8 text-center space-y-3">
         <p className="serif-heading text-lg font-semibold m-0">当前项目尚无已落盘的小说章节</p>
-        <button type="button" onClick={() => setActiveStage("setup")} className="ui-btn ui-btn--primary">
-          <span>前往立项与总纲台</span>
-        </button>
+        <button type="button" onClick={() => setActiveStage("setup")} className="ui-btn ui-btn--primary">前往立项与总纲台</button>
       </div>
     );
   }
@@ -254,12 +274,24 @@ export const ReaderPanel: React.FC = () => {
                 onSave={handleSaveSynopsis}
               />
 
+              {isIpTrack && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-elevated)] px-3 py-2 text-xs">
+                  <span>IP 短篇 / 商业活动项目 · 当前状态：{activeDetail.workspace?.workflowStatus ?? "active"}</span>
+                  <button type="button" onClick={() => setCampaignView(true)} className="ui-btn ui-btn--primary py-1 text-xs">打开 Brief · 三案比稿 · 交付</button>
+                </div>
+              )}
+
               {!currentChapter ? (
                 <div className="py-12 text-center text-xs text-[var(--studio-text-muted)]">
                   正在按需加载第 {activeChapterNum} 章正文...
                 </div>
               ) : editing ? (
                 <ChapterEditorBox
+                  slug={activeDetail.overview.slug}
+                  chapterNum={currentChapter.chapterNum}
+                  isCommercial={isCommercial}
+                  noDialogue={briefNoDialogue}
+                  protectedTerms={briefProtectedTerms}
                   draftText={draftText}
                   polishPrompt={polishPrompt}
                   disabled={Boolean(busyLabel)}
@@ -276,30 +308,12 @@ export const ReaderPanel: React.FC = () => {
               )}
 
               <div className="pt-6 border-t border-[var(--studio-border)] flex items-center justify-between">
-                <button
-                  type="button"
-                  disabled={!prevMeta}
-                  onClick={() => prevMeta && jumpToChapter(prevMeta.chapterNum)}
-                  className="ui-btn"
-                >
+                <button type="button" disabled={!prevMeta} onClick={() => prevMeta && jumpToChapter(prevMeta.chapterNum)} className="ui-btn">
                   <ChevronLeft className="w-4 h-4" />
-                  <span>
-                    {prevMeta
-                      ? t(`上一章：第${prevMeta.chapterNum}章`, `Prev: Ch.${prevMeta.chapterNum}`)
-                      : t("已是首章", "First Chapter")}
-                  </span>
+                  <span>{prevMeta ? t(`上一章：第${prevMeta.chapterNum}章`, `Prev: Ch.${prevMeta.chapterNum}`) : t("已是首章", "First Chapter")}</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={!nextMeta}
-                  onClick={() => nextMeta && jumpToChapter(nextMeta.chapterNum)}
-                  className="ui-btn"
-                >
-                  <span>
-                    {nextMeta
-                      ? t(`下一章：第${nextMeta.chapterNum}章`, `Next: Ch.${nextMeta.chapterNum}`)
-                      : t("已是最新章", "Latest Chapter")}
-                  </span>
+                <button type="button" disabled={!nextMeta} onClick={() => nextMeta && jumpToChapter(nextMeta.chapterNum)} className="ui-btn">
+                  <span>{nextMeta ? t(`下一章：第${nextMeta.chapterNum}章`, `Next: Ch.${nextMeta.chapterNum}`) : t("已是最新章", "Latest Chapter")}</span>
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>

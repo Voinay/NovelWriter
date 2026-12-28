@@ -251,14 +251,17 @@ def test_voice_music_stylist_and_native_archives_full_contract(tmp_path: Path) -
 
     with tarfile.open(aicanvas_p, "r:gz") as tar:
         names = set(tar.getnames())
-        assert {"manifest.json", "project.json", "chat.json", "episodes.json", "assets/manuscripts/原文.txt"} <= names
+        assert {"manifest.json", "project.json", "contents.json", "exchange.json", "canvases.json", "episodes.json", "assets/manuscripts/原文.txt"} <= names
         p_manifest = json.loads(tar.extractfile("manifest.json").read().decode("utf-8"))  # type: ignore[union-attr]
         p_root = json.loads(tar.extractfile("project.json").read().decode("utf-8"))  # type: ignore[union-attr]
         p_eps = json.loads(tar.extractfile("episodes.json").read().decode("utf-8"))  # type: ignore[union-attr]
-        assert p_manifest["formatVersion"] == 2
+        assert p_manifest["formatVersion"] == 4
         assert p_manifest["projectId"] == p_root["id"]
-        assert p_manifest["episodeCount"] == len(p_eps) == 1
-        ep_canvas_nodes = p_eps[0]["project"]["nodes"]
+        assert p_manifest["episodeCount"] == len(p_eps)
+        assert bundle["episode_count"] == 1
+        ep = next(entry for entry in p_eps if entry.get("displayNo") == 1)
+        canvases = json.load(tar.extractfile("canvases.json"))
+        ep_canvas_nodes = next(c["nodes"] for c in canvases if c["id"] == ep["canvasId"])
         node_types = {n["type"] for n in ep_canvas_nodes}
         assert {"source-text", "ai-shotlist", "ai-video", "ai-audio"} <= node_types
 

@@ -40,8 +40,13 @@ pub mod sync_delivery;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportBundleReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post: Option<super::post::Summary>,
     pub slug: String,
     pub export_dir: String,
+    /// 仅创建原生工程时返回，指向入口文件而非隐藏数据库。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_project_path: Option<String>,
     pub aicanvas_path: String,
     pub aicassets_path: String,
     pub aicanvas_bytes: u64,
@@ -80,6 +85,9 @@ pub fn export_ai_canvas_bundle_for_desktop(
 
     let export_dir = publication.export_path.parent().ok_or_else(|| AppError::archive("AI Canvas 导出目录无效"))?;
     let v4_pkg = project_v4_bundle(&clean_slug, &material, &opts, &publication)?;
+    let native = opts.native_project.then(|| {
+        super::native_project::prepare(export_dir, &v4_pkg, now_ms())
+    }).transpose()?;
     let aicassets_path = export_dir.join(format!("{clean_slug}.aicassets"));
     let (assets_tmp, assets_file) = publication::PendingFile::open(&aicassets_path)?;
     crate::files::archive_assets::write_assets_to(assets_file, &material.series_title, &material.assets)?;
@@ -107,9 +115,13 @@ pub fn export_ai_canvas_bundle_for_desktop(
     let (aicanvas_bytes, aicassets_bytes, archive_sha256) =
         receipt::measure(aicanvas_path, &written, &aicassets_path)?;
 
+    let native_project_path = native.map(|pending| pending.publish()).transpose()?;
+    super::post::publish(workspace_root, &clean_slug, &archive_sha256, material.post.as_ref());
     Ok(ExportBundleReceipt {
+        post: material.post.as_ref().map(|p| p.summary()),
         slug: clean_slug,
         export_dir: export_dir.to_string_lossy().into_owned(),
+        native_project_path,
         aicanvas_path: aicanvas_path.to_string_lossy().into_owned(),
         aicassets_path: aicassets_path.to_string_lossy().into_owned(),
         aicanvas_bytes,
@@ -122,6 +134,7 @@ pub fn export_ai_canvas_bundle_for_desktop(
 }
 
 struct ProjectMaterial {
+    post: Option<super::post::Prepared>,
     series_title: String,
     original_work: String,
     styled: Value,
@@ -150,22 +163,37 @@ fn load_generated_music_files(proj_dir: &Path) -> AppResult<Vec<(String, String,
     Ok(out)
 }
 
+fn norm_ver(v: Option<&Value>) -> Option<&str> {
+    v.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+fn validate_export_director_versions(drama_pack: &Value, styled: &Value, voice_cast: &Value) -> AppResult<()> {
+    let ok = |s: &str| matches!(s, "screenplay/1" | "screenplay/2");
+    for (ei, ep) in drama_pack["episodes"].as_array().into_iter().flatten().enumerate() {
+        let ep_no = ep["episode_num"].as_u64().unwrap_or((ei + 1) as u64);
+        let ep_v = norm_ver(ep.get("director_version"));
+        if let Some(v) = ep_v.filter(|s| !ok(s)) { return Err(AppError::invalid(format!("EP{ep_no:03} 含未知导演协议版本 {v}，拒绝导出可执行生成包"))); }
+        for (bi, blk) in ep["video_15s_blocks"].as_array().into_iter().flatten().enumerate() {
+            let bv = norm_ver(blk.get("director_version"));
+            if let Some(v) = bv.filter(|s| !ok(s)) { return Err(AppError::invalid(format!("EP{ep_no:03} S{:02} 含未知导演协议版本 {v}，拒绝导出可执行生成包", bi + 1))); }
+            if ep_v != bv { return Err(AppError::invalid(format!("EP{ep_no:03} 整集版本({})与 S{:02} 任务版本({})不一致，拒绝导出可执行生成包", ep_v.unwrap_or("legacy"), bi + 1, bv.unwrap_or("legacy")))); }
+            if let Err(err) = crate::drama::verify_export_v2_block(blk, styled, voice_cast) {
+                return Err(AppError::invalid(format!("EP{ep_no:03} S{:02} {err}，拒绝导出可执行生成包", bi + 1)));
+            }
+        }
+    }
+    Ok(())
+}
 fn load_ai_canvas_material(proj_dir: &Path, slug: &str, opts: &AiCanvasExportOptions) -> AppResult<ProjectMaterial> {
     let manuscript = manuscript_for_export(proj_dir, |_, _| {})?;
-
     let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
     let greenlight_card = read_json_opt(&proj_dir.join("greenlight_card.json"));
-    let series_title = bible
-        .get("series_title")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or(slug)
-        .to_string();
+    let series_title = bible.get("series_title").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(slug).to_string();
 
     let drama_dir = proj_dir.join("drama");
     let styled = normalize_styled_assets(read_json_opt(&drama_dir.join("styled_assets.json")), &bible, greenlight_card.as_ref());
     let voice_cast = normalize_voice_cast(read_json_opt(&drama_dir.join("voice_casting.json")), &bible, Some(&styled));
     let drama_pack = normalize_drama_pack(read_json_opt(&drama_dir.join("drama_pack.json"))).unwrap_or_else(|| json!({"episodes": []}));
+    validate_export_director_versions(&drama_pack, &styled, &voice_cast)?;
     let music_pack = normalize_music_pack(read_json_opt(&drama_dir.join("music_pack.json")));
 
     let raw_novel = manuscript.unwrap_or_else(|| format!("《{series_title}》\n"));
@@ -177,7 +205,9 @@ fn load_ai_canvas_material(proj_dir: &Path, slug: &str, opts: &AiCanvasExportOpt
     } else {
         Vec::new()
     };
-    Ok(ProjectMaterial { series_title, original_work, styled, voice_cast, drama_pack, music_pack, generated_music_files, audiobook_chapters, assets })
+    let root = proj_dir.parent().and_then(Path::parent).ok_or_else(|| AppError::invalid("项目目录无效"))?;
+    let post = super::post::prepare(root, &drama_pack, opts)?;
+    Ok(ProjectMaterial { post, series_title, original_work, styled, voice_cast, drama_pack, music_pack, generated_music_files, audiobook_chapters, assets })
 }
 
 fn project_v4_bundle(
@@ -197,6 +227,7 @@ fn project_v4_bundle(
         &material.generated_music_files,
         &material.audiobook_chapters,
         &material.assets,
+        material.post.as_ref(),
         opts,
         ts,
         &V4ExportContext {

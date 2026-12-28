@@ -11,6 +11,7 @@ import { runContinueOrPivot } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
 
 export const DirectorBar: React.FC = () => {
+  const openVault = useStudioStore(s => s.setIpVaultModalOpen);
   const activeSlug = useStudioStore((s) => s.activeSlug);
   const activeDetail = useStudioStore((s) => s.activeDetail);
   const busyLabel = useStudioStore((s) => s.busyLabel);
@@ -116,6 +117,8 @@ export const DirectorBar: React.FC = () => {
           </button>
         </div>
 
+        <button type="button" className="ui-btn text-xs px-3 py-1.5" disabled={!!busyLabel || !activeSlug}
+          onClick={() => openVault(true, "guest")}>下集客串</button>
         <input
           type="text"
           value={brief}

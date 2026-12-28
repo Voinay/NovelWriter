@@ -6,6 +6,7 @@ import React, { useState } from "react";
 
 import { Copy, Loader2, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 
+import { BgmTrackCardFooter } from "./BgmTrackCardFooter";
 import { BgmTrackGenerateBar, type SelectedMusicTarget } from "./BgmTrackGenerateBar";
 
 import { regenerateBgmBed } from "../../services/musicService";
@@ -22,6 +23,8 @@ interface BgmBedCardProps {
   bed: BedEntry;
   target: SelectedMusicTarget | null;
   existingTrack?: GeneratedMusicTrack | null;
+  hideGenerateBar?: boolean;
+  onOpenStudio?: () => void;
   onChangeBed: (next: BedEntry) => void;
   onDeleteBed: () => void;
   onGenerated: (track: GeneratedMusicTrack) => void;
@@ -34,6 +37,8 @@ export const BgmBedCard: React.FC<BgmBedCardProps> = ({
   bed,
   target,
   existingTrack,
+  hideGenerateBar = false,
+  onOpenStudio,
   onChangeBed,
   onDeleteBed,
   onGenerated,
@@ -162,25 +167,34 @@ export const BgmBedCard: React.FC<BgmBedCardProps> = ({
         className="ui-textarea text-xs"
       />
 
-      <BgmTrackGenerateBar
-        slug={slug}
-        trackId={trackId}
-        target={target}
-        existingTrack={existingTrack}
-        onGenerated={onGenerated}
-        intent={{
-          title: bed.title,
-          styleDescription: styleStr,
-          instruments: direction.musical_dna?.lead_instruments ?? [],
-          mood: bed.usage_scenario ?? direction.direction_name,
-          bpm: bed.bpm ?? direction.musical_dna?.default_bpm ?? 108,
-          keyAndMode: direction.musical_dna?.key_and_mode ?? "",
-          isInstrumental: true,
-          lyrics: "",
-          vocalPersona: "",
-          durationSec: 45,
-        }}
-      />
+      {onOpenStudio ? (
+        <BgmTrackCardFooter
+          slug={slug}
+          existingTrack={existingTrack}
+          onOpenStudio={onOpenStudio}
+          onLoadedAudio={onGenerated}
+        />
+      ) : !hideGenerateBar ? (
+        <BgmTrackGenerateBar
+          slug={slug}
+          trackId={trackId}
+          target={target}
+          existingTrack={existingTrack}
+          onGenerated={onGenerated}
+          intent={{
+            title: bed.title,
+            styleDescription: styleStr,
+            instruments: direction.musical_dna?.lead_instruments ?? [],
+            mood: bed.usage_scenario ?? direction.direction_name,
+            bpm: bed.bpm ?? direction.musical_dna?.default_bpm ?? 108,
+            keyAndMode: direction.musical_dna?.key_and_mode ?? "",
+            isInstrumental: true,
+            lyrics: "",
+            vocalPersona: "",
+            durationSec: 45,
+          }}
+        />
+      ) : null}
     </div>
   );
 };

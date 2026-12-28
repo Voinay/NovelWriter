@@ -102,6 +102,9 @@ export interface EffectiveRoleStatus {
 
 export interface ConnectionTestResult {
   ok: boolean;
+  reachable?: boolean;
+  modelsListed?: boolean;
+  liveCallVerified?: boolean;
   statusCode: number;
   elapsedMs: number;
   modelCount: number;

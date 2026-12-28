@@ -57,7 +57,7 @@ export const EpisodeShotlistColumn: React.FC<EpisodeShotlistColumnProps> = ({
     (blk: VideoShotBlock) =>
       effectiveDialect === "active"
         ? (blk.prompt ?? blk.video_prompt_15s ?? "")
-        : (blk.prompt_variants?.[effectiveDialect] ?? blk.prompt ?? blk.video_prompt_15s ?? ""),
+        : (blk.prompt_variants?.[effectiveDialect]?.trim() ? blk.prompt_variants[effectiveDialect] : (blk.prompt ?? blk.video_prompt_15s ?? "")),
     [effectiveDialect],
   );
 
@@ -100,8 +100,15 @@ export const EpisodeShotlistColumn: React.FC<EpisodeShotlistColumnProps> = ({
       <div key={bIdx} className="ui-card p-3.5 space-y-2 text-xs">
         <div className="flex items-center gap-2">
           <span className="ui-badge ui-badge--accent font-mono shrink-0">
-            #{bIdx + 1} · {blk.time_range ?? `${blk.duration_sec ?? 15}s`}
+            #{bIdx + 1} · {blk.target_duration_sec && blk.generation_duration_sec && blk.target_duration_sec < blk.generation_duration_sec
+              ? `${blk.target_duration_sec}s(生${blk.generation_duration_sec}s)`
+              : `${blk.target_duration_sec ?? blk.duration_sec ?? 15}s`}
           </span>
+          {blk.continuity_mode === "continue_tail" && blk.relay_from_block_key && (
+            <span className="ui-badge font-mono shrink-0" title="尾帧接力上游镜头">
+              接力←{blk.relay_from_block_key.replace(/^shot-ep\d+-/, "S")}
+            </span>
+          )}
           <input
             value={blk.beat_summary ?? blk.summary ?? ""}
             onChange={(e) => updateOneBlock(bIdx, { beat_summary: e.target.value })}
@@ -138,6 +145,9 @@ export const EpisodeShotlistColumn: React.FC<EpisodeShotlistColumnProps> = ({
           </div>
         )}
 
+        {effectiveDialect !== "active" && !blk.prompt_variants?.[effectiveDialect]?.trim() && (
+          <p className="text-[var(--studio-text-muted)]">本段缺少所选模型版本，暂时显示主稿。编辑后将保存为所选版本。</p>
+        )}
         <PretextTextArea
           minRows={3}
           maxRows={18}

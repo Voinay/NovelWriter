@@ -20,6 +20,7 @@ import {
   PanelLeftOpen,
   Pencil,
   Sparkles,
+  Star,
   Sun,
   Terminal,
   Wand2,
@@ -61,6 +62,7 @@ export const Header: React.FC = () => {
   const bibleUpdatedHint = useStudioStore((s) => s.bibleUpdatedHint);
   const setBibleDrawerOpen = useStudioStore((s) => s.setBibleDrawerOpen);
   const setSkillsModalOpen = useStudioStore((s) => s.setSkillsModalOpen);
+  const setIpVaultModalOpen = useStudioStore((s) => s.setIpVaultModalOpen);
   const setSettingsModalOpen = useStudioStore((s) => s.setSettingsModalOpen);
   const logDrawerOpen = useStudioStore((s) => s.logDrawerOpen);
   const setLogDrawerOpen = useStudioStore((s) => s.setLogDrawerOpen);
@@ -197,6 +199,18 @@ export const Header: React.FC = () => {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() => setIpVaultModalOpen(true)}
+            className="ui-btn ui-tip px-2.5 py-1.5 text-xs"
+            aria-label={t("全局 IP 资产库", "Global IP Vault")}
+            data-tip={t("作品 IP、演员履历与客串", "Global IP Vault (1 IP → N Stories)")}
+            title={t("管理常驻 IP、家庭/伴生伙伴与主角商品图", "Manage resident IPs, members & hero products")}
+          >
+            <Star className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>{t("IP 资产库", "IP Vault")}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setSkillsModalOpen(true)}

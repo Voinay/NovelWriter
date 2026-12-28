@@ -5,6 +5,8 @@
 import { callIpc } from "./ipcService";
 
 import type {
+  CreationProfile,
+  DirectorRecommendation,
   DistillSkillRequest,
   SaveSkillInput,
   SkillDetail,
@@ -45,4 +47,11 @@ export const skillsService = {
 
   distillSkillFromNovel: (request: DistillSkillRequest) =>
     callIpc<SkillDetail>("distill_skill_from_novel_cmd", { request }).then((r) => r.data),
+
+  recommendDirectorSetup: (rawIdea: string, profile: CreationProfile, flavorIds: string[]) =>
+    callIpc<DirectorRecommendation>("recommend_director_setup_cmd", {
+      rawIdea,
+      profile,
+      flavorIds,
+    }).then((r) => r.data),
 };

@@ -4,7 +4,7 @@
 
 export type SkillScope = "premise" | "writing" | "rewrite" | "storyboard" | "assets" | "all";
 export type SkillSource = "builtin" | "imported" | "distilled";
-export type SkillCategory = "structure" | "plot" | "craft" | "polish" | "cinema";
+export type SkillCategory = "structure" | "plot" | "craft" | "polish" | "cinema" | "commercial";
 export type SkillFocusMode = "comprehensive" | "style_dialogue" | "pacing_hooks" | "cinematic";
 
 export interface SkillSummary {
@@ -50,6 +50,32 @@ export interface DistillSkillRequest {
   autoEnable: boolean;
 }
 
+export interface RecommendedSkillItem {
+  id: string;
+  name: string;
+  reason: string;
+  scopes: string[];
+}
+
+export interface DirectorRecommendation {
+  recommendedGenreId: string;
+  recommendedGenreLabel: string;
+  recommendedSubFlavors: string[];
+  narrativeFrameworkId: string;
+  narrativeFrameworkLabel: string;
+  openingStrategyId: string;
+  openingStrategyLabel: string;
+  engineDna: string;
+  openingCurve: string;
+  toneSummary: string;
+  readerOnboardingPlan: string;
+  coreConflictAndTwistSeed: string;
+  suggestedEndingMode: string;
+  suggestedTotalChapters: number;
+  endingReason: string;
+  recommendedSkills: RecommendedSkillItem[];
+}
+
 export const SKILL_SCOPE_OPTIONS: Array<{ id: SkillScope; zh: string; en: string }> = [
   { id: "all", zh: "全流程", en: "All" },
   { id: "premise", zh: "① 立项大纲", en: "① Premise" },
@@ -65,4 +91,5 @@ export const SKILL_CATEGORY_OPTIONS: Array<{ id: SkillCategory; zh: string; en: 
   { id: "craft", zh: "文笔情绪", en: "Prose & Craft" },
   { id: "polish", zh: "去AI味与过审", en: "De-AI & Review" },
   { id: "cinema", zh: "漫剧分镜", en: "Storyboard" },
+  { id: "commercial", zh: "IP商业与创意广告", en: "IP & Commercial" },
 ];

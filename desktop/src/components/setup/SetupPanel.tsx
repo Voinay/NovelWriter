@@ -1,19 +1,22 @@
 /**
  * SetupPanel.tsx —— 工作区 ①「立项与总纲台」（支持中/英双语界面与多国语言出海建书）。
  */
-
 import React, { useEffect, useState } from "react";
-
 import { ChoiceCardList } from "../greenlight/ChoiceCardList";
 import { ExistingProjectArchiveView } from "./ExistingProjectArchiveView";
 import { GenreOrientationPicker } from "./GenreOrientationPicker";
 import { ImportManuscriptTab } from "./ImportManuscriptTab";
+import { createZeroChapterCampaignDraft } from "./campaignDraftSeed";
+import { IpStoryLaunchTab } from "./IpStoryLaunchTab";
+import { LaunchInvitation } from "./LaunchInvitation";
+import { availableSlug } from "./invitation";
+import { sameInvite } from "../../services/castPlan";
 import { LaunchActionsBar } from "./LaunchActionsBar";
 import { PremiseCardDeck } from "./PremiseCardDeck";
 import { PremiseStudioBar } from "./PremiseStudioBar";
 import { SetupSkillsPicker } from "./SetupSkillsPicker";
-
 import { useI18n } from "../../i18n";
+import { ipVaultService } from "../../services/ipVaultService";
 import { skillsService } from "../../services/skillsService";
 import {
   confirmPremiseAndWrite,
@@ -24,9 +27,7 @@ import {
   submitGreenlightAnswer,
 } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
-
 import type { CreationProfile } from "../../types";
-
 const DEFAULT_PROFILE: CreationProfile = {
   genreId: "auto",
   genreLabel: "✨ 智能匹配（推荐）",
@@ -38,7 +39,6 @@ const DEFAULT_PROFILE: CreationProfile = {
   sceneConvergence: true,
   contentLanguage: "zh-CN",
 };
-
 export const SetupPanel: React.FC = () => {
   const activeDetail = useStudioStore((s) => s.activeDetail);
   const genrePresets = useStudioStore((s) => s.genrePresets);
@@ -53,9 +53,18 @@ export const SetupPanel: React.FC = () => {
   const setBibleDrawerOpen = useStudioStore((s) => s.setBibleDrawerOpen);
   const pushToast = useStudioStore((s) => s.pushToast);
   const { t } = useI18n();
-
-  const [createMode, setCreateMode] = useState<"spark" | "import">("spark");
-  const [slug, setSlug] = useState(`series_${new Date().toISOString().slice(5, 10).replace("-", "")}`);
+  const [createMode, setCreateMode] = useState<"spark" | "ip_story" | "import">("spark");
+  const [slug, setSlug] = useState(availableSlug);
+  const launchCast = useStudioStore(s => s.invitation);
+  const [editingCast, editCast] = useState(false);
+  const actorIds = launchCast?.actors.map(a => a.actorId).join("|");
+  useEffect(() => {
+    editCast(false);
+    if (actorIds) {
+      setCreateMode("spark");
+      setSlug(old => useStudioStore.getState().projects.some(p => p.slug === old) ? availableSlug() : old);
+    }
+  }, [actorIds, activeDetail?.overview.slug]);
   const [importTitle, setImportTitle] = useState("");
   const [rawIdea, setRawIdea] = useState("");
   const [flavorIds, setFlavorIds] = useState<string[]>([]);
@@ -63,17 +72,17 @@ export const SetupPanel: React.FC = () => {
   const [expressCount, setExpressCount] = useState(3);
   const [profile, setProfile] = useState<CreationProfile>(DEFAULT_PROFILE);
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
-
   const activeSlug = activeDetail?.overview.slug ?? "";
-  const savedPremise = activeDetail?.premiseSession;
+  const savedPremise = activeDetail?.draftSession === "greenlight_session.json" ? null : activeDetail?.premiseSession;
+  const savedQuestion = activeDetail?.greenlightSession?.raw_input;
   useEffect(() => {
-    if (!savedPremise) return;
+    if (activeDetail?.chapterIndex.length) return;
+    if (!savedPremise) { if (savedQuestion) setRawIdea(savedQuestion); return; }
     const restoredIdea = savedPremise.original_raw_idea ?? savedPremise.raw_input ?? "";
     if (restoredIdea) setRawIdea(restoredIdea);
     if (savedPremise.flavor_ids?.length) setFlavorIds(savedPremise.flavor_ids);
     if (savedPremise.reference_check?.ref_title) setRefTitle(savedPremise.reference_check.ref_title);
-  }, [activeSlug, savedPremise]);
-
+  }, [activeSlug]); // eslint-disable-line react-hooks/exhaustive-deps -- 只在打开草案时还原，改演员不得覆盖正在编辑的点子。
   if (activeDetail && activeDetail.chapterIndex.length > 0) {
     return (
       <ExistingProjectArchiveView
@@ -87,17 +96,14 @@ export const SetupPanel: React.FC = () => {
       />
     );
   }
-
   const targetSlug = activeDetail?.overview.slug ?? slug;
-  const session = activeDetail?.greenlightSession;
-  const premiseSession = activeDetail?.premiseSession;
-
+  const session = activeDetail?.draftSession === "premise_session.json" ? null : activeDetail?.greenlightSession;
+  const premiseSession = savedPremise;
   const handleToggleFlavor = (id: string, genreId?: string) => {
     setFlavorIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
     const matched = genreId ? genrePresets.find((g) => g.id === genreId) : undefined;
     if (matched) setProfile((p) => ({ ...p, genreId: matched.id, genreLabel: matched.label }));
   };
-
   const runStudioTask = async (
     label: string,
     fn: () => Promise<{ data: typeof activeDetail; timestamp: number }>,
@@ -118,12 +124,10 @@ export const SetupPanel: React.FC = () => {
       setProgressEvent(null);
     }
   };
-
   const syncSelectedSkillsBeforeLaunch = async (cleanSlug: string) => {
     if (cleanSlug) await skillsService.setProjectEnabledSkills(cleanSlug, selectedSkillIds).catch(() => {});
   };
-
-  const handlePremiseStudio = (refreshCards: boolean, refreshFeedback = "") =>
+  const handlePremiseStudio = (refreshCards: boolean, refreshFeedback?: string, batchNote?: string) =>
     runStudioTask(
       refreshCards
         ? t("正在保留原设定并按意见换一批全新故事方案...", "Refreshing 3 story plans with your feedback...")
@@ -132,53 +136,49 @@ export const SetupPanel: React.FC = () => {
         const cleanSlug = targetSlug.trim();
         await syncSelectedSkillsBeforeLaunch(cleanSlug);
         return diagnosePremiseCards({
-          slug: cleanSlug,
+          slug: cleanSlug, launchCast,
           rawIdea,
           profile,
           flavorIds,
           refTitle,
           refreshCards,
-          refreshFeedback,
+          refreshFeedback, batchNote,
         });
       },
       () => pushToast("success", t("3 套故事方案与开篇试读已生成！", "3 story plans ready!")),
     );
-
-  const handleConfirmPremise = (selectedTier: string, mixNote: string, numChapters: number) =>
+  const handleConfirmPremise = (selectedTier: string, mixNote: string, numChapters: number, creativeBrief: string) =>
     runStudioTask(
       t("正在自动排查逻辑漏洞并开写正文...", "Auto-checking plot holes & writing pilot chapters..."),
-      () => confirmPremiseAndWrite({ slug: targetSlug.trim(), selectedTier, mixNote, numChapters }),
+      () => confirmPremiseAndWrite({ slug: targetSlug.trim(), selectedTier, mixNote, numChapters, creativeBrief }),
       (data) => {
         setActiveStage("novel");
         pushToast("success", t(`《${data.overview.seriesTitle}》已完成逻辑排雷并出书！`, `Created ${data.overview.seriesTitle}!`));
       },
     );
-
   const handleExpress = () =>
     runStudioTask(
       t("正在按目标创作语种与导向一键开篇...", "Generating pilot chapters in target language..."),
       async () => {
         const cleanSlug = targetSlug.trim();
         await syncSelectedSkillsBeforeLaunch(cleanSlug);
-        return runExpressCreate(cleanSlug, rawIdea, expressCount, profile);
+        return runExpressCreate(cleanSlug, rawIdea, expressCount, profile, launchCast);
       },
       (data) => {
         setActiveStage("novel");
         pushToast("success", t(`《${data.overview.seriesTitle}》开篇已生成！`, `Pilot chapters created for ${data.overview.seriesTitle}!`));
       },
     );
-
   const handleDiagnose = () =>
     runStudioTask(
       t("正在运行双轨立项体检...", "Running dual-track greenlight diagnosis..."),
       async () => {
         const cleanSlug = targetSlug.trim();
         await syncSelectedSkillsBeforeLaunch(cleanSlug);
-        return runIdeaDiagnosis(cleanSlug, rawIdea, profile);
+        return runIdeaDiagnosis(cleanSlug, rawIdea, profile, launchCast);
       },
       () => pushToast("success", t("双轨体检与首轮拍板卡已生成！", "Diagnosis & choice cards ready!")),
     );
-
   const handleConfirmImport = async () => {
     try {
       const cleanSlug = targetSlug.trim();
@@ -196,34 +196,53 @@ export const SetupPanel: React.FC = () => {
       pushToast("error", err instanceof Error ? err.message : String(err));
     }
   };
-
   return (
     <div className="ui-scroll h-full p-6">
       <div className="max-w-4xl mx-auto space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="serif-heading text-2xl font-bold m-0">
-              {t("新建作品 · 出海多语种与叙事导向设定", "New Series · Multilingual & Orientation Setup")}
+              {activeSlug ? t("继续立项", "Continue draft") : t("新建作品", "New project")}
             </h1>
-            <p className="m-0 mt-1 text-xs text-[var(--studio-text-secondary)]">
-              {t(
-                "支持中文及英/日/韩/西/德多国语言原生创作与出海改编；开书后所有设定仍可随时微调。",
-                "Create native serial novels & short dramas in Chinese, English, Japanese, Korean, Spanish, or German.",
-              )}
-            </p>
           </div>
-
           <div className="ui-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected={createMode === "spark"} onClick={() => setCreateMode("spark")} className="ui-tab">
-              <span>{t("✨ 灵感开新书", "✨ Start from Idea")}</span>
+            <button type="button" role="tab" disabled={editingCast} aria-selected={createMode === "spark"} onClick={() => setCreateMode("spark")} className="ui-tab">
+              <span>{t("灵感开新书", "✨ Start from Idea")}</span>
             </button>
-            <button type="button" role="tab" aria-selected={createMode === "import"} onClick={() => setCreateMode("import")} className="ui-tab">
-              <span>{t("📄 导入多语种原稿", "📄 Import Manuscript")}</span>
+            <button type="button" role="tab" disabled={editingCast} aria-selected={createMode === "ip_story"} onClick={() => setCreateMode("ip_story")} className="ui-tab">
+              <span>{t("单 IP 短篇与推广", "Single-IP Story / Merch")}</span>
+            </button>
+            <button type="button" role="tab" disabled={editingCast} aria-selected={createMode === "import"} onClick={() => setCreateMode("import")} className="ui-tab">
+              <span>{t("导入原稿", "📄 Import Manuscript")}</span>
             </button>
           </div>
         </div>
-
         <div className="ui-card p-5 space-y-4">
+          {createMode === "spark" && <>
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">
+                  {t(
+                    "想写一个怎样的故事？",
+                    "Story Spark / Premise / Core Rules (Even one sentence or picking 1-2 flavor tags above works)",
+                  )}
+                </label>
+                <textarea
+                  rows={4} aria-label="故事灵感"
+                  value={rawIdea}
+                  onChange={(e) => setRawIdea(e.target.value)}
+                  placeholder={t(
+                    "例如：一个欠债的夜间旧家电维修工，修好老物件就能听见它上一任主人的秘密……",
+                    "e.g. A broke night-shift appliance repairman hears secrets from old objects he fixes...",
+                  )}
+                  className="ui-textarea"
+                />
+              </div>
+              <LaunchInvitation editing={editingCast} edit={editCast} />
+          </>}
+          <details className="group space-y-3" open={createMode === "import"}>
+            <summary className="text-xs font-semibold cursor-pointer">
+              {t("创作设置", "Settings")} · {profile.genreLabel} · {profile.contentLanguage} · {targetSlug}
+            </summary>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold mb-1">
@@ -250,18 +269,12 @@ export const SetupPanel: React.FC = () => {
               </div>
             )}
           </div>
-
           <GenreOrientationPicker genres={genrePresets} profile={profile} onChange={setProfile} />
-
           <SetupSkillsPicker
-            activeSlug={activeSlug || undefined}
-            selectedIds={selectedSkillIds}
-            onChange={setSelectedSkillIds}
-            disabled={Boolean(busyLabel)}
+            activeSlug={activeSlug || undefined} selectedIds={selectedSkillIds} onChange={setSelectedSkillIds}
+            disabled={Boolean(busyLabel)} rawIdea={rawIdea} profile={profile} flavorIds={flavorIds} onApplyProfile={setProfile}
           />
-
-          {createMode === "spark" ? (
-            <>
+            {createMode === "spark" &&
               <PremiseStudioBar
                 selectedFlavorIds={flavorIds}
                 onToggleFlavor={handleToggleFlavor}
@@ -269,28 +282,19 @@ export const SetupPanel: React.FC = () => {
                 onRefTitleChange={setRefTitle}
                 disabled={Boolean(busyLabel)}
               />
-
-              <div>
-                <label className="block text-xs font-semibold mb-1.5">
-                  {t(
-                    "故事脑洞 / 主角处境 / 核心设定（写一句话也行，或者只点上面 1～2 个口味标签直接出方案）",
-                    "Story Spark / Premise / Core Rules (Even one sentence or picking 1-2 flavor tags above works)",
-                  )}
-                </label>
-                <textarea
-                  rows={4}
-                  value={rawIdea}
-                  onChange={(e) => setRawIdea(e.target.value)}
-                  placeholder={t(
-                    "例如：一个欠债的夜间旧家电维修工，修好老物件就能听见它上一任主人的秘密……（留空也可只选上方口味标签）",
-                    "e.g. A broke night-shift appliance repairman hears secrets from old objects he fixes...",
-                  )}
-                  className="ui-textarea"
-                />
-              </div>
-
+            }
+          </details>
+          {createMode === "ip_story" ? (
+            <IpStoryLaunchTab
+              slug={targetSlug.trim()} contentLanguage={profile.contentLanguage ?? "zh-CN"}
+              selectedSkillIds={selectedSkillIds} busy={Boolean(busyLabel)}
+              onCreateDraftBrief={(b) => void createZeroChapterCampaignDraft(targetSlug.trim(), b, refreshProjects, selectProject, setActiveStage, pushToast)}
+              onLaunch={(inp) => void runStudioTask(t("正在生成 IP 微故事并锁定资产...", "Creating IP story..."), () => ipVaultService.launchIpStory(inp), () => { void refreshProjects(); setActiveStage("novel"); })}
+            />
+          ) : createMode === "spark" ? (
+            <>
               <LaunchActionsBar
-                disabled={Boolean(busyLabel)}
+                disabled={Boolean(busyLabel) || editingCast}
                 expressCount={expressCount}
                 onExpressCountChange={setExpressCount}
                 onGeneratePlans={() => void handlePremiseStudio(false)}
@@ -309,16 +313,17 @@ export const SetupPanel: React.FC = () => {
           )}
         </div>
 
-        {premiseSession && (
+        {createMode === "spark" && !editingCast && premiseSession && sameInvite(launchCast, premiseSession.launchCast) && (
           <PremiseCardDeck
+            key={JSON.stringify([targetSlug, premiseSession.batch_no, premiseSession.cards_pack?.cards?.map(c => c.working_title)])}
             session={premiseSession}
             disabled={Boolean(busyLabel)}
-            onRefreshCards={(fb) => void handlePremiseStudio(true, fb)}
-            onConfirmAndWrite={(tier, note, count) => void handleConfirmPremise(tier, note, count)}
+            onRefreshCards={(fb, batch) => void handlePremiseStudio(true, fb, batch)}
+            onConfirmAndWrite={(tier, note, count, brief) => void handleConfirmPremise(tier, note, count, brief)}
           />
         )}
 
-        {session?.audit && session?.pending_question && (
+        {createMode === "spark" && !editingCast && session?.audit && session?.pending_question && sameInvite(launchCast, session.launchCast) && (
           <ChoiceCardList
             question={session.pending_question}
             disabled={Boolean(busyLabel)}

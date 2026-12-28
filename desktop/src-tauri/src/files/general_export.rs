@@ -185,6 +185,13 @@ pub fn export_general_standard_pack(
         fs::create_dir_all(&voices_out).map_err(|e| AppError::io(e.to_string()))?;
         fs::create_dir_all(&bgm_dir).map_err(|e| AppError::io(e.to_string()))?;
 
+        let credits = crate::drama::casting::read(&drama_dir)?;
+        let sheet = asset_dir.join("演员表.txt");
+        if !credits.is_empty() || (drama_dir.join("casting.json").is_file() && sheet.is_file()) {
+            let lines = credits.values().map(|b| format!("{} 饰 {}", b.stage_name, b.role_name)).collect::<Vec<_>>();
+            atomic_write_text(&sheet, &lines.join("\n"))?;
+            files_count += 1;
+        }
         let styled = normalize_styled_assets(read_json_opt(&drama_dir.join("styled_assets.json")), &bible, None);
         let mut voice_cast = normalize_voice_cast(read_json_opt(&drama_dir.join("voice_casting.json")), &bible, Some(&styled));
         hydrate_voice_cast_from_disk(&proj_dir, &mut voice_cast);

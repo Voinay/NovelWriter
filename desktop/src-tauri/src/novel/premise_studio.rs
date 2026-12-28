@@ -6,12 +6,13 @@
 //! 3. 选卡后自动静默执行 1 次 5 毒刺红队排雷，并将补丁合入 v3.1 `Story Bible` 直通开篇写作。
 
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use super::premise_intent::{json_str_vec, sample_fresh_seeds};
 use std::path::Path;
 use tauri::AppHandle;
 
 use crate::novel::detail::{get_project_detail, ProjectDetail};
 use crate::novel::llm::{emit_progress, LLMClient};
+use super::premise_intent as intent;
 use crate::novel::presets::{load_creation_profile, CreationProfile};
 use crate::novel::skills_store::build_active_skills_prompt_block;
 use crate::novel::storage::{
@@ -69,6 +70,16 @@ pub async fn check_reference_familiarity(workspace_root: &Path, ref_title: &str)
 /// Decision 二维诊断路由（完整度 × 俗套度 × 独创火花 → 四象限分流）。
 pub async fn route_premise_2d(client: &LLMClient, tag: &str, raw_input: &str) -> Value {
     let questions = json!({
+        "scope": {
+            "type":"choice",
+            "instructions":"判断创作者需要的故事范围。以明确意图为准，忽略选角履历和参考书篇幅。输入短不等于空泛，短句也可能有清晰主体。",
+            "criteria":{
+                "compact":"明确短篇、单次短片或限时讲完一个事件",
+                "serial":"明确长篇或分章连载",
+                "anchored":"已有具体主体、关系、行动或愿望，未定篇幅",
+                "open":"只有题材或口味，人物与事件未定"
+            }
+        },
         "completeness": {
             "type": "score",
             "instructions": "评估这份输入的【具象完整度】：是否已经写出鲜活主角处境、具体第1场戏画面、清晰规则案例与多章推进脉络？",
@@ -120,31 +131,13 @@ pub async fn route_premise_2d(client: &LLMClient, tag: &str, raw_input: &str) ->
         "Q1_VAGUE_GENERATE"
     };
     json!({
+        "scope": dec.pointer("/answers/scope/choice").and_then(Value::as_str).unwrap_or("anchored"),
         "degraded": degraded,
         "completeness": comp,
         "cliche_mass_market_prob": cliche,
         "distinctive_spark_score": spark,
         "quadrant": quadrant
     })
-}
-
-fn json_str_vec(val: Option<&Value>, key: &str) -> Vec<String> {
-    val.and_then(|v| v.get(key))
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
-        .unwrap_or_default()
-}
-
-fn sample_fresh_seeds(pool: &[String], excluded: &HashSet<String>, count: usize, offset: usize) -> Vec<String> {
-    let mut avail: Vec<String> = pool.iter().filter(|x| !excluded.contains(*x)).cloned().collect();
-    if avail.len() < count {
-        avail = pool.to_vec();
-    }
-    if avail.is_empty() {
-        return Vec::new();
-    }
-    let start = (offset.saturating_mul(3)) % avail.len();
-    (0..count.min(avail.len())).map(|i| avail[(start + i) % avail.len()].clone()).collect()
 }
 
 /// 设定工坊主入口：二维分流 + 生成防坍塌 3 档设定卡（支持换一批自动继承上次输入与可选调整意见）。
@@ -158,8 +151,11 @@ pub async fn diagnose_premise_cards(
     flavor_ids: Vec<String>,
     ref_title: String,
     refresh_cards: bool,
-    refresh_feedback: String,
+    refresh_feedback: Option<String>,
+    batch_note: Option<String>,
+    mut launch: Option<crate::drama::actor_launch::Invitation>,
 ) -> AppResult<ProjectDetail> {
+    let brief = crate::drama::actor_launch::prepare(workspace_root, slug, &mut launch)?;
     let proj_dir = init_project_dir(workspace_root, slug)?;
     if !list_chapter_numbers(&proj_dir).is_empty() {
         return Err(AppError::exists("该项目已有正文，已锁死设定重开；请点击左侧「新书」创建新项目。"));
@@ -176,7 +172,8 @@ pub async fn diagnose_premise_cards(
             .to_string()
     };
     let eff_flavors = if !flavor_ids.is_empty() { flavor_ids } else { json_str_vec(prev.as_ref(), "flavor_ids") };
-    let fb = refresh_feedback.trim().to_string();
+    let fb = intent::retained(prev.as_ref(), refresh_feedback.as_deref());
+    let batch = batch_note.as_deref().unwrap_or("").trim();
     if base_idea.is_empty() && eff_flavors.is_empty() && fb.is_empty() {
         return Err(AppError::invalid("请至少输入一句话灵感，或点选 1～2 个爽感口味标签"));
     }
@@ -209,17 +206,17 @@ pub async fn diagnose_premise_cards(
         prev.as_ref().and_then(|p| p.get("reference_check")).filter(|v| !v.is_null()).cloned()
     };
 
-    atomic_write_text(&proj_dir.join("raw_input.txt"), &format!("{effective_input}\n"))?;
+    let request = intent::with_notes(&effective_input, &fb, batch);
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
 
     emit_progress(app, slug, "premise", "正在分析设定完整度与原创度...", 30);
-    let route = route_premise_2d(&client, slug, &effective_input).await;
+    let route = route_premise_2d(&client, slug, &format!("{request}{brief}")).await;
     let quadrant = route.get("quadrant").and_then(Value::as_str).unwrap_or("Q1_VAGUE_GENERATE");
 
-    if quadrant == "Q4_PRESERVE_ORIGINAL" && !refresh_cards {
+    if quadrant == "Q4_PRESERVE_ORIGINAL" && !refresh_cards && intent::scope(&route, &profile) != "compact" {
         let session = json!({
-            "status": "PRESERVE_READY",
-            "original_raw_idea": base_idea,
+            "status": "PRESERVE_READY", "creative_brief": fb, "last_refresh_feedback": fb,
+            "launchCast": launch, "original_raw_idea": base_idea,
             "raw_input": effective_input,
             "flavor_ids": eff_flavors,
             "reference_check": ref_check,
@@ -229,54 +226,48 @@ pub async fn diagnose_premise_cards(
             "used_jobs": used_jobs,
             "used_rule_teeth": used_teeth
         });
+        atomic_write_text(&proj_dir.join("raw_input.txt"), &format!("{effective_input}\n"))?;
         atomic_write_json(&proj_dir.join("premise_session.json"), &session)?;
         emit_progress(app, slug, "idle", "检测到高原创成熟原稿，已锁定 100% 原味保护直通！", 100);
         return get_project_detail(workspace_root, slug);
     }
 
     emit_progress(app, slug, "premise", "正在注入全新灵感种子生成 3 套候选故事方案...", 60);
-    let (domain_key, bank) = resolve_seed_domain_data(Some(workspace_root), &profile.genre_id, &effective_input);
-    let jobs_pool = json_str_vec(Some(&bank), "jobs");
-    let teeth_pool = json_str_vec(Some(&bank), "rule_teeth");
-    let jobs = sample_fresh_seeds(&jobs_pool, &used_jobs.iter().cloned().collect(), 4, batch_no);
-    let teeth = sample_fresh_seeds(&teeth_pool, &used_teeth.iter().cloned().collect(), 4, batch_no);
-    let tone_contract = build_tone_and_payoff_contract(&eff_flavors, &effective_input);
-    let skills_block = build_active_skills_prompt_block(workspace_root, &proj_dir, &["premise"], &[]);
-
-    let q_hint = match quadrant {
-        "Q2_CLICHE_MUTATE" => "用户给的是传统大基数套路，绝不贬低其爽感母核！卡A做原味防踩坑精修；卡B做【80%保核+20%黄金异化】；卡C做【底层世界观颠覆】。",
-        "Q3_SHARP_SPARK_EXPAND" => "用户给了一句很亮眼的核心脑洞，3张卡全部锁死该脑洞，只在切入风味（轻喜/悬疑/暗黑规则）上拉开差异。",
-        _ => "用户给的是极泛方向/爽感配方，请用完全不同的机制造出 3 个梯度鲜明的爆款候选！",
-    };
-    let sys = format!(
-        "你是白金总编兼剧集策划「高概念设定工坊总监」。当前象限：{quadrant}。\n{q_hint}\n{tone_contract}{skills_block}\n\
-每张卡必须咬死四齿轮模型（贴合用户设定身份的接地气日常细节+带牙齿死角的规则+不断粮单元引擎+前3章禁说破的冰山底牌），且 `opening_150_scene_slice` **必须直接发生在第 1 章主冲突现场**（严禁拍 MV 式校外/无关过场）。\n\
-种子本土化铁律：参考种子职业={:?}/{:?} 与规则牙齿={:?}/{:?}，**若种子与用户明确指定的身份/场景冲突（如大学生/校园），必须自然改造成贴合该身份的日常兼职/校内场景，严禁硬焊违和职业**；禁碰黑名单：{}。\n\
-严格输出单个 JSON Object：{{\"detected_emotional_core\": str, \"friendly_opening_note\": str, \"cards\": [{{\"tier\": \"A_STEADY\"|\"B_GOLDEN_MUTATION\"|\"C_BREAKTHROUGH\", \"tier_label\": str, \"recommended\": bool, \"working_title\": str, \"engine_dna\": \"COMEDY_MISUNDERSTANDING_GROWTH\"|\"SLICE_COMEDY_RULE\"|\"SPECTACLE_ACTION\"|\"MYSTERY_RULE_HORROR\"|\"EMOTION_COUNTERATTACK\", \"one_line_irony\": str, \"protagonist_job_and_plight\": str, \"rule_teeth_and_loophole\": str, \"iceberg_secret_do_not_dump_early\": str, \"opening_150_scene_slice\": str, \"future_3_distinct_cases\": [str, str, str]}}]}}",
-        jobs.get(0..2).unwrap_or(&jobs),
-        jobs.get(2..4).unwrap_or(&jobs),
-        teeth.get(0..2).unwrap_or(&teeth),
-        teeth.get(2..4).unwrap_or(&teeth),
-        bank["cliche_blacklist"]
-    );
+    let scope = intent::scope(&route, &profile);
+    let mut extras = build_active_skills_prompt_block(workspace_root, &proj_dir, &["premise"], &[]);
+    if scope == "serial" {
+        extras.push_str(&build_tone_and_payoff_contract(&eff_flavors, &request));
+    }
+    let mut domain_key = String::new();
+    if intent::allow_seeds(scope, !matches!(profile.genre_id.as_str(), "" | "auto")) {
+        let (key, bank) = resolve_seed_domain_data(Some(workspace_root), &profile.genre_id, &request);
+        domain_key = key;
+        let jobs = sample_fresh_seeds(&json_str_vec(Some(&bank), "jobs"), &used_jobs.iter().cloned().collect(), 4, batch_no);
+        let teeth = sample_fresh_seeds(&json_str_vec(Some(&bank), "rule_teeth"), &used_teeth.iter().cloned().collect(), 4, batch_no);
+        if bank.is_object() {
+            extras.push_str(&format!("\n仅在题材相符且未指定时可借鉴职业 {jobs:?}、规则 {teeth:?}，不合适直接舍弃。避免俗套 {}。", bank["cliche_blacklist"]));
+        }
+        for j in jobs { if !used_jobs.contains(&j) { used_jobs.push(j); } }
+        for t in teeth { if !used_teeth.contains(&t) { used_teeth.push(t); } }
+    }
+    let compact = scope == "compact";
+    let sys = intent::card_prompt(&intent::guidance(scope, quadrant, &profile), &extras, compact);
     let prev_titles: Vec<String> = prev.as_ref().and_then(|p| p.pointer("/cards_pack/cards")).and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(|c| {
             let t = c.get("working_title").and_then(Value::as_str)?;
             Some(format!("《{t}》（{}）", c.get("one_line_irony").and_then(Value::as_str).unwrap_or("")))
         }).collect()).unwrap_or_default();
     let prev_note = if prev_titles.is_empty() { String::new() } else { format!("\n\n【上一批已看过但想换掉的方案（严禁重复相同套路/职业/书名）】：\n{}", prev_titles.join("\n")) };
-    let fb_note = if fb.is_empty() { String::new() } else { format!("\n\n【创作者本轮换一批的明确调整意见（务必重点响应）】：\n{fb}") };
-    let user = format!("【用户原始输入】：\n{effective_input}{prev_note}{fb_note}\n\n请生成 3 张全新且梯度分明的高概念设定卡 JSON Object：");
-    let cards_pack = match client.call_json("reasoning", &format!("premise_cards_b{batch_no}"), &sys, &user, Some(5500)).await {
-        Ok(v) if v.get("cards").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) => v,
-        _ => client.call_json("prose", &format!("premise_cards_fix_b{batch_no}"), &sys, &user, Some(5500)).await?,
+    let user = format!("【用户原始输入】\n{request}{brief}{prev_note}\n只变化作者未指定的部分，输出三套方案。");
+    let cards_pack = match client.call_json("reasoning", &format!("premise_cards_b{batch_no}"), &sys, &user, Some(5500)).await.and_then(|v|intent::accept(v, compact)) {
+        Ok(v) => v,
+        Err(_) => intent::accept(client.call_json("prose", &format!("premise_cards_fix_b{batch_no}"), &sys, &user, Some(5500)).await?, compact)?,
     };
-    for j in jobs { if !used_jobs.contains(&j) { used_jobs.push(j); } }
-    for t in teeth { if !used_teeth.contains(&t) { used_teeth.push(t); } }
+    atomic_write_text(&proj_dir.join("raw_input.txt"), &format!("{effective_input}\n"))?;
     let session = json!({
-        "status": "CARDS_READY", "original_raw_idea": base_idea, "raw_input": effective_input,
+        "status": "CARDS_READY", "launchCast": launch, "original_raw_idea": base_idea, "raw_input": effective_input,
         "domain": domain_key, "flavor_ids": eff_flavors, "reference_check": ref_check,
-        "route": route, "batch_no": batch_no, "last_refresh_feedback": fb,
+        "route": route, "batch_no": batch_no, "creative_brief": fb, "last_refresh_feedback": fb,
         "cards_pack": cards_pack, "used_jobs": used_jobs, "used_rule_teeth": used_teeth
     });
     atomic_write_json(&proj_dir.join("premise_session.json"), &session)?;
@@ -291,6 +282,7 @@ pub async fn confirm_premise_and_write(
     slug: &str,
     selected_tier: &str,
     mix_note: &str,
+    creative_brief: Option<&str>,
     num_chapters: u32,
 ) -> AppResult<ProjectDetail> {
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
@@ -298,22 +290,24 @@ pub async fn confirm_premise_and_write(
         .ok_or_else(|| AppError::not_found("尚未运行 2×2 设定工坊，请先生成设定卡"))?;
     let bible_existing = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
     let profile = load_creation_profile(&proj_dir, &bible_existing);
-    let raw_input = session.get("raw_input").and_then(Value::as_str).unwrap_or("").to_string();
+    let mut launch = crate::drama::actor_launch::restore(&session)?;
+    let brief = crate::drama::actor_launch::prepare(workspace_root, slug, &mut launch)?;
+    if !list_chapter_numbers(&proj_dir).is_empty() {
+        return Err(AppError::exists("已有章节，无法重新拍板"));
+    }
+    let fb = intent::retained(Some(&session), creative_brief);
+    let source = session["raw_input"].as_str().unwrap_or("");
+    let original = session["original_raw_idea"].as_str().unwrap_or(source);
+    let writing_note = intent::writing_note(original, &fb);
     let tier_u = selected_tier.trim().to_uppercase();
-    let picked = if tier_u != "ORIGINAL" {
-        session.pointer("/cards_pack/cards").and_then(Value::as_array).and_then(|arr| {
-            arr.iter()
-                .find(|c| c.get("tier").and_then(Value::as_str).unwrap_or("").to_uppercase().starts_with(&tier_u[..1.min(tier_u.len())]))
-                .or_else(|| arr.get(1).or_else(|| arr.first()))
-                .cloned()
-        })
-    } else {
-        None
-    };
+    let picked = intent::pick(&session, &tier_u)?;
+    let id = picked.as_ref().and_then(|c| c["tier"].as_str()).unwrap_or(&tier_u);
+    let raw_input = intent::approval(&session, id, &fb, mix_note);
 
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
     let eff_flavors = json_str_vec(Some(&session), "flavor_ids");
-    let tone_contract = build_tone_and_payoff_contract(&eff_flavors, &raw_input);
+    let serial = intent::scope(&session["route"], &profile) == "serial";
+    let tone_contract = if serial {build_tone_and_payoff_contract(&eff_flavors, &raw_input)} else {String::new()};
     let mut combined = raw_input.clone();
     let mut engine_dna = String::new();
 
@@ -321,25 +315,24 @@ pub async fn confirm_premise_and_write(
         engine_dna = card.get("engine_dna").and_then(Value::as_str).unwrap_or("").to_string();
         emit_progress(app, slug, "redteam", "正在后台静默运行「红队 5 毒刺逻辑排雷」...", 12);
         let rt_sys = format!(
-            "你是「故事逻辑红队审计官」。请在不破坏核心爽感与用户口味的前提下，找出 5 个逻辑漏洞并修补成带感戏剧补丁：\n{tone_contract}\n\
-严格输出单个 JSON Object：{{\"logic_patches\": [{{\"attack_type\": str, \"sharp_question\": str, \"dramatic_patch\": str}}], \"mandatory_chekhov_setups\": [str, str, str], \"world_gray_market_hook\": str, \"information_withhold_lock\": [str, str]}}"
+            "你是故事逻辑审计编辑。{} 检查本次拍板是否换错主角、违反明确要求或丢失关键行动、动机及回应。提出最多五处必要修补，不得平添新角色、交易规则或续集。无关字段留空。\n{tone_contract}\n返回 JSON {{\"logic_patches\":[{{\"sharp_question\":str,\"dramatic_patch\":str}}],\"mandatory_chekhov_setups\":[str],\"world_gray_market_hook\":str,\"information_withhold_lock\":[str]}}", intent::PRIORITY
         );
-        let rt_user = format!("【原始输入】：{raw_input}\n\n【选定设定卡】：\n{}", serde_json::to_string_pretty(&card).unwrap_or_default());
+        let rt_user = format!("【原始输入】：{raw_input}{brief}\n\n【选定设定卡】：\n{}", serde_json::to_string_pretty(&card).unwrap_or_default());
         let redteam = client.call_json("reasoning", "premise_redteam", &rt_sys, &rt_user, Some(2800)).await.unwrap_or_else(|_| json!({}));
-        session["selected_tier"] = json!(tier_u);
-        session["selected_card"] = card.clone();
-        session["redteam"] = redteam.clone();
-        session["status"] = json!("CONFIRMED");
-        atomic_write_json(&proj_dir.join("premise_session.json"), &session)?;
-        combined = format!(
-            "【用户原始创意】：\n{raw_input}\n\n【拍板高概念设定卡】：\n{}\n{}\n【红队 5 毒刺逻辑排雷补丁】：\n{}",
-            serde_json::to_string_pretty(&card).unwrap_or_default(),
-            if mix_note.trim().is_empty() { String::new() } else { format!("\n【创作者混搭/补充要求】：{}\n", mix_note.trim()) },
-            serde_json::to_string_pretty(&redteam).unwrap_or_default()
-        );
-    } else if !mix_note.trim().is_empty() {
-        combined.push_str(&format!("\n\n【创作者补充要求】：{}", mix_note.trim()));
+        combined = format!("【作者要求】\n{raw_input}\n【拍板方案】\n{card}\n【仅采纳符合作者要求的排雷建议】\n{redteam}");
+        session["selected_card"] = card;
+        session["redteam"] = redteam;
+    } else {
+        session["selected_card"] = Value::Null;
+        session["redteam"] = Value::Null;
     }
+    session["status"] = json!("CONFIRMED");
+    session["creative_brief"] = json!(fb);
+    session["last_refresh_feedback"] = json!(fb);
+    session["selected_tier"] = json!(tier_u);
+    session["mix_note"] = json!(mix_note.trim());
+    session["writing_note"] = json!(writing_note);
+    atomic_write_json(&proj_dir.join("premise_session.json"), &session)?;
 
-    express_create_with_engine(app, workspace_root, slug, &combined, num_chapters, profile, &engine_dna, true, &eff_flavors).await
+    express_create_with_engine(app, workspace_root, slug, &combined, num_chapters, profile, &engine_dna, true, &eff_flavors, launch).await
 }

@@ -20,11 +20,17 @@ pub struct ProtocolReply {
     pub streamed: bool,
 }
 
-/// 流式进度实时计数器（供后台心跳每 2s 推送给界面）。
+/// 显式长度耗尽是供应商终止信号，与暂时网络故障分开处理。
+pub(super) fn exhausted(reason: Option<&str>) -> bool {
+    matches!(reason, Some("length" | "max_tokens" | "MAX_TOKENS" | "max_output_tokens"))
+}
+
+/// 流式进度实时计数器（供后台心跳每 2s 推送给界面，并记录是否已收到任何响应字节）。
 #[derive(Debug, Default)]
 pub struct StreamCounters {
     pub reasoning_chars: AtomicUsize,
     pub content_chars: AtomicUsize,
+    pub received_bytes: AtomicUsize,
 }
 
 fn compact_preview(raw: &str, max_chars: usize) -> String {
@@ -100,30 +106,32 @@ pub async fn read_openai_chat_stream(
     counters: Option<&Arc<StreamCounters>>,
 ) -> Result<ProtocolReply, String> {
     let is_sse = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
-    let (mut raw_bytes, mut line_buf, mut content) = (Vec::new(), String::new(), String::new());
+    let (mut raw_bytes, mut offset, mut content) = (Vec::new(), 0, String::new());
     let (mut finish_reason, mut stream_err) = (None, None);
     let (mut reasoning_chars, mut content_chars, mut saw_sse) = (0usize, 0usize, is_sse);
 
     while let Some(chunk) = resp.chunk().await.map_err(|e| format!("流式读取中断 ({model} · 已收 {content_chars} 字): {e}"))? {
+        if let Some(c) = counters { c.received_bytes.fetch_add(chunk.len(), Ordering::Relaxed); }
         raw_bytes.extend_from_slice(&chunk);
-        line_buf.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(nl) = line_buf.find('\n') {
-            let line = line_buf[..nl].to_string();
-            line_buf.drain(..=nl);
+        // 在完整事件行上解码，避免网络分块截开中文字符。
+        while let Some(nl) = raw_bytes[offset..].iter().position(|&b| b == b'\n') {
+            let line = String::from_utf8_lossy(&raw_bytes[offset..offset + nl]);
+            offset += nl + 1;
             if consume_chat_sse_line(&line, &mut content, &mut finish_reason, &mut stream_err, &mut reasoning_chars, &mut content_chars, counters) {
                 saw_sse = true;
             }
         }
     }
+    let line_buf = String::from_utf8_lossy(&raw_bytes[offset..]);
     if !line_buf.trim().is_empty() && consume_chat_sse_line(&line_buf, &mut content, &mut finish_reason, &mut stream_err, &mut reasoning_chars, &mut content_chars, counters) {
         saw_sse = true;
     }
     if let Some(err) = stream_err {
         return Err(format!("{model} 流式报错: {err}"));
     }
-    if saw_sse && !content.trim().is_empty() {
+    if saw_sse && (!content.trim().is_empty() || exhausted(finish_reason.as_deref())) {
         let stripped = strip_thinking(&content);
-        return if stripped.is_empty() {
+        return if stripped.is_empty() && !exhausted(finish_reason.as_deref()) {
             Err(format!("{model} 流式返回内容为空（仅含思考内容 {reasoning_chars} 字）"))
         } else {
             Ok(ProtocolReply { text: stripped, finish_reason, reasoning_chars, streamed: true })
@@ -139,7 +147,7 @@ pub async fn read_openai_chat_stream(
     }
     let fr = data.pointer("/choices/0/finish_reason").and_then(Value::as_str).map(String::from);
     let stripped = strip_thinking(data.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or(""));
-    if stripped.is_empty() { Err(format!("{model} 返回内容为空")) } else { Ok(ProtocolReply { text: stripped, finish_reason: fr, reasoning_chars, streamed: false }) }
+    if stripped.is_empty() && !exhausted(fr.as_deref()) { Err(format!("{model} 返回内容为空")) } else { Ok(ProtocolReply { text: stripped, finish_reason: fr, reasoning_chars, streamed: false }) }
 }
 
 fn consume_responses_sse_line(
@@ -205,30 +213,32 @@ pub async fn read_openai_responses_stream(
     counters: Option<&Arc<StreamCounters>>,
 ) -> Result<ProtocolReply, String> {
     let is_sse = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
-    let (mut raw_bytes, mut line_buf, mut content) = (Vec::new(), String::new(), String::new());
+    let (mut raw_bytes, mut offset, mut content) = (Vec::new(), 0, String::new());
     let (mut finish_reason, mut stream_err) = (None, None);
     let (mut reasoning_chars, mut content_chars, mut saw_sse) = (0usize, 0usize, is_sse);
 
     while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Responses 流式中断 ({model} · 已收 {content_chars} 字): {e}"))? {
+        if let Some(c) = counters { c.received_bytes.fetch_add(chunk.len(), Ordering::Relaxed); }
         raw_bytes.extend_from_slice(&chunk);
-        line_buf.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(nl) = line_buf.find('\n') {
-            let line = line_buf[..nl].to_string();
-            line_buf.drain(..=nl);
+        // 在完整事件行上解码，避免网络分块截开中文字符。
+        while let Some(nl) = raw_bytes[offset..].iter().position(|&b| b == b'\n') {
+            let line = String::from_utf8_lossy(&raw_bytes[offset..offset + nl]);
+            offset += nl + 1;
             if consume_responses_sse_line(&line, &mut content, &mut finish_reason, &mut stream_err, &mut reasoning_chars, &mut content_chars, counters) {
                 saw_sse = true;
             }
         }
     }
+    let line_buf = String::from_utf8_lossy(&raw_bytes[offset..]);
     if !line_buf.trim().is_empty() && consume_responses_sse_line(&line_buf, &mut content, &mut finish_reason, &mut stream_err, &mut reasoning_chars, &mut content_chars, counters) {
         saw_sse = true;
     }
     if let Some(err) = stream_err {
         return Err(format!("{model} Responses 流式报错: {err}"));
     }
-    if saw_sse && !content.trim().is_empty() {
+    if saw_sse && (!content.trim().is_empty() || exhausted(finish_reason.as_deref())) {
         let stripped = strip_thinking(&content);
-        return if stripped.is_empty() {
+        return if stripped.is_empty() && !exhausted(finish_reason.as_deref()) {
             Err(format!("{model} Responses 流式返回为空"))
         } else {
             Ok(ProtocolReply { text: stripped, finish_reason, reasoning_chars, streamed: true })
@@ -243,10 +253,11 @@ pub async fn read_openai_responses_stream(
         return Err(format!("{model} Responses 网关报错: {}", compact_preview(err_msg, 200)));
     }
     let stripped = strip_thinking(&extract_responses_output_text(&data));
-    if stripped.is_empty() {
+    let finish_reason = data.pointer("/incomplete_details/reason").and_then(Value::as_str).map(String::from);
+    if stripped.is_empty() && !exhausted(finish_reason.as_deref()) {
         Err(format!("{model} Responses 返回内容为空（{} 字节）", raw_bytes.len()))
     } else {
-        Ok(ProtocolReply { text: stripped, finish_reason: None, reasoning_chars, streamed: false })
+        Ok(ProtocolReply { text: stripped, finish_reason, reasoning_chars, streamed: false })
     }
 }
 
@@ -296,5 +307,32 @@ mod tests {
             &mut content, &mut fr, &mut err2, &mut rc, &mut cc, None,
         );
         assert_eq!(err2.as_deref(), Some("invalid stream param"));
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn empty_length_stream_preserves_finish_reason_for_telemetry() {
+    let input = r#"data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"length"}]}
+
+data: [DONE]
+
+"#;
+    let response = reqwest::Response::from(tauri::http::Response::new(input.as_bytes().to_vec()));
+    let reply = read_openai_chat_stream(response,"local",None).await.unwrap();
+    assert_eq!(reply.finish_reason.as_deref(),Some("length"));
+    assert!(reply.text.is_empty() && reply.streamed);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn reasoning_only_budget_is_not_a_json_error() {
+    for body in [
+        r#"data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#,
+        r#"{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}"#,
+    ] {
+        let response = reqwest::Response::from(tauri::http::Response::new(body.as_bytes().to_vec()));
+        let reply = read_openai_responses_stream(response,"local",None).await.unwrap();
+        assert!(reply.text.is_empty() && exhausted(reply.finish_reason.as_deref()));
     }
 }

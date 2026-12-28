@@ -21,12 +21,13 @@ pub async fn audit_bible_blueprint_flash(
     curve_rule: &str,
     count: u32,
 ) -> Value {
-    let sys = "你是顶级连载总编兼「大纲逻辑审计员」。请快速核查这份故事圣经，只挑出真正会导致穿帮、速通平淡或劝退读者的**高危蓝图缺陷**：\n\
-1. 物理/空间因果悖论与觉醒倒置（如提前在未知座位划框套住未来落点、门内够门外锁、获得能力前先触发副作用、违约未验收却把整笔钱算作已到账）；\n\
-2. 任意章安排 ≥ 3 个零散地点，或硬焊违和职业/无关题材器物，或非系统文硬塞伪系统面板；\n\
-3. 跨章重复同一句核心台词/笑话/反杀模板/配角口癖，或人物背景/岗位名词前后打架；\n\
-4. 违背本题材开篇曲线（如要求初阶1级笨拙觉醒却在第1章一节课速通掌握并熟练反杀、或写丢了有趣升级办法、或第3章全靠异能代劳无主角自身抉择）；\n\
-5. 规则演示过多像教程，或章末一口气堆砌 ≥ 3 个互不相关的新悬念，或遗书倒底牌。\n\n\
+    let sys = "你是顶级连载总编兼「读者体验与逻辑审计员」。请快速核查这份故事圣经，挑出真正会劝退读者、无聊枯燥或导致硬穿帮的**高危蓝图缺陷**：\n\
+1. **枯燥说明书 / 陌生词门槛过高**：把轻奇幻/悬疑写成了工业检修教程或堆砌大量行业黑话，或为所谓物理严谨阉割了应有的奇观爽感；\n\
+2. **人物空降无前史 / 无代入感**：第 1 章完全不交代主角从哪来、干过什么、和搭档怎么凑一块的（也没有冷开场后的轻倒叙/自然补叙落地），或强行拆散核心双主角只用对讲机传话；\n\
+3. **全员好人修机器 / 室内公文查档水章**：通篇平铺直叙修设备，或在「AI 视觉奇观导向」下竟安排整章坐在资料室/茶摊/办公室里翻纸片、核复印费、聊签字权限而**毫无大场面奇观、动作追逐、抢夺打斗或特效爆发**，或缺乏“原以为 A → 结果居然是 B”的认知反转；\n\
+4. **硬穿帮与逻辑自相矛盾**：严重时间线/物理空间悖论、人名或身份前后打架、跨章复读同一句核心台词/笑料；\n\
+5. **作者意图**：有 creative_intent 时校验明确约定的行动主体、关系、动机、时间与禁令，动作与结果之间要有原因。以更新的拍板、重写为准，既定短篇和有限角色免除冲突的长篇套路，避免因第一人称或回忆误判。\n\
+6. **伏笔失衡**：开坑不管填，或单章结尾乱堆 ≥ 3 个互不相关的杂乱悬念。\n\n\
 严格输出单个 JSON Object：\n\
 {\"has_high_issues\": bool, \"issues\": [{\"severity\": \"high\"|\"low\", \"chapter_nums\": [int], \"category\": str, \"detail\": str, \"fix_direction\": str}]}";
 
@@ -81,25 +82,30 @@ pub async fn audit_and_repair_bible_blueprint(
     }
 
     let repair_sys = format!(
-        "你是顶级连载总编（蓝图自愈专家）。请针对下列高危缺陷对故事圣经做精准局部修复：\n\
-1. 必须完整保留全部 {count} 章 `chapters_plan`（绝不可截断少章！），补齐 3~5 条简短 `rule_assertions`；\n\
-2. 彻底理顺物理空间、合同算术与第 1 章觉醒因果，每章 `scene_locations` ≤ 2 个，章末悬念 ≤ 2 个；\n\
-3. 消除跨章重复台词/笑料，严格服从开篇成长曲线；\n\
+        "你是顶级连载总编（蓝图自愈专家）。请针对下列高危缺陷对故事圣经做精准修复：\n\
+1. 必须完整保留全部 {count} 章 `chapters_plan`（绝不可截断少章！）；\n\
+2. 彻底消灭枯燥检修手册感与陌生术语堆砌，补齐第 1 章主角来历/搭档化学反应与低门槛常识落地，补足活人阻力与“原以为A→结果是B”的认知反转；\n\
+3. 修复任何硬穿帮与跨章复读，同时保留奇观与异能高光的畅快体验；\n\
 4. 保留原有全部必需字段，只输出修复后的完整单个 JSON Object。"
     );
 
+    let approved = if bible["creative_intent"].is_string() {
+        format!("【原始要求及拍板优先于默认套路】\n{}\n", raw_setting.chars().take(2400).collect::<String>())
+    } else { String::new() };
     let repair_user = format!(
-        "【开篇曲线要求】：\n{curve_rule}\n\n{tone_contract}\n\n【必须彻底修复的高危缺陷】：\n{}\n\n【待修复故事圣经 JSON】：\n{}",
+        "{approved}【开篇曲线要求】：\n{curve_rule}\n\n{tone_contract}\n\n【必须彻底修复的高危缺陷】：\n{}\n\n【待修复故事圣经 JSON】：\n{}",
         serde_json::to_string_pretty(&audit["high_issues"]).unwrap_or_default(),
         serde_json::to_string_pretty(&bible).unwrap_or_default()
     );
 
+    let repair_max_tok = (5200 + count * 1200).clamp(8000, 18000);
     if let Ok(mut repaired) = client
-        .call_json("prose", "v31_blueprint_repair", &repair_sys, &repair_user, Some(8000))
+        .call_json("prose", "v31_blueprint_repair", &repair_sys, &repair_user, Some(repair_max_tok))
         .await
     {
         if bible_schema_valid_v31(&repaired, count as usize) {
             normalize_bible_v31(&mut repaired, engine_dna, count);
+            if let Some(note) = bible["creative_intent"].as_str() { repaired["creative_intent"] = json!(note); }
             let mut re_audit = audit_bible_blueprint_flash(
                 client,
                 "v31_blueprint_reaudit",

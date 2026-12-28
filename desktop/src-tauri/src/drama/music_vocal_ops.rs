@@ -50,11 +50,15 @@ pub async fn regenerate_vocal_song(
 
     let note_block = if user_note.trim().is_empty() { String::new() } else { format!("\n用户指定改词/编曲要求：{}", user_note.trim()) };
     let sys = format!(
-        "你是顶级影视主题曲作词人与编曲总监（目标创作语种 `{}`）。请为指定角色重新创作一首极富感染力、画面感强的角色主题曲。\n\
-【严格格式铁律（适配 ACE-Step 1.5 与 Suno）】：\n\
-1. `lyrics` 严禁出现中文圆括号演奏提示（如 `（吉他渐强）`、`（口簧琴渐弱）` 会被模型直接唱出来！）；\n\
-2. 所有段落与乐器动态变化必须使用**独立成行的英文方括号标签**，例如：`[Intro - gentle acoustic guitar]`、`[Verse]`、`[Build-up - electric guitar swell]`、`[Chorus]`、`[Bridge - whispered]`、`[Instrumental - guzheng solo]`、`[Outro - soft fade out]`；\n\
-3. 每行歌词 6～12 字，押韵自然好唱；严禁提及任何商业歌手或已有影视原声名字。\n\
+        "你是顶级华语/院线影视主题曲作词人与音乐制作人（歌词语种 `{}`）。请为指定角色重新创作一首真正好听、有高级审美与画面感的角色主题曲。\n\
+【风格提示词 `style` 铁律】：\n\
+1. `style` **必须用 30~55 词精炼地道英文音乐制作语言**（流派、情绪氛围、核心乐器编配、人声声线质感、唱法层次、BPM 与调式）；\n\
+2. **严禁**在 `style` 里写小节数论文（如“共54小节、前奏4主歌8”）、`-16dB` 混音闪避参数或小说剧情复述！\n\
+【中文歌词 `lyrics` 精品作词铁律（彻底消灭打油诗与剧情流水账）】：\n\
+1. **严禁把剧情事件写成汇报/打油诗/七言顺口溜**（切忌每行都是工整 7 字句、切忌直白罗列道具与剧情进度！）；\n\
+2. **必须长短句错落、留有演唱呼吸气口**（如 4~11 字自然交错，像真正可发行的流行/国漫精品 OST）；\n\
+3. 用**具体意象、温度与内心执念/羁绊**传达情绪，**副歌必须有朗朗上口、过耳不忘的情感金句钩子**；\n\
+4. 所有段落与乐器动态变化必须使用**独立成行的英文方括号标签**（如 `[Intro - felt piano]`、`[Verse 1 - intimate close vocal]`、`[Pre-Chorus]`、`[Chorus - soaring chest voice]`、`[Bridge]`、`[Outro]`），严禁中文圆括号演奏提示；严禁提及任何商业歌手或原声名。\n\
 严格输出单个 JSON Object：{{\"title\": str, \"style\": str, \"lyrics\": str}}{note_block}",
         profile.content_language
     );

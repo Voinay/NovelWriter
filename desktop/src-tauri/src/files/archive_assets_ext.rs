@@ -34,11 +34,10 @@ pub fn find_matching_voice<'a>(
 
 /// 提取角色音色描述（保留原始 `voice_design_prompt` 精准文本，仅在有非普通话方言或静音锁时补充标注）。
 pub fn build_voice_notes(matched_v: Option<&Value>, sanitize: fn(&str) -> String) -> String {
-    let base = matched_v
-        .and_then(|v| v.get("voice_design_prompt").or_else(|| v.get("voice_notes")))
-        .and_then(Value::as_str)
-        .map(sanitize)
-        .filter(|s| !s.is_empty())
+    let base = matched_v.into_iter()
+        .flat_map(|v| [v.get("voice_design_prompt"), v.get("voice_notes")])
+        .flatten().filter_map(Value::as_str).map(sanitize)
+        .find(|s| !s.is_empty())
         .unwrap_or_else(|| "吐字清晰贴合角色性格".into());
     let Some(v) = matched_v else { return base };
     let mut parts = vec![base.clone()];
@@ -210,29 +209,61 @@ pub fn append_extra_voice_cards(
             "voiceNotes": v_notes, "relationships": [], "referenceImages": [],
             "voiceClips": [], "refmods": [], "actions": []
         });
-        let reference = if include_voice_media { v.get("local_reference_audio") } else { None };
-        if let (Some(reference), Some((ext, source))) = (reference, read_bound_voice(proj_dir, reference)?) {
-            let mid = format!("media-voice-{cid}");
-            let rel_media_path = format!("media/{mid}.{ext}");
-            let clip_id = format!("clip-{cid}-ref");
-            let transcript = extract_voice_transcript(Some(v), sanitize);
-            let mut clip = json!({
-                "id": clip_id, "kind": "timbre", "label": format!("{cname}·参考声纹"),
-                "audioUrl": format!("aicasset-media:{mid}"), "transcript": transcript,
-                "createdAt": ts, "updatedAt": ts
-            });
-            if let Some(d) = reference.get("duration_sec").and_then(Value::as_f64).filter(|d| *d > 0.0) {
-                clip["durationSec"] = json!(d);
-            }
-            card["voiceClips"] = json!([clip]);
-            card["primaryVoiceClipId"] = json!(clip_id);
-            media_blobs.push(PackedMediaBlob {
-                media_id: mid, rel_media_path: rel_media_path.clone(),
-                archive_rel: format!("assets/{rel_media_path}"),
-                source,
-            });
+        if include_voice_media {
+            bind_voice_clips(proj_dir, v, &mut card, media_blobs, ts, sanitize)?;
         }
         chars_out.push(card);
+    }
+    Ok(())
+}
+
+/// 桌面定妆声纹优先。兼容 CLI 已生成的试听，限本项目 drama/voices 内的音频。
+pub(super) fn bind_voice_clips(
+    root: &Path, voice: &Value, card: &mut Value, blobs: &mut Vec<PackedMediaBlob>,
+    ts: u64, sanitize: fn(&str) -> String,
+) -> AppResult<()> {
+    let cid = card["id"].as_str().unwrap_or_default();
+    let mut clips = Vec::new();
+    let bound = voice.get("local_reference_audio").map(|v| (v, true));
+    let samples = voice.pointer("/voice_samples/primary_timbre").into_iter()
+        .chain(voice.pointer("/voice_samples/emotion_clips").and_then(Value::as_array).into_iter().flatten());
+    for (clip, reference) in bound.into_iter().chain(samples.map(|v| (v, false))) {
+        let (id, kind, mid, label, transcript, path) = if reference {
+            let label = clip["file_name"].as_str().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("");
+            let label = if label.trim().is_empty() { "参考声纹" } else { label };
+            (format!("clip-{cid}-ref"), "timbre", format!("media-voice-{cid}"), label,
+             extract_voice_transcript(Some(voice), sanitize), clip.clone())
+        } else {
+            let Some(file) = clip["prerendered_file"].as_str().filter(|v| !v.trim().is_empty()) else { continue };
+            let Some(id) = clip["clip_id"].as_str().filter(|v| !v.is_empty() && v.len() <= 128
+                && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))) else { continue };
+            let full = root.join(file);
+            let Ok(rel) = full.strip_prefix(root) else { continue };
+            if !rel.starts_with("drama/voices") { continue; }
+            let kind = clip["kind"].as_str().filter(|v| matches!(*v, "timbre" | "line" | "emotion" | "other")).unwrap_or("timbre");
+            let label = clip["label"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("角色试听");
+            let hash = crate::drama::shotlist_compiler::sha256_hex(&format!("{cid}/{id}"));
+            (id.to_owned(), kind, format!("media-voice-sample-{}", &hash[..32]), label,
+             sanitize(clip["transcript"].as_str().unwrap_or("")), json!({"rel_path": rel}))
+        };
+        if clips.iter().any(|v: &Value| v["id"] == id) { continue; }
+        let Some((ext, source)) = read_bound_voice(root, Some(&path))? else { continue };
+        let rel_media_path = format!("media/{mid}.{ext}");
+        let mut item = json!({
+            "id": id, "kind": kind, "label": sanitize(label), "audioUrl": format!("aicasset-media:{mid}"),
+            "transcript": transcript, "createdAt": ts, "updatedAt": ts
+        });
+        if let Some(d) = clip["duration_sec"].as_f64().filter(|d| *d > 0.0) {
+            item["durationSec"] = json!(d);
+        }
+        clips.push(item);
+        blobs.push(PackedMediaBlob {
+            media_id: mid, archive_rel: format!("assets/{rel_media_path}"), rel_media_path, source,
+        });
+    }
+    if let Some(primary) = clips.first() {
+        card["primaryVoiceClipId"] = primary["id"].clone();
+        card["voiceClips"] = Value::Array(clips);
     }
     Ok(())
 }

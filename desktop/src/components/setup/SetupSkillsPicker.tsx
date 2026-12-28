@@ -6,11 +6,12 @@ import React, { useEffect, useState } from "react";
 
 import { Check, Settings2, Star, Wand2 } from "lucide-react";
 
+import { DirectorAdvisorCard } from "./DirectorAdvisorCard";
 import { useI18n } from "../../i18n";
 import { skillsService } from "../../services/skillsService";
 import { useStudioStore } from "../../store/useStudioStore";
 
-import type { SkillSummary } from "../../types";
+import type { CreationProfile, SkillSummary } from "../../types";
 
 const SCOPE_LABELS: Record<string, string> = {
   premise: "立项/总纲",
@@ -26,6 +27,10 @@ interface SetupSkillsPickerProps {
   selectedIds: string[];
   onChange: (nextIds: string[]) => void;
   disabled?: boolean;
+  rawIdea?: string;
+  profile?: CreationProfile;
+  flavorIds?: string[];
+  onApplyProfile?: (next: CreationProfile) => void;
 }
 
 export const SetupSkillsPicker: React.FC<SetupSkillsPickerProps> = ({
@@ -33,6 +38,10 @@ export const SetupSkillsPicker: React.FC<SetupSkillsPickerProps> = ({
   selectedIds,
   onChange,
   disabled,
+  rawIdea,
+  profile,
+  flavorIds,
+  onApplyProfile,
 }) => {
   const { t } = useI18n();
   const skillsModalOpen = useStudioStore((s) => s.skillsModalOpen);
@@ -115,6 +124,21 @@ export const SetupSkillsPicker: React.FC<SetupSkillsPickerProps> = ({
           </button>
         </div>
       </div>
+
+      {profile && (
+        <DirectorAdvisorCard
+          rawIdea={rawIdea ?? ""}
+          profile={profile}
+          flavorIds={flavorIds ?? []}
+          selectedSkillIds={selectedIds}
+          onApplySkills={(ids) => {
+            onChange(ids);
+            if (activeSlug) void skillsService.setProjectEnabledSkills(activeSlug, ids).catch(() => {});
+          }}
+          onApplyProfile={onApplyProfile}
+          disabled={disabled}
+        />
+      )}
 
       {skills.length === 0 ? (
         <p className="m-0 text-[11px] text-[var(--studio-text-muted)]">

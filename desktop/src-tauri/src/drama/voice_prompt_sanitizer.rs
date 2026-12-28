@@ -31,8 +31,9 @@ const NON_ACOUSTIC_NOISE: &[&str] = &[
 const ACOUSTIC_QUALITY_CUES: &[&str] = &[
     "清亮", "清脆", "清澈", "干净", "通透", "温润", "温和", "沉稳", "低沉", "浑厚", "沙哑",
     "微哑", "苍老", "磁性", "饱满", "厚实", "干脆", "利落", "松弛", "明亮", "脆亮", "高音",
-    "中音", "低音", "鼻音", "胸腔", "头腔", "共鸣", "咬字", "吐字", "语速", "从容", "轻快",
-    "播讲", "口语", "烟火气", "亲切", "干声", "无混响", "声线", "嗓音",
+    "中音", "低音", "音区", "鼻音", "胸腔", "口腔", "头腔", "共鸣", "气声", "颗粒", "咬字",
+    "吐字", "语速", "语调", "句尾", "收沉", "上扬", "从容", "轻快", "播讲", "口语", "烟火气",
+    "亲切", "干声", "声线", "嗓音",
 ];
 
 const DIRTY_TRANSCRIPT_MARKERS: &[&str] = &[
@@ -253,12 +254,12 @@ pub fn sanitize_voice_design_prompt(item: &Value, raw_prompt: &str) -> String {
         }
     }
 
-    // 控制在 48 字以内的简洁自然选角句，绝不追加否定词或棚录术语
+    // 控制在 92 字以内的专业 7 维声学描述句，绝不追加否定词或数字特效词
     let mut final_parts: Vec<String> = Vec::new();
     let mut char_len = 0usize;
     for p in out_parts {
         let plen = p.chars().count();
-        if char_len + plen > 46 && !final_parts.is_empty() {
+        if char_len + plen > 90 && !final_parts.is_empty() {
             break;
         }
         char_len += plen + 1;

@@ -21,10 +21,25 @@ const BUILTIN_EMBEDS: &[(&str, &str)] = &[
     ("cinematic-blocking", include_str!("../../../../shared/skills/builtin/cinematic-blocking/SKILL.md")),
     ("fight-scene-director", include_str!("../../../../shared/skills/builtin/fight-scene-director/SKILL.md")),
     ("visual-storytelling-beats", include_str!("../../../../shared/skills/builtin/visual-storytelling-beats/SKILL.md")),
+    ("voice-design-acoustic-7d", include_str!("../../../../shared/skills/builtin/voice-design-acoustic-7d/SKILL.md")),
+    ("thai-emotional-twist", include_str!("../../../../shared/skills/builtin/thai-emotional-twist/SKILL.md")),
+    ("jp-deadpan-visual-gag", include_str!("../../../../shared/skills/builtin/jp-deadpan-visual-gag/SKILL.md")),
+    ("chiikawa-merch-soul", include_str!("../../../../shared/skills/builtin/chiikawa-merch-soul/SKILL.md")),
+    ("us-high-concept-hero-shot", include_str!("../../../../shared/skills/builtin/us-high-concept-hero-shot/SKILL.md")),
+    ("cn-viral-banter-currency", include_str!("../../../../shared/skills/builtin/cn-viral-banter-currency/SKILL.md")),
+    ("drama-compliance-anti-hardsell", include_str!("../../../../shared/skills/builtin/drama-compliance-anti-hardsell/SKILL.md")),
+    ("opening-grounding-and-anchor", include_str!("../../../../shared/skills/builtin/opening-grounding-and-anchor/SKILL.md")),
+    ("mru-interiority-and-breath", include_str!("../../../../shared/skills/builtin/mru-interiority-and-breath/SKILL.md")),
+    ("anti-dialogue-bloat", include_str!("../../../../shared/skills/builtin/anti-dialogue-bloat/SKILL.md")),
+    ("kishotenketsu-warm-twist", include_str!("../../../../shared/skills/builtin/kishotenketsu-warm-twist/SKILL.md")),
+    ("dramatic-irony-and-promise", include_str!("../../../../shared/skills/builtin/dramatic-irony-and-promise/SKILL.md")),
+    ("multi-tier-foreshadowing", include_str!("../../../../shared/skills/builtin/multi-tier-foreshadowing/SKILL.md")),
+    ("short-drama-rhythm-adaptation", include_str!("../../../../shared/skills/builtin/short-drama-rhythm-adaptation/SKILL.md")),
+    ("ai-drama-visual-kinetic", include_str!("../../../../shared/skills/builtin/ai-drama-visual-kinetic/SKILL.md")),
 ];
 
 const VALID_SCOPES: &[&str] = &["premise", "writing", "rewrite", "storyboard", "assets", "all"];
-const VALID_CATEGORIES: &[&str] = &["structure", "plot", "craft", "polish", "cinema"];
+const VALID_CATEGORIES: &[&str] = &["structure", "plot", "craft", "polish", "cinema", "commercial"];
 
 /// 前端展示的单个 Skill 摘要信息。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,6 +153,9 @@ pub fn normalize_category(raw: Option<&str>, scopes: &[String], text_hint: &str)
         }
     }
     let low = text_hint.to_ascii_lowercase();
+    if low.contains("广告") || low.contains("周边") || low.contains("种草") || low.contains("商单") || low.contains("hero shot") {
+        return "commercial".into();
+    }
     if scopes.iter().any(|s| s == "storyboard" || s == "assets")
         || low.contains("分镜")
         || low.contains("漫剧")

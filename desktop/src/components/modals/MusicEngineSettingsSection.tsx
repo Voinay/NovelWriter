@@ -83,10 +83,12 @@ export const MusicEngineSettingsSection: React.FC<{ modalOpen: boolean }> = ({ m
 
   const addCloud = () => {
     const id = `music-${Date.now().toString(36)}`;
-    setClouds((prev) => [
-      ...prev,
-      { id, name: `音乐连接 ${prev.length + 1}`, protocol: "auto", baseUrl: "", apiKey: "", model: "", cachedModels: [] },
-    ]);
+    setClouds((prev) => [...prev, { id, name: `音乐连接 ${prev.length + 1}`, protocol: "auto", baseUrl: "", apiKey: "", model: "", cachedModels: [] }]);
+  };
+
+  const addGoogleAiStudioPreset = () => {
+    const id = `lyria-${Date.now().toString(36)}`;
+    setClouds((prev) => [...prev, { id, name: "Google AI Studio · Lyria 4", protocol: "lyria_gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", apiKey: "", model: "lyria-4", cachedModels: ["lyria-4", "lyria-3.5"] }]);
   };
 
   const updateCloud = (id: string, patch: Partial<MusicCloudEndpointInput>) => {
@@ -161,6 +163,9 @@ export const MusicEngineSettingsSection: React.FC<{ modalOpen: boolean }> = ({ m
           <span>配乐 / BGM 音乐生成引擎（云端自由新增 + 本地开源独立区）</span>
         </div>
         <div className="flex items-center gap-1.5">
+          <button type="button" onClick={addGoogleAiStudioPreset} className="ui-btn ui-btn--sm" title="一键预填 Google AI Studio Lyria 4 v1beta 接口">
+            <Plus className="w-3 h-3" /> Google Lyria 4
+          </button>
           <button type="button" onClick={addCloud} className="ui-btn ui-btn--sm">
             <Plus className="w-3 h-3" /> 新增云端连接
           </button>

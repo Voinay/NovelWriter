@@ -176,6 +176,20 @@ pub enum Payload {
     Media(MediaSource),
 }
 impl Payload {
+    /// 写入全新原生工程。每次从源文件重新核对身份、长度与摘要。
+    pub(super) fn write_native(&self, mut out: File) -> AppResult<()> {
+        match self {
+            Self::Text(bytes) => out.write_all(bytes).map_err(io_error)?,
+            Self::Media(source) => {
+                let mut reader = source.candidate.open()?;
+                let n = io::copy(&mut reader, &mut out).map_err(io_error)?;
+                if n != source.len() || reader.finish(&source.candidate)? != source.digest {
+                    return Err(changed());
+                }
+            }
+        }
+        out.sync_all().map_err(io_error)
+    }
     pub(super) fn len(&self) -> u64 {
         match self {
             Self::Text(v) => v.len() as u64,

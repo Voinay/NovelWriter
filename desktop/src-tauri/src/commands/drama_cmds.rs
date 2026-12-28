@@ -11,7 +11,7 @@ use crate::drama::custom_voices::{
 };
 use crate::drama::music_director::save_music_pack_doc;
 use crate::drama::shotlist_compiler::{
-    compile_full_drama_pack, recompile_single_episode, save_drama_pack_doc, ScriptCompileConfig,
+    compile_full_drama_pack, recompile_with, Resume, save_drama_pack_doc, ScriptCompileConfig,
 };
 use crate::drama::video_prompt_dialects::adapt_episode_prompt_dialects;
 use crate::drama::voice_actions::{
@@ -54,21 +54,35 @@ pub async fn compile_drama_pack_cmd(
     Ok(IpcResponse::from_result(compile_full_drama_pack(Some(&app), &root, &slug, config).await))
 }
 
+/// 按章节列出已保存的导演断点，实际恢复前再校验全部输入。
+#[tauri::command]
+pub fn director_pending_cmd(window: WebviewWindow,state: State<'_, StudioAppState>,slug:String)->Result<IpcResponse<Value>,String>{
+    if let Err(e)=ensure_trusted_window(&window){return Ok(IpcResponse::err(e));}
+    let dir=crate::security::path_policy::resolve_project_dir(&state.root(),&slug,true);
+    Ok(IpcResponse::from_result(dir.map(|p|crate::drama::shotlist_compiler::pending_list(&state.root(),&p))))
+}
+
 /// 改完设定后仅局部重编指定单集剧本与分镜。
 #[tauri::command]
-pub async fn recompile_episode_cmd(
+pub(crate) async fn recompile_episode_cmd(
     app: AppHandle,
     window: WebviewWindow,
     state: State<'_, StudioAppState>,
     slug: String,
     episode_num: u32,
     config: Option<ScriptCompileConfig>,
+    resume: Option<Resume>,
 ) -> Result<IpcResponse<ProjectDetail>, String> {
     if let Err(e) = ensure_trusted_window(&window) {
         return Ok(IpcResponse::err(e));
     }
     let root = state.root();
-    Ok(IpcResponse::from_result(recompile_single_episode(Some(&app), &root, &slug, episode_num, config).await))
+    if let Ok(proj) = crate::security::path_policy::resolve_project_dir(&root, &slug, true) {
+        if let Err(e) = crate::novel::workspace_descriptor::ensure_workspace_action(&proj, "compile_drama") {
+            return Ok(IpcResponse::err(e));
+        }
+    }
+    Ok(IpcResponse::from_result(recompile_with(Some(&app), &root, &slug, episode_num, config,resume).await))
 }
 
 /// 为已定稿单集一键补齐/适配全部 4 套视频模型原生方言并合并落盘 `prompt_variants`。
@@ -190,6 +204,8 @@ pub async fn export_general_pack_cmd(
     options: GeneralExportOptions,
 ) -> IpcResponse<GeneralExportReceipt> {
     super::file_worker::WRITE.tracked(window, "general", move |root, _| {
+        let proj = crate::security::path_policy::resolve_project_dir(root, &slug, true)?;
+        crate::novel::workspace_descriptor::ensure_workspace_action(&proj, "export")?;
         export_general_standard_pack(root, &slug, options)
     }).await
 }
@@ -202,6 +218,8 @@ pub async fn export_bundle_cmd(
     options: Option<AiCanvasExportOptions>,
 ) -> IpcResponse<ExportBundleReceipt> {
     super::file_worker::WRITE.tracked(window, "pack", move |root, window| {
+        let proj = crate::security::path_policy::resolve_project_dir(root, &slug, true)?;
+        crate::novel::workspace_descriptor::ensure_workspace_action(&proj, "export")?;
         let data = window.path().data_dir().ok();
         export_ai_canvas_bundle_for_desktop(root, &slug, options, data.as_deref())
     }).await

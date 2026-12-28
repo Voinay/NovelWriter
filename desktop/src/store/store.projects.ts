@@ -4,40 +4,26 @@
  * 严格执行 `detailTimestamp` 防陈旧写回保护；切换超长篇未缓存章节时自动按需懒加载完整正文。
  */
 
+import { draftPlan } from "../services/castPlan";
+import { confirmLeaveUnsaved } from "./unsavedGuard";
 import type { StateCreator } from "zustand";
 
 import {
-  compileDramaPack,
-  exportAiCanvasBundle,
-  exportGeneralPack,
-  fetchChapterFull,
-  fetchContentLanguages,
-  fetchCustomVoices,
-  fetchGenrePresets,
-  fetchProjectDetail,
-  fetchProjectList,
-  fetchStudioSettings,
-  fetchVoiceCatalogs,
-  renameProjectTitle,
-  runSyncArchivist,
+  compileDramaPack, deleteProjectBySlug, exportAiCanvasBundle,
+  exportGeneralPack, fetchChapterFull, fetchContentLanguages,
+  fetchCustomVoices, fetchGenrePresets, fetchProjectDetail,
+  fetchProjectList, fetchStudioSettings, fetchVoiceCatalogs,
+  renameProjectTitle, runSyncArchivist,
 } from "../services/studioService";
 
 import type { GenerationSlice } from "./store.generation";
 import type { ToastSlice } from "./store.toast";
 import type { UISlice } from "./store.ui";
 import type {
-  AiCanvasExportOptions,
-  ContentLanguageOption,
-  CustomVoiceEntry,
-  ExportBundleReceipt,
-  GeneralExportOptions,
-  GeneralExportReceipt,
-  GenrePreset,
-  MaskedSettingsView,
-  ProjectDetail,
-  ProjectOverview,
-  ScriptCompileConfig,
-  VoiceCatalogBundle,
+  AiCanvasExportOptions, ContentLanguageOption, CustomVoiceEntry,
+  ExportBundleReceipt, GeneralExportOptions, GeneralExportReceipt,
+  GenrePreset, MaskedSettingsView, ProjectDetail,
+  ProjectOverview, ScriptCompileConfig, VoiceCatalogBundle,
 } from "../types";
 
 export interface ProjectSlice {
@@ -58,6 +44,7 @@ export interface ProjectSlice {
   startNewProjectDraft: () => void;
   selectProject: (slug: string, autoPickStage?: boolean) => Promise<void>;
   renameProject: (slug: string, newTitle: string) => Promise<boolean>;
+  deleteProject: (slug: string) => Promise<boolean>;
   applyUpdatedDetail: (detail: ProjectDetail, timestamp: number) => void;
   setActiveChapterNum: (chapterNum: number) => void;
   setSettingsState: (settings: MaskedSettingsView) => void;
@@ -134,8 +121,10 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
     },
 
     startNewProjectDraft: () => {
+      if (!confirmLeaveUnsaved("新建作品草稿")) return;
       ++selection;
       set({
+        invitation: null,
         activeSlug: null,
         activeDetail: null,
         lastGeneralReceipt: null,
@@ -146,11 +135,12 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
     },
 
     selectProject: async (slug, autoPickStage = false) => {
-      const selected = ++selection;
       const changed = get().activeSlug !== slug;
+      if (changed && !confirmLeaveUnsaved("切换作品")) return;
+      const selected = ++selection;
       set({
         activeSlug: slug,
-        ...(changed ? { activeDetail: null, detailTimestamp: 0, lastGeneralReceipt: null, lastExportReceipt: null } : {}),
+        ...(changed ? { invitation: null, activeDetail: null, detailTimestamp: 0, lastGeneralReceipt: null, lastExportReceipt: null } : {}),
         bibleUpdatedHint: false,
       });
       const baseline = get().detailTimestamp;
@@ -166,12 +156,17 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
           return {
             projects: nextProjects,
             activeDetail: data,
+            invitation: draftPlan(data),
             detailTimestamp: timestamp,
             activeChapterNum: firstChapter,
           };
         });
         if (autoPickStage) {
-          set({ activeStage: data.chapterIndex.length > 0 ? "novel" : "setup" });
+          const ws = data.workspace;
+          const isCampaignWork =
+            (ws?.projectMode === "ip_story" || ws?.projectMode === "commercial_campaign") &&
+            (ws?.currentBriefRev != null || ws?.deliveryKind === "copy_only");
+          set({ activeStage: data.chapterIndex.length > 0 || isCampaignWork ? "novel" : "setup" });
         }
       } catch (err) {
         if (selected !== selection) return;
@@ -209,6 +204,25 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
       }
     },
 
+    deleteProject: async (slug) => {
+      try {
+        await deleteProjectBySlug(slug);
+        const remaining = get().projects.filter((p) => p.slug !== slug);
+        const wasActive = get().activeSlug === slug;
+        if (wasActive) ++selection;
+        set({
+          projects: remaining,
+          ...(wasActive ? { activeSlug: null, activeDetail: null, invitation: null, detailTimestamp: 0, lastGeneralReceipt: null, lastExportReceipt: null } : {}),
+        });
+        get().pushToast("success", `已永久删除作品（${slug}）`);
+        if (wasActive && remaining.length > 0) void get().selectProject(remaining[0].slug, true);
+        return true;
+      } catch (err) {
+        get().pushToast("error", err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    },
+
     applyUpdatedDetail: (detail, timestamp) => {
       set((state) => {
         if (timestamp < state.detailTimestamp && state.activeSlug === detail.overview.slug) {
@@ -227,6 +241,7 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
           projects: nextProjects,
           activeSlug: detail.overview.slug,
           activeDetail: detail,
+          invitation: draftPlan(detail),
           detailTimestamp: timestamp,
           activeChapterNum: nextCh,
         };
@@ -282,11 +297,8 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
         const { data, timestamp } = await runSyncArchivist(slug, forceRescan);
         get().applyUpdatedDetail(data, timestamp);
         get().pushToast("success", "专职场记已完成逐章角色、换装、独立道具与剧情简要入账！");
-      } catch (err) {
-        get().pushToast("error", err instanceof Error ? err.message : String(err));
-      } finally {
-        set({ busyLabel: null, progressEvent: null });
-      }
+      } catch (err) { get().pushToast("error", err instanceof Error ? err.message : String(err)); }
+      finally { set({ busyLabel: null, progressEvent: null }); }
     },
 
     triggerCompileDrama: async (config) => {
@@ -298,16 +310,12 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
         get().applyUpdatedDetail(data, timestamp);
         set({ bibleUpdatedHint: false });
         get().pushToast("success", "分集音画同步分镜、后期 BGM 卡点建议单与声画设定已就绪！");
-      } catch (err) {
-        get().pushToast("error", err instanceof Error ? err.message : String(err));
-      } finally {
-        set({ busyLabel: null, progressEvent: null });
-      }
+      } catch (err) { get().pushToast("error", err instanceof Error ? err.message : String(err)); }
+      finally { set({ busyLabel: null, progressEvent: null }); }
     },
 
     triggerGeneralExport: async (opts) => {
-      const slug = get().activeSlug;
-      const selected = selection;
+      const [slug, selected] = [get().activeSlug, selection];
       if (!slug || get().busyLabel) return null;
       set({ busyLabel: "正在导出松耦合通用创作材料包..." });
       try {
@@ -318,33 +326,25 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
         get().pushToast("success", `已导出 ${data.exportedFilesCount} 份标准创作文件！`);
         return data;
       } catch (err) {
-        if (selected !== selection) return null;
-        get().pushToast("error", err instanceof Error ? err.message : String(err));
+        if (selected === selection) get().pushToast("error", err instanceof Error ? err.message : String(err));
         return null;
-      } finally {
-        set({ busyLabel: null });
-      }
+      } finally { set({ busyLabel: null }); }
     },
-
     triggerExportBundle: async (opts) => {
-      const slug = get().activeSlug;
-      const selected = selection;
+      const [slug, selected] = [get().activeSlug, selection];
       if (!slug || get().busyLabel) return null;
-      set({ busyLabel: "正在打包 AI-Canvas 归档..." });
+      set({ busyLabel: opts?.nativeProject ? "正在创建 AI Canvas 独立工程…" : "正在打包 AI Canvas 归档…" });
       try {
         const { data } = await exportAiCanvasBundle(slug, opts);
         if (selected !== selection || get().activeSlug !== slug) return null;
         set({ lastExportReceipt: data });
         void get().refreshProjects();
-        get().pushToast("success", `已生成 ${data.slug}.aicanvas (${data.assetCount} 项资产)！`);
+        get().pushToast("success", data.nativeProjectPath ? "已创建独立工程，可定位 project.aicproj" : `已生成 ${data.slug}.aicanvas (${data.assetCount} 项资产)！`);
         return data;
       } catch (err) {
-        if (selected !== selection) return null;
-        get().pushToast("error", err instanceof Error ? err.message : String(err));
+        if (selected === selection) get().pushToast("error", err instanceof Error ? err.message : String(err));
         return null;
-      } finally {
-        set({ busyLabel: null });
-      }
+      } finally { set({ busyLabel: null }); }
     },
   };
 };

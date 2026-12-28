@@ -46,20 +46,6 @@ pub struct BuiltV4Package {
     pub exchange: Value,
 }
 
-fn collect_valid_asset_ids(drama_lib: &Value) -> HashSet<String> {
-    let mut ids = HashSet::new();
-    for key in ["characters", "scenes", "props"] {
-        if let Some(arr) = drama_lib.get(key).and_then(Value::as_array) {
-            for item in arr {
-                if let Some(id) = item.get("id").and_then(Value::as_str) {
-                    ids.insert(id.to_string());
-                }
-            }
-        }
-    }
-    ids
-}
-
 /// 构建完整通过 `readProjectArchiveV4` 校验的 `formatVersion: 4` 新结构归档包数据。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_v4_project_package(
@@ -72,6 +58,7 @@ pub(super) fn build_v4_project_package(
     generated_music_files: &[(String, String, MediaSource)],
     audiobook_chapters: &[AudiobookExportChapter],
     built_assets: &BuiltDramaAssets,
+    post: Option<&super::post::Prepared>,
     opts: &AiCanvasExportOptions,
     ts: u64,
     context: &V4ExportContext<'_>,
@@ -86,18 +73,17 @@ pub(super) fn build_v4_project_package(
     // `drama_library.characters[*].voiceClips` 在 v4 快照内通过 `relativePath` 关联文件
     if let Some(chars) = clean_lib.get_mut("characters").and_then(Value::as_array_mut) {
         for ch in chars {
-            let cid = ch.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-            let media = by_id.get(format!("media-voice-{cid}").as_str());
-            if let Some((media, clip)) = media.zip(ch.pointer_mut("/voiceClips/0").and_then(Value::as_object_mut)) {
-                clip.remove("audioUrl");
-                clip.insert("relativePath".into(), json!(media.rel_media_path));
-                clip.insert("label".into(), json!("参考声纹"));
+            for clip in ch["voiceClips"].as_array_mut().into_iter().flatten() {
+                let media = clip["audioUrl"].as_str().and_then(|url| url.strip_prefix("aicasset-media:"))
+                    .and_then(|id| by_id.get(id)).ok_or_else(|| AppError::archive("角色音频缺少归档引用"))?;
+                if let Some(fields) = clip.as_object_mut() { fields.remove("audioUrl"); }
+                clip["relativePath"] = json!(media.rel_media_path);
             }
         }
     }
     rewrite_ref_images_for_v4(&mut clean_lib, &by_id);
     context.stabilize_asset_times(&mut clean_lib);
-    let valid_assets = collect_valid_asset_ids(&clean_lib);
+    let valid_assets = roster::collect_valid_asset_ids(&clean_lib);
     let valid_voices = collect_valid_voice_clips(&clean_lib);
 
     let mut asset_files: Vec<(String, Payload)> = Vec::new();
@@ -134,6 +120,10 @@ pub(super) fn build_v4_project_package(
         music_rel_files.push((fname.clone(), rel_path.clone()));
     }
 
+    let mut editor = None;
+    for (_, path, source) in post.into_iter().flat_map(|p| &p.media) {
+        register_file(path, Payload::Media(source.clone()), path.rsplit('.').next().unwrap_or("wav"), "audio");
+    }
     let raw_eps = drama_pack.get("episodes").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut v4_episodes = Vec::new();
     let mut v4_canvases = Vec::new();
@@ -207,6 +197,9 @@ pub(super) fn build_v4_project_package(
         context.stabilize_episode_asset_roster(&ep_id, &mut raw_roster);
         let roster = sanitize_for_v4(&raw_roster, &valid_assets, &valid_voices, &drama_re);
         let (mut ep_nodes, ep_edges, ep_groups) = build_episode_canvas(ep, &ep_id, music_pack, &clean_lib, styled, ep_num, opts);
+        if let Some(record) = post.and_then(|p| p.attach(ep_num, &mut ep_nodes)) {
+            if editor.replace(record).is_some() { return Err(AppError::invalid("后期分集编号重复")); }
+        }
         if ep_id == "ep-001" {
             let mut legacy_nodes = context.preserved_legacy_ep1_nodes();
             if !legacy_nodes.is_empty() {
@@ -340,7 +333,7 @@ pub(super) fn build_v4_project_package(
         ("contents.json", &v4_contents), ("exchange.json", &exchange),
     ];
     let (mut body_entries, mut manifest_entries) = (Vec::new(), Vec::new());
-    for (p, val) in raw_pairs {
+    for (p, val) in raw_pairs.into_iter().chain(editor.as_ref().map(|v| ("video-editor.json",v))) {
         let bytes = serde_json::to_vec(val).map_err(|err| AppError::archive(err.to_string()))?;
         manifest_entries.push(json!({ "path": p, "bytes": bytes.len(), "sha256": format!("{:x}", Sha256::digest(&bytes)) }));
         body_entries.push(V4ArchiveEntry { path: p.to_string(), bytes });

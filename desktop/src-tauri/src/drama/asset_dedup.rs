@@ -131,9 +131,11 @@ pub fn record_prop_alias(existing_prop: &mut Value, candidate: &str) {
     }
 }
 
-/// 道具准入过滤：武器一律保留；显式标为 `minor` / 非复用一次性杂物的直接跳过。
+/// 道具准入过滤：武器与 IP 主角商品/周边一律保留；显式标为 `minor` / 非复用一次性杂物的直接跳过。
 pub fn should_admit_prop(raw: &Value) -> bool {
-    if raw.get("is_weapon").and_then(Value::as_bool) == Some(true) {
+    if raw.get("is_weapon").and_then(Value::as_bool) == Some(true)
+        || raw.get("is_hero_product").and_then(Value::as_bool) == Some(true)
+    {
         return true;
     }
     if raw.get("is_recurring").and_then(Value::as_bool) == Some(false) {
@@ -211,5 +213,6 @@ mod tests {
         assert!(variant_names_overlap("落锁贴封待验", "落锁贴封态"));
         assert!(!should_admit_prop(&json!({ "name": "工具清单", "is_weapon": false, "importance": "minor" })));
         assert!(should_admit_prop(&json!({ "name": "短剑", "is_weapon": true, "importance": "minor" })));
+        assert!(should_admit_prop(&json!({ "name": "水母氛围小夜灯", "is_hero_product": true, "is_recurring": false })));
     }
 }

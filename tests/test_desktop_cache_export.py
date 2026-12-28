@@ -59,8 +59,9 @@ def test_cli_exports_saved_desktop_cache(tmp_path: Path, capsys) -> None:
     assert all((project / "drama" / name).read_bytes() == body for name, body in original.items())
 
     with tarfile.open(result["aicanvas_archive"], "r:gz") as archive:
-        owner = json.load(archive.extractfile("project.json"))
-        graph = owner["series"]["storyGraph"]
+        contents = json.load(archive.extractfile("contents.json"))
+        owner = contents["project"]["data"]
+        graph = owner["storyGraph"]
         assert {node.get("asset", {}).get("id") for node in graph["nodes"]} >= {"char-saved", "scene-saved", "tool-saved"}
         card = owner["dramaAssets"]["characters"][0]
         assert card["id"] == "char-saved"
@@ -70,10 +71,13 @@ def test_cli_exports_saved_desktop_cache(tmp_path: Path, capsys) -> None:
         assert card["primaryVoiceClipId"] == clip["id"]
         assert archive.extractfile(f"assets/{clip['relativePath']}").read() == buffer.getvalue()
 
-        episode = json.load(archive.extractfile("episodes.json"))[0]["project"]
-        assert episode["id"] == "ep-saved" and episode["episodeScript"] == saved_script
-        assert episode["episodeOutline"] == "原有分集概要"
-        script_path = episode["episodeScriptFile"]["relativePath"]
+        episodes = json.load(archive.extractfile("episodes.json"))
+        entry = next(ep for ep in episodes if ep.get("displayNo") == 1)
+        content = next(ep["data"] for ep in contents["episodes"] if ep["episodeId"] == entry["id"])
+        episode = next(c for c in json.load(archive.extractfile("canvases.json")) if c["id"] == entry["canvasId"])
+        assert episode["episodeId"] == entry["id"] and content["script"] == saved_script
+        assert content["outline"] == "原有分集概要"
+        script_path = content["scriptFile"]["relativePath"]
         assert archive.extractfile(f"assets/{script_path}").read().decode() == saved_script + "\n"
         shotlist = next(node["data"] for node in episode["nodes"] if node["type"] == "ai-shotlist")
         video = next(node["data"] for node in episode["nodes"] if node["type"] == "ai-video")

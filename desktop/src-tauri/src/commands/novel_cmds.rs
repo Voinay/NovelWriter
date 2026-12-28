@@ -3,7 +3,7 @@
 use serde_json::Value;
 use tauri::{AppHandle, State, WebviewWindow};
 
-use crate::novel::bible_editor::{rename_project_title, save_story_bible_and_settings};
+use crate::novel::bible_editor::{delete_project, rename_project_title, save_story_bible_and_settings};
 use crate::novel::chapter_index::{load_single_chapter, save_chapter_synopsis};
 use crate::novel::chapter_polish::{
     de_ai_polish_chapter, proofread_chapter_for_platform, DeAiPolishResult, ProofreadReport,
@@ -17,7 +17,7 @@ use crate::novel::presets::{
     get_genre_presets, import_external_novel, CreationProfile, GenrePreset,
 };
 use crate::novel::storage::fork_project_branch;
-use crate::novel::writer::{continue_or_pivot, express_create, save_or_polish_chapter};
+use crate::novel::writer::{continue_or_pivot, express_create_with_engine, save_or_polish_chapter};
 use crate::response::IpcResponse;
 use crate::security::config::{
     read_masked_settings, save_studio_settings, MaskedSettingsView, StudioSettingsInput,
@@ -161,13 +161,14 @@ pub async fn diagnose_idea_cmd(
     state: State<'_, StudioAppState>,
     slug: String,
     raw_idea: String,
+    launch_cast: Option<crate::drama::actor_launch::Invitation>,
     profile: CreationProfile,
 ) -> Result<IpcResponse<ProjectDetail>, String> {
     if let Err(e) = ensure_trusted_window(&window) {
         return Ok(IpcResponse::err(e));
     }
     let root = state.root();
-    Ok(IpcResponse::from_result(diagnose_idea(Some(&app), &root, &slug, &raw_idea, profile).await))
+    Ok(IpcResponse::from_result(diagnose_idea(Some(&app), &root, &slug, &raw_idea, profile, launch_cast).await))
 }
 
 /// 提交立项选择题拍板结果；完成问答后自动立项开写。
@@ -197,6 +198,7 @@ pub async fn express_create_cmd(
     state: State<'_, StudioAppState>,
     slug: String,
     raw_idea: String,
+    launch_cast: Option<crate::drama::actor_launch::Invitation>,
     num_chapters: u32,
     profile: CreationProfile,
 ) -> Result<IpcResponse<ProjectDetail>, String> {
@@ -205,7 +207,7 @@ pub async fn express_create_cmd(
     }
     let root = state.root();
     Ok(IpcResponse::from_result(
-        express_create(Some(&app), &root, &slug, &raw_idea, num_chapters, profile).await,
+        express_create_with_engine(Some(&app), &root, &slug, &raw_idea, num_chapters, profile, "", false, &[], launch_cast).await,
     ))
 }
 
@@ -311,4 +313,10 @@ pub async fn proofread_chapter_cmd(
     Ok(IpcResponse::from_result(
         proofread_chapter_for_platform(Some(&app), &root, &slug, chapter_num, &platform).await,
     ))
+}
+
+/// 永久删除指定作品目录。
+#[tauri::command]
+pub async fn delete_project_cmd(window: WebviewWindow, slug: String) -> IpcResponse<String> {
+    super::file_worker::project_write(window, move |root, _| delete_project(root, &slug)).await
 }

@@ -691,6 +691,8 @@ def compile_episodes_and_shotlists(
 
     summary = {
         "schema_version": "nw-drama-pack/2.0",
+        "compiler_engine": "python_legacy_v1",
+        "legacy_engine_notice": "Python nw drama 为冻结旧版编译器，与桌面端 Rust 引擎分离；请使用桌面端或 studio_batch 获取新版编译能力。",
         "generated_at": utc_now_iso(),
         "series_id": series_id,
         "episode_count": len(episodes_out),

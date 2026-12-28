@@ -49,17 +49,14 @@ pub(super) fn load_project_reference_images(proj_dir: &Path) -> AppResult<HashMa
     Ok(out)
 }
 
-/// 将磁盘已锁定的场景状态变体图（`<sid>__state-XX.png`）与角色换装图（`<cid>__outfit-XX.png`）注册为正式资产卡，供 AI-Canvas `@drama` 直接引用。
+/// 将已登记的场景状态变体（`<sid>__state-XX`）与角色换装变体（`<cid>__outfit-XX`）注册为正式资产卡，确保打包时形态不被降级。
 pub(super) fn append_locked_variant_cards(
-    ref_images: &HashMap<String, (String, Candidate)>,
+    _ref_images: &HashMap<String, (String, Candidate)>,
     styled_assets: &Value,
     chars_out: &mut Vec<Value>,
     scenes_out: &mut Vec<Value>,
     ts: u64,
 ) {
-    if ref_images.is_empty() {
-        return;
-    }
     let mut existing_scenes: HashSet<String> = scenes_out.iter().filter_map(|s| s.get("id").and_then(Value::as_str).map(String::from)).collect();
     for sc in styled_assets.get("scene_sheets").and_then(Value::as_array).into_iter().flatten() {
         let sid = sc.get("asset_id").and_then(Value::as_str).unwrap_or("");
@@ -67,7 +64,7 @@ pub(super) fn append_locked_variant_cards(
         let ptype = sc.get("place_type").and_then(Value::as_str).unwrap_or("内景");
         for (vidx, var) in sc.get("state_variants").and_then(Value::as_array).into_iter().flatten().enumerate() {
             let vid = var.get("asset_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("{sid}__state-{:02}", vidx + 1));
-            if sid.is_empty() || !ref_images.contains_key(&vid) || !existing_scenes.insert(vid.clone()) { continue; }
+            if sid.is_empty() || !existing_scenes.insert(vid.clone()) { continue; }
             let vname = var.get("variant_name").or_else(|| var.get("label")).and_then(Value::as_str).unwrap_or("状态变体");
             let tod = var.get("time_of_day").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or_else(|| sc.get("time_of_day").and_then(Value::as_str).unwrap_or("夜晚"));
             let sp = var.get("state_prompt").and_then(Value::as_str).unwrap_or("");
@@ -88,7 +85,7 @@ pub(super) fn append_locked_variant_cards(
         let role = ch.get("role").and_then(Value::as_str).unwrap_or("角色造型变体");
         for (vidx, var) in ch.get("outfit_variants").and_then(Value::as_array).into_iter().flatten().enumerate() {
             let vid = var.get("asset_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("{cid}__outfit-{:02}", vidx + 1));
-            if cid.is_empty() || !ref_images.contains_key(&vid) || !existing_chars.insert(vid.clone()) { continue; }
+            if cid.is_empty() || !existing_chars.insert(vid.clone()) { continue; }
             let vname = var.get("variant_name").or_else(|| var.get("label")).and_then(Value::as_str).unwrap_or("换装造型");
             let desc = var.get("outfit_prompt").or_else(|| var.get("wardrobe_desc")).and_then(Value::as_str).unwrap_or("");
             let full_name = format!("{cname}·{vname}");

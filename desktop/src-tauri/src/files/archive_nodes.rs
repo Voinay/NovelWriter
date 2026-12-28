@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::files::archive_shotlist::{build_ai_canvas_shotlist_row, resolve_block_prompt_for_export};
+use crate::files::archive_shotlist::{build_ai_canvas_shotlist_row, resolve_block_export_info};
 use crate::files::archive_video_refs::enrich_video_block_prompt;
 
 fn default_true() -> bool { true }
@@ -17,6 +17,10 @@ fn default_true() -> bool { true }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AiCanvasExportOptions {
+    /// 另存一份可原位打开的独立工程，默认只生成跨设备归档。
+    pub native_project: bool,
+    pub post_mode: super::post::Mode,
+    pub post_episode: u32,
     pub bgm_direction_choice: String,
     pub video_aspect_ratio: String,
     pub include_local_voice_clips: bool,
@@ -30,6 +34,8 @@ pub struct AiCanvasExportOptions {
 impl Default for AiCanvasExportOptions {
     fn default() -> Self {
         Self {
+            native_project: false,
+            post_mode: super::post::Mode::Off, post_episode: 1,
             bgm_direction_choice: "AB".into(),
             video_aspect_ratio: "9:16".into(),
             include_local_voice_clips: true,
@@ -132,19 +138,27 @@ pub fn build_episode_canvas(
     }));
 
     let ep_model = ep.get("target_video_model").and_then(Value::as_str).unwrap_or("minimax_h3");
+    let ep_locked = ep.get("director_version").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty());
     let blocks = ep.get("video_15s_blocks").and_then(Value::as_array).cloned().unwrap_or_default();
-    let resolved_blocks: Vec<(String, crate::drama::video_prompt_adapter::VideoModelSpec)> = blocks
+    let resolved_blocks: Vec<(String, crate::drama::video_prompt_adapter::VideoModelSpec, Option<String>)> = blocks
         .iter()
         .map(|b| {
-            let (raw_p, spec) = resolve_block_prompt_for_export(b, ep_model, &opts.target_video_prompt_dialect);
-            let enriched = enrich_video_block_prompt(&raw_p, b, drama_lib, styled, spec);
-            (enriched, spec)
+            let (raw_p, spec, unadapted) = resolve_block_export_info(b, ep_model, &opts.target_video_prompt_dialect);
+            let enriched = if ep_locked { raw_p } else { enrich_video_block_prompt(&raw_p, b, drama_lib, styled, spec) };
+            (enriched, spec, unadapted)
         })
         .collect();
     let shot_rows: Vec<Value> = blocks
         .iter()
         .enumerate()
-        .map(|(i, b)| build_ai_canvas_shotlist_row(ep_num, i, b, &resolved_blocks[i].0, resolved_blocks[i].1))
+        .map(|(i, b)| {
+            let mut row = build_ai_canvas_shotlist_row(ep_num, i, b, &resolved_blocks[i].0, resolved_blocks[i].1);
+            if let Some(ref req) = resolved_blocks[i].2 {
+                let prev = row["note"].as_str().unwrap_or("");
+                row["note"] = json!(format!("[待适配目标方言:{req} · 编辑稿] {prev}"));
+            }
+            row
+        })
         .collect();
 
     nodes.push(json!({
@@ -180,57 +194,52 @@ pub fn build_episode_canvas(
     for (idx, b) in blocks.iter().enumerate() {
         let shot_no = idx + 1;
         let grp_id = format!("group-{ep_id}-sh{shot_no:02}");
-        let grp_label = format!("SH{shot_no:02} · EP{ep_num:02}·第{shot_no}段");
+        let cmode = b.get("continuity_mode").and_then(Value::as_str).unwrap_or("independent");
+        let rkey = b.get("relay_from_block_key").and_then(Value::as_str).unwrap_or("");
+        let ntime = b.get("narrative_time").and_then(Value::as_str).unwrap_or("sequential");
+        let mut badge = String::new();
+        if cmode == "continue_tail" && !rkey.is_empty() {
+            let snum = rkey.rsplit('-').next().and_then(|s| s.parse::<u64>().ok()).map(|n| format!("S{n:02}")).unwrap_or_else(|| rkey.to_string());
+            badge.push_str(&format!(" [接力←{snum}]"));
+        }
+        if ntime == "simultaneous" { badge.push_str(" [平行]"); }
+        let grp_label = format!("SH{shot_no:02} · EP{ep_num:02}·第{shot_no}段{badge}");
         let vid_nid = format!("node-{ep_id}-video-{shot_no:02}");
         let row_id = format!("shot-ep{ep_num:02}-{shot_no:02}");
-        let dur = b.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
+        let dur = b.get("generation_duration_sec").or_else(|| b.get("duration_sec")).and_then(Value::as_u64).unwrap_or(15);
         let ratio = b.get("aspect_ratio").and_then(Value::as_str).unwrap_or(&opts.video_aspect_ratio);
-        let (ref v_prompt, model_spec) = resolved_blocks[idx];
+        let (ref v_prompt, model_spec, ref unadapted_dialect) = resolved_blocks[idx];
         // xyflow 要求 group 节点必须排在子节点之前；标准 SHxx 分组框可让 AI Canvas 逐镜工作台开箱即亮
         nodes.push(json!({
-            "id": grp_id,
-            "type": "group",
-            "position": { "x": 80 + (idx as i32) * 430, "y": 740 },
+            "id": grp_id, "type": "group", "position": { "x": 80 + (idx as i32) * 430, "y": 740 },
             "style": { "width": 396, "height": 500 },
-            "data": {
-                "type": "comment",
-                "label": grp_label,
-                "groupId": grp_id,
-                "color": "#6366f1"
-            }
+            "data": { "type": "comment", "label": grp_label, "groupId": grp_id, "color": "#6366f1" }
         }));
-        groups.push(json!({
-            "id": grp_id,
-            "name": grp_label,
-            "nodeIds": [vid_nid],
-            "color": "#6366f1"
-        }));
-        nodes.push(json!({
-            "id": vid_nid,
-            "type": "ai-video",
-            "parentId": grp_id,
-            "position": { "x": 28, "y": 56 },
-            "data": {
-                "type": "ai-video",
-                "displayId": disp_id,
-                "label": format!("EP{ep_num:02}·第{shot_no}段 [{}·{dur}s]", model_spec.display_name),
-                "role": "generator",
-                "status": "idle",
-                "prompt": v_prompt,
-                "seedanceRatio": ratio,
-                "seedanceResolution": model_spec.default_resolution,
-                "seedanceDuration": dur,
-                "generateAudio": true,
-                "shotlistProductionSource": {
-                    "nodeId": shotlist_nid,
-                    "rowId": row_id,
-                    "kind": "video",
-                    "durationSync": "auto"
-                },
-                "nodeWidth": 340,
-                "nodeHeight": 420
-            }
-        }));
+        groups.push(json!({ "id": grp_id, "name": grp_label, "nodeIds": [vid_nid], "color": "#6366f1" }));
+        if let Some(ref missing_dialect) = unadapted_dialect {
+            // 缺目标方言时绝不导出 ai-video 生成节点，仅导出可编辑的非生成 source-text 文本稿节点。
+            nodes.push(json!({
+                "id": vid_nid, "type": "source-text", "parentId": grp_id, "position": { "x": 28, "y": 56 },
+                "data": {
+                    "type": "source-text", "displayId": disp_id, "role": "source", "status": "success",
+                    "label": format!("EP{ep_num:02}·第{shot_no}段 [待适配:{missing_dialect} · 仅文本编辑稿]"),
+                    "output": format!("[待适配目标方言:{missing_dialect} · 非可执行生成节点]\n{v_prompt}"),
+                    "nodeWidth": 340, "nodeHeight": 420
+                }
+            }));
+        } else {
+            nodes.push(json!({
+                "id": vid_nid, "type": "ai-video", "parentId": grp_id, "position": { "x": 28, "y": 56 },
+                "data": {
+                    "type": "ai-video", "displayId": disp_id, "role": "generator", "status": "idle",
+                    "label": format!("EP{ep_num:02}·第{shot_no}段 [{}·{dur}s]", model_spec.display_name),
+                    "prompt": v_prompt, "seedanceRatio": ratio, "seedanceResolution": model_spec.default_resolution,
+                    "seedanceDuration": dur, "generateAudio": true,
+                    "shotlistProductionSource": { "nodeId": shotlist_nid, "rowId": row_id, "kind": "video", "durationSync": "auto" },
+                    "nodeWidth": 340, "nodeHeight": 420
+                }
+            }));
+        }
         edges.push(json!({
             "id": format!("edge-{ep_id}-shot-to-vid-{shot_no:02}"),
             "source": shotlist_nid,

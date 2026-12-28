@@ -16,7 +16,9 @@ pub mod archive_v4_roundtrip;
 pub mod archive_video_refs;
 pub mod general_export;
 pub mod project_archive;
+pub mod post;
 pub mod story_graph;
 
+pub(crate) mod native_project;
 mod verified_output;
 pub(crate) mod audio_output;

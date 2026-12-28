@@ -73,6 +73,10 @@ export function fetchProjectDetail(slug: string) {
   return callIpc<ProjectDetail>("get_project_detail_cmd", { slug });
 }
 
+export function deleteProjectBySlug(slug: string) {
+  return callIpc<string>("delete_project_cmd", { slug });
+}
+
 export function importExternalNovel(params: {
   slug: string;
   seriesTitle: string;
@@ -100,8 +104,9 @@ export function forkProjectBranch(params: {
   return callIpc<ProjectOverview>("fork_branch_cmd", params);
 }
 
-export function runIdeaDiagnosis(slug: string, rawIdea: string, profile: CreationProfile) {
-  return callIpc<ProjectDetail>("diagnose_idea_cmd", { slug, rawIdea, profile });
+type Invitation = import("../types").CastPlan | null;
+export function runIdeaDiagnosis(slug: string, rawIdea: string, profile: CreationProfile, launchCast?: Invitation) {
+  return callIpc<ProjectDetail>("diagnose_idea_cmd", { slug, rawIdea, profile, launchCast });
 }
 
 export function submitGreenlightAnswer(slug: string, choice: string, chaptersToWrite: number) {
@@ -113,8 +118,9 @@ export function runExpressCreate(
   rawIdea: string,
   numChapters: number,
   profile: CreationProfile,
+  launchCast?: Invitation,
 ) {
-  return callIpc<ProjectDetail>("express_create_cmd", { slug, rawIdea, numChapters, profile });
+  return callIpc<ProjectDetail>("express_create_cmd", { slug, rawIdea, numChapters, profile, launchCast });
 }
 
 export function runContinueOrPivot(params: {
@@ -148,12 +154,26 @@ export function compileDramaPack(slug: string, config?: ScriptCompileConfig) {
   return callIpc<ProjectDetail>("compile_drama_pack_cmd", { slug, config });
 }
 
+/** 仅显示经校验的剧本断点。恢复令牌与本地断点内容绑定。 */
+export interface PendingDirector {
+  ep: number; beats: number;
+  config: ScriptCompileConfig;
+  token: string;
+  preview: string;
+  replace: boolean; low: boolean;
+}
+
+export function listPendingDirectors(slug: string) {
+  return callIpc<PendingDirector[]>("director_pending_cmd", { slug });
+}
+
 export function recompileSingleEpisode(
   slug: string,
   episodeNum: number,
   config?: ScriptCompileConfig,
+  resume?: { token: string; accept: boolean; low: boolean },
 ) {
-  return callIpc<ProjectDetail>("recompile_episode_cmd", { slug, episodeNum, config });
+  return callIpc<ProjectDetail>("recompile_episode_cmd", { slug, episodeNum, config, resume });
 }
 
 export function adaptEpisodePromptDialects(
@@ -280,6 +300,7 @@ export function checkReferenceIp(refTitle: string) {
 }
 
 export function diagnosePremiseCards(params: {
+  launchCast?: Invitation;
   slug: string;
   rawIdea: string;
   profile: CreationProfile;
@@ -287,6 +308,7 @@ export function diagnosePremiseCards(params: {
   refTitle: string;
   refreshCards: boolean;
   refreshFeedback?: string;
+  batchNote?: string;
 }) {
   return callIpc<ProjectDetail>("diagnose_premise_cards_cmd", params);
 }
@@ -295,6 +317,7 @@ export function confirmPremiseAndWrite(params: {
   slug: string;
   selectedTier: string;
   mixNote: string;
+  creativeBrief?: string;
   numChapters: number;
 }) {
   return callIpc<ProjectDetail>("confirm_premise_and_write_cmd", params);

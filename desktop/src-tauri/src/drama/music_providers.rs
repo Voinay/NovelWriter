@@ -271,8 +271,16 @@ pub async fn call_lyria_or_generic(
     root: &Path, base_url: &str, api_key: &str, model: &str, is_gemini: bool, intent: &MusicPromptIntent, compiled: &CompiledMusicPrompt,
 ) -> AppResult<Vec<u8>> {
     let ep = if is_gemini {
-        let m = if model.is_empty() { "lyria-3-clip-preview" } else { model };
-        format!("{base_url}/models/{m}:generateContent")
+        let m = if model.is_empty() { "lyria-4" } else { model };
+        let clean_base = base_url.trim_end_matches('/');
+        let v1beta_base = if clean_base.ends_with("/v1beta") {
+            clean_base.to_string()
+        } else if let Some(stripped) = clean_base.strip_suffix("/v1") {
+            format!("{stripped}/v1beta")
+        } else {
+            format!("{clean_base}/v1beta")
+        };
+        format!("{v1beta_base}/models/{m}:generateContent")
     } else if base_url.ends_with("/generate") || base_url.ends_with("/generations") {
         base_url.to_string()
     } else {
@@ -307,8 +315,19 @@ pub async fn call_lyria_or_generic(
         return resp.bytes().await.map(|b| b.to_vec()).map_err(|e| AppError::llm(e.to_string()));
     }
     let val: Value = resp.json().await.map_err(|e| AppError::llm(e.to_string()))?;
-    if let Some(b64) = val.pointer("/candidates/0/content/parts/0/inlineData/data")
-        .or_else(|| val.get("audio_base64")).or_else(|| val.pointer("/data/0/b64_json")).and_then(Value::as_str)
+    let gemini_b64 = val
+        .pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+        .and_then(|parts| {
+            parts.iter().find_map(|p| {
+                p.pointer("/inlineData/data")
+                    .or_else(|| p.pointer("/inline_data/data"))
+                    .and_then(Value::as_str)
+            })
+        });
+    if let Some(b64) = gemini_b64
+        .or_else(|| val.get("audio_base64").and_then(Value::as_str))
+        .or_else(|| val.pointer("/data/0/b64_json").and_then(Value::as_str))
     {
         return base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| AppError::llm(e.to_string()));
     }

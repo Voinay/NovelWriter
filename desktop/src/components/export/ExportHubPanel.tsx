@@ -1,11 +1,4 @@
-/**
- * ExportHubPanel.tsx —— 工作区 ⑤「导出中心」（上下分区：标准通用创作导出 vs AI-Canvas 深度融合专区）。
- *
- * 严格保持独立创作软件定位：
- * - 上半区输出完全独立通用的 TXT/MD/CSV/JSON 及本地参考音频文件夹，供任何团队或工具使用；
- * - 下半区专门提供与 `AI-Canvas-tauri` 深度绑定的 `.aicanvas`（整剧预排线包）与 `.aicassets` 一键导入通道。
- */
-
+/** 导出中心。独立交付与 AI Canvas 原生包共用工作区，自动后期仅限新项目。 */
 import React, { useState } from "react";
 
 import {
@@ -20,6 +13,8 @@ import {
 import { useI18n } from "../../i18n";
 import { launchAiCanvas, revealOrOpenExport } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
+import { CanvasDestination } from "./CanvasDestination";
+import { PostDelivery, PostOptions } from "./PostDelivery";
 import { useAiCanvasSync } from "./useAiCanvasSync";
 
 import type { AiCanvasExportOptions, GeneralExportOptions } from "../../types";
@@ -79,6 +74,7 @@ export const ExportHubPanel: React.FC = () => {
     }
   };
 
+  const post = !!aiOpts.postMode && aiOpts.postMode !== "off";
   const receipt = sync.delivery?.receipt;
   const syncStatus = {
     needsReview: t("请在 AI Canvas 确认改动", "Review changes in AI Canvas"),
@@ -100,7 +96,7 @@ export const ExportHubPanel: React.FC = () => {
           </h1>
           <p className="m-0 mt-1 text-xs text-[var(--studio-text-secondary)]">
             {t(
-              "上半区输出完全独立通用的四大松耦合文件夹；下半区为 AI-Canvas 深度融合一键开拍归档包。",
+              "可导出通用创作材料，也可创建 AI Canvas 工程或交付归档。",
               "Export decoupled standalone folders for any editor/platform, or build a native AI-Canvas bundle below.",
             )}
           </p>
@@ -182,19 +178,9 @@ export const ExportHubPanel: React.FC = () => {
           <div>
             <span className="ui-badge ui-badge--accent">{t("深度融合专区", "AI-Canvas Bridge")}</span>
             <h2 className="serif-heading text-lg font-bold m-0 mt-1">
-              {t(
-                "🎬 AI-Canvas 一键傻瓜出片专属导入包 (`.aicanvas` + `.aicassets`)",
-                "🎬 AI-Canvas One-Click Series Archive (`.aicanvas` + `.aicassets`)",
-              )}
+              {t("AI Canvas 工程与归档", "AI Canvas projects & archives")}
             </h2>
           </div>
-
-          <p className="m-0 text-xs text-[var(--studio-text-secondary)] leading-relaxed">
-            {t(
-              "首次使用时打包 .aicanvas，再通过 AI Canvas 项目库的「导入」打开。导入后会自动关联，后续可在这里直接同步。",
-              "For the first transfer, build the .aicanvas archive and open it through Import in the AI Canvas project library. The project links automatically after import, and you can then sync directly from here.",
-            )}
-          </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div>
@@ -272,25 +258,33 @@ export const ExportHubPanel: React.FC = () => {
             </div>
           </div>
 
+          <PostOptions options={aiOpts} set={setAiOpts} episodes={activeDetail.dramaPack?.episodes ?? []} />
+          <CanvasDestination busy={Boolean(busyLabel) || sync.submitting || sync.pending}
+            nativePath={lastExportReceipt?.slug === activeDetail.overview.slug
+              ? lastExportReceipt.nativeProjectPath ?? activeDetail.latestCanvasProject : activeDetail.latestCanvasProject}
+            onCreate={() => void triggerExportBundle({ ...aiOpts, nativeProject: true })}
+            onReveal={(path) => void handleOpenPath(path, false)} />
+          {lastExportReceipt?.post && lastExportReceipt.slug === activeDetail.overview.slug &&
+            <PostDelivery key={lastExportReceipt.archiveSha256} receipt={lastExportReceipt} />}
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {sync.target && (
+            {sync.target && !post && (
               <button type="button" className="ui-btn ui-btn--primary"
                 disabled={Boolean(busyLabel) || sync.submitting || sync.pending}
                 onClick={() => void sync.start(aiOpts).catch((err) => {
                   pushToast("error", err instanceof Error ? err.message : String(err));
                 })}>
                 <RefreshCw className="w-4 h-4" aria-hidden="true" />
-                <span>{sync.submitting ? t("正在提交…", "Sending…") : t("同步到 AI Canvas", "Sync to AI Canvas")}</span>
+                <span>{sync.submitting ? t("正在提交…", "Sending…") : t("同步到已关联工程", "Sync to linked project")}</span>
               </button>
             )}
             <button
               type="button"
               disabled={Boolean(busyLabel)}
               onClick={() => void triggerExportBundle(aiOpts)}
-              className={sync.target ? "ui-btn" : "ui-btn ui-btn--primary"}
+              className={sync.target && !post ? "ui-btn" : "ui-btn ui-btn--primary"}
             >
               <PackageCheck className="w-4 h-4" />
-              <span>🚀 打包生成 .aicanvas + .aicassets</span>
+              <span>{t("仅打包归档 .aicanvas + .aicassets", "Build archives only")}</span>
             </button>
 
             <button
@@ -325,9 +319,9 @@ export const ExportHubPanel: React.FC = () => {
             )}
           </div>
 
-          {sync.target && (
+          {sync.target && !post && (
             <p className="m-0 text-xs text-[var(--studio-text-secondary)]" role="status">
-              {sync.target.projectName}
+              {t("当前同步目标", "Sync target")} · {sync.target.projectName} · {sync.target.projectId.slice(-8)}
               {sync.delivery && <> · {receipt ? syncStatus[receipt.status] : t("待 AI Canvas 接收", "Waiting for AI Canvas")}</>}
               {receipt?.message && <> · {receipt.message}</>}
             </p>

@@ -14,18 +14,21 @@ use crate::security::config::resolve_primary_llm_creds;
 use crate::security::model_registry::resolve_provider_creds_by_id;
 use crate::security::role_config::{build_routed_http_client, default_base_for_protocol, normalize_protocol};
 
-/// 单次接口连通性测试回执。
+/// 单次接口连通性测试回执（严格区分服务可达、可列模型与目标模型实调通过三态）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionTestResult {
     pub ok: bool,
+    pub reachable: bool,
+    pub models_listed: bool,
+    pub live_call_verified: bool,
     pub status_code: u16,
     pub elapsed_ms: u64,
     pub model_count: usize,
     pub message: String,
 }
 
-/// 轻量测试接入源连通性（不消耗生成额度，自动按 4 种协议鉴权并统计耗时与模型数）。
+/// 轻量测试接入源连通性（不消耗生成额度，绝不将“能拉取模型列表”包装成“有权生成对话”）。
 pub async fn test_connection_endpoint(
     workspace_root: &Path,
     protocol: &str,
@@ -37,22 +40,31 @@ pub async fn test_connection_endpoint(
     match fetch_models_for_connection(workspace_root, protocol, base_url, api_key_override, provider_id).await {
         Ok(models) => Ok(ConnectionTestResult {
             ok: true,
+            reachable: true,
+            models_listed: !models.is_empty(),
+            live_call_verified: false,
             status_code: 200,
             elapsed_ms: t0.elapsed().as_millis() as u64,
             model_count: models.len(),
             message: if models.is_empty() {
-                "连接成功（该网关未返回模型列表，可手动填写 Model ID）".into()
+                "服务可达（未返回模型列表，可手填 Model ID；目标模型实际生成权限需在真实调用时验证）".into()
             } else {
-                format!("连接成功，检测到 {} 个可用模型", models.len())
+                format!("服务可达并列出 {} 个模型（仅证明列表可读，不代表各模型均有对话权限）", models.len())
             },
         }),
-        Err(e) => Ok(ConnectionTestResult {
-            ok: false,
-            status_code: 0,
-            elapsed_ms: t0.elapsed().as_millis() as u64,
-            model_count: 0,
-            message: e.message,
-        }),
+        Err(e) => {
+            let diag = crate::novel::llm_errors::classify_llm_error(&e.message);
+            Ok(ConnectionTestResult {
+                ok: false,
+                reachable: diag.status_code.is_some(),
+                models_listed: false,
+                live_call_verified: false,
+                status_code: diag.status_code.unwrap_or(0),
+                elapsed_ms: t0.elapsed().as_millis() as u64,
+                model_count: 0,
+                message: format!("{}（{}）", diag.hint, diag.detail),
+            })
+        }
     }
 }
 
@@ -123,7 +135,11 @@ pub async fn fetch_models_for_connection(
     let body: Value = resp.json().await.map_err(|e| AppError::llm(format!("解析模型列表 JSON 失败: {e}")))?;
 
     let mut ids: Vec<String> = if let Some(arr) = body.get("data").and_then(Value::as_array) {
-        arr.iter().filter_map(|it| it.get("id").and_then(Value::as_str).map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect()
+        arr.iter().filter_map(|it| {
+            let raw = it.get("id").and_then(Value::as_str)?.trim();
+            let clean = raw.strip_prefix("models/").unwrap_or(raw).trim();
+            (!clean.is_empty()).then(|| clean.to_string())
+        }).collect()
     } else if let Some(arr) = body.get("models").and_then(Value::as_array) {
         arr.iter().filter_map(|it| {
             let raw = it.get("name").or_else(|| it.get("id")).and_then(Value::as_str)?.trim();

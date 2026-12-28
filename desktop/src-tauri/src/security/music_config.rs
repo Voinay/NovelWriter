@@ -96,6 +96,7 @@ pub struct MusicSettingsInput {
 pub struct MaskedMusicSettings {
     pub cloud_endpoints: Vec<MaskedMusicCloudEndpoint>,
     pub local: MaskedLocalMusicSettings,
+    pub google_ai_studio_key_configured: bool,
 }
 
 /// 连接测试与模型探测结果。
@@ -168,7 +169,9 @@ pub fn load_masked_music_settings(workspace_root: &Path) -> MaskedMusicSettings 
         api_key_configured: !loc.and_then(|v| v.get("api_key")).and_then(Value::as_str).unwrap_or("").trim().is_empty(),
         model: loc.and_then(|v| v.get("model")).and_then(Value::as_str).unwrap_or("").to_string(),
     };
-    MaskedMusicSettings { cloud_endpoints, local }
+    let google_ai_studio_key_configured =
+        crate::drama::music_lyria_pack::resolve_google_ai_studio_api_key(workspace_root).is_some();
+    MaskedMusicSettings { cloud_endpoints, local, google_ai_studio_key_configured }
 }
 
 /// 保存音乐引擎配置（保留既有未覆盖密钥，写入 `0600` 凭据仓）。

@@ -113,6 +113,8 @@ export const RoleBindingsSection: React.FC<RoleBindingsSectionProps> = ({
             thinkingOverride: "inherit",
           };
           const eff = effectiveRoles[role.id];
+          const selected = b.primaryModelId === REUSE_PROSE_ID ? bindings.prose?.primaryModelId : b.primaryModelId;
+          const activeModel = models.find((m) => m.id === selected)?.modelId ?? eff?.effectiveModel ?? "";
           const thinkingValue: ThinkingOverride = b.thinkingOverride ?? "inherit";
 
           return (
@@ -135,6 +137,11 @@ export const RoleBindingsSection: React.FC<RoleBindingsSectionProps> = ({
               </div>
 
               <p className="m-0 text-[11px] text-[var(--studio-text-muted)]">{role.hint}</p>
+              {role.id === "reasoning" && /deepseek.*flash/i.test(activeModel) && (
+                <p className="m-0 text-xs text-[var(--studio-text-muted)]">
+                  DeepSeek Flash 在复杂分镜测试中出现过结构缺失和动作衔接问题。建议先试编一集，核对分镜与提示词后再批量制作。
+                </p>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                 <label className="space-y-1">

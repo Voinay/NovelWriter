@@ -103,7 +103,6 @@ pub fn resolve_seed_domain_data(workspace_root: Option<&Path>, genre_or_hint: &s
     let domains = doc.get("domains").cloned().unwrap_or_else(|| json!({}));
     let key = genre_or_hint.trim();
     let text_low = raw_text.to_lowercase();
-    let combined = format!("{} {}", key.to_lowercase(), text_low);
     if let Some(hit) = infer_domain_from_text(&text_low) {
         if matches!(key, "" | "auto" | "urban_folklore" | "modern_folklore" | "superpower_action") {
             if let Some(d) = domains.get(hit) {
@@ -121,10 +120,8 @@ pub fn resolve_seed_domain_data(workspace_root: Option<&Path>, genre_or_hint: &s
             }
         }
     }
-    let picked = infer_domain_from_text(&combined)
-        .unwrap_or(if combined.contains("异能") { "modern_urban_campus" } else { "modern_folklore" });
-    let data = domains.get(picked).or_else(|| domains.get("modern_folklore")).cloned().unwrap_or_else(|| json!({}));
-    (picked.to_string(), data)
+    // 缺少对应题材时不借用其他题材的职业、规则或黑名单。
+    (String::new(), Value::Null)
 }
 
 /// 兼容旧签名的口味与场景预算合同入口。
@@ -132,23 +129,23 @@ pub fn build_tone_and_payoff_contract(flavor_ids: &[String], raw_text: &str) -> 
     build_tone_and_payoff_contract_for_curve(flavor_ids, raw_text, "")
 }
 
-/// 按爽感配方、原文与开篇曲线生成精炼防虐主与场景收敛合同。
+/// 按爽感配方、原文与开篇曲线生成「以读者上头体验为核心」的柔性创作准则（取代僵硬的机械死锁）。
 pub fn build_tone_and_payoff_contract_for_curve(flavor_ids: &[String], raw_text: &str, opening_curve: &str) -> String {
     let light_flavor = flavor_ids.iter().any(|f| {
         matches!(f.as_str(), "misunderstanding_comedy" | "info_gap_counterattack" | "hidden_master_reveal" | "rule_bug_underdog" | "broke_duo_adventure")
     });
-    let light_text = ["轻喜", "迪化", "搞笑", "扮猪吃老虎", "恶霸", "打脸", "逆袭", "校花", "爽"].iter().any(|w| raw_text.contains(w));
+    let light_text = ["轻喜", "迪化", "搞笑", "扮猪吃老虎", "恶霸", "打脸", "逆袭", "校花", "爽", "暖愈", "冷幽默"].iter().any(|w| raw_text.contains(w));
     let mut out = String::from(
-        "【叙事与场景预算合同】：\n\
-1. 单章场景收敛：每章最多 1～2 个场景地点，主冲突现场占 ≥ 65% 篇幅，严禁走马灯切场；\n\
-2. 身份本土化与单一觉醒因果：严禁硬焊违和兼职/无关题材器物，严禁获得能力前先触发副作用；\n\
-3. 信息与钩子克制：每章规则演示至多 1～2 处（忌反复测试像教程），章末悬念至多 1～2 个且有因果关联，非系统文禁塞伪系统面板；",
+        "【读者体验与反枯燥准则】：\n\
+1. 零门槛常识落地：前 500 字绝不堆砌陌生行业黑话，所有大场面或奇幻异象必须用普通人秒懂的生活常识与感官画面呈现；\n\
+2. 人物来历与锚点必现：抓完开篇钩子后，务必用轻倒叙、自然补叙或活人吐槽交代主角是谁、从哪来、和搭档怎么凑到一起的，让读者先爱上活人再看故事；\n\
+3. 严禁“全员好人修机器”与问答水字数：每单元必须有活人阻力（撒谎/隐瞒/私心/对立）与至少 1 次认知反转（原以为是 A，结果居然是 B），禁止靠一问一答解释设定撑篇幅；",
     );
     if light_flavor || light_text {
         if opening_curve == "NOVICE_AWAKENING_GROWTH" {
-            out.push_str("\n4. 轻喜成长与禁虐主：严禁永久致残/删亲人遗留语音等虐主苦情代价；第 1 章专心演透失控社死与盲人摸象（严禁一节课速通或强行第 1 章熟练反杀），第 2 章必须完整兑现有趣升级法与首次歪打正着反杀/迪化名场面！");
+            out.push_str("\n4. 轻喜成长与高光爽感：严禁无意义的苦情虐主；保留鲜活斗嘴与人物反差幽默，前 2 章务必给出痛快的反差名场面与情绪宣泄！");
         } else {
-            out.push_str("\n4. 轻喜爽感与禁虐主：严禁永久致残、面部瘫痪或删亲人遗留语音等虐主苦情代价；第 1～2 章必须完整兑现至少 1 次痛快的当众反杀/迪化或实在翻盘，严禁拖到第 4 章！");
+            out.push_str("\n4. 趣味反差与奇观爽感：绝不把奇幻/轻喜写死成严肃检修手册！高光奇观要写得绚丽痛快，日常互动要有烟火气与活人笑点。");
         }
     }
     out
@@ -160,7 +157,7 @@ pub fn resolve_engine_playbook(workspace_root: Option<&Path>, bible: &Value, gen
 }
 
 fn strip_negated_clauses(text: &str) -> String {
-    Regex::new(r"(?:严禁|禁止|不要|别写|拒绝|切忌)[^，。；！？\n（）()]{0,18}")
+    Regex::new(r"(?:严禁|禁止|不要|别写|拒绝|切忌|杜绝)[^。；！？\n]{0,60}")
         .map(|re| re.replace_all(text, "").into_owned())
         .unwrap_or_else(|_| text.to_string())
 }

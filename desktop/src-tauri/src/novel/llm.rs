@@ -17,13 +17,20 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 use crate::novel::json_parser::extract_json_payload;
+use crate::novel::llm_errors::{append_request_ledger, classify_llm_error, ledger_entry};
 use crate::novel::llm_log::emit_runtime_log;
-use crate::novel::llm_protocols::send_protocol_request;
+use crate::novel::llm_negotiate::should_halt_fallback;
+use crate::novel::llm_protocols::{resolve_effective_max_tokens, send_protocol_request_tracked};
 use crate::novel::llm_stream::StreamCounters;
 use crate::response::{AppError, AppResult};
 use crate::security::config::{resolve_slot_chain, EndpointSpec};
 use crate::security::role_config::build_routed_http_client;
 
+pub(crate) mod director_budget;
+mod json_policy;
+mod production_budget;
+pub(crate) use json_policy::JsonPolicy;
+mod draft;
 mod account;
 
 /// 推送给前端顶部进度条的实时事件载荷。
@@ -120,27 +127,19 @@ impl LLMClient {
         system_prompt: &str,
         user_prompt: &str,
         expect_json: bool,
+        attempts: u64,
         max_tokens: Option<u32>,
-    ) -> Result<String, String> {
-        let client = build_routed_http_client(&self.workspace_root, &spec.base_url, spec.timeout_sec, None)
-            .map_err(|e| e.message)?;
-
-        let mut last_err = String::new();
-        for attempt in 1..=3 {
+    ) -> Result<String, (String, bool)> {
+        let client = build_routed_http_client(&self.workspace_root, &spec.base_url, spec.timeout_sec, None).map_err(|e| (e.message, false))?;
+        let (eff_max, mt_source) = resolve_effective_max_tokens(spec, max_tokens);
+        let mt_lbl = eff_max.map(|v| format!("{v}({mt_source})")).unwrap_or_else(|| "provider_default".into());
+        let (mut last_err, mut last_billed, mut physical_seq) = (String::new(), false, 0u8);
+        for attempt in 1..=attempts {
             let t0 = Instant::now();
             let counters = Arc::new(StreamCounters::default());
-            self.push_log(
-                step,
-                "info",
-                &format!(
-                    "尝试 #{attempt}/3 → {} [{} · 思考:{} · 空闲超时:{}s]",
-                    spec.display_label, spec.protocol, spec.thinking, spec.timeout_sec
-                ),
-            );
+            self.push_log(step, "info", &format!("尝试 #{attempt}/{attempts} → {} [{} · 思考:{} · max_tokens:{mt_lbl} · 空闲超时:{}s]", spec.display_label, spec.protocol, spec.thinking, spec.timeout_sec));
             let hb_task = self.progress_ctx.clone().map(|(h, proj, stg, pct)| {
-                let lbl = spec.display_label.clone();
-                let think = spec.thinking.clone();
-                let cnt = Arc::clone(&counters);
+                let (lbl, think, cnt) = (spec.display_label.clone(), spec.thinking.clone(), Arc::clone(&counters));
                 emit_progress(Some(&h), &proj, &stg, &format!("正在调用 {lbl}（思考:{think} · 第 {attempt} 次）..."), pct);
                 tokio::spawn(async move {
                     let mut sec = 0u64;
@@ -149,88 +148,66 @@ impl LLMClient {
                         sec += 2;
                         let out_c = cnt.content_chars.load(Ordering::Relaxed);
                         let rsn_c = cnt.reasoning_chars.load(Ordering::Relaxed);
-                        let msg = if out_c > 0 {
-                            format!("{lbl} 正在流式输出（已收 {out_c} 字 · 第 {attempt} 次 · {sec}s）...")
-                        } else if rsn_c > 0 {
-                            format!("{lbl} 思考中（已思考 {rsn_c} 字 · 第 {attempt} 次 · {sec}s）...")
-                        } else {
-                            format!("正在等待 {lbl} 首字响应（第 {attempt} 次 · 已耗时 {sec}s）...")
-                        };
+                        let msg = if out_c > 0 { format!("{lbl} 正在流式输出（已收 {out_c} 字 · 第 {attempt} 次 · {sec}s）...") }
+                            else if rsn_c > 0 { format!("{lbl} 思考中（已思考 {rsn_c} 字 · 第 {attempt} 次 · {sec}s）...") }
+                            else { format!("正在等待 {lbl} 首字响应（第 {attempt} 次 · 已耗时 {sec}s）...") };
                         emit_progress(Some(&h), &proj, &stg, &msg, pct);
                     }
                 })
             });
 
-            let res = send_protocol_request(
-                &client,
-                spec,
-                system_prompt,
-                user_prompt,
-                expect_json,
-                max_tokens,
-                Some(&counters),
-            )
-            .await;
+            let outcome = send_protocol_request_tracked(&client, spec, system_prompt, user_prompt, expect_json, max_tokens, Some(&counters)).await;
             if let Some(t) = hb_task { t.abort(); }
             let elapsed = (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0;
 
-            match res {
+            for pa in &outcome.attempts {
+                physical_seq = physical_seq.saturating_add(1);
+                let diag = pa.error.as_deref().map(classify_llm_error);
+                let mut entry = ledger_entry(step, slot, &spec.protocol, &spec.model, physical_seq, pa.ok, pa.param_changes.clone(), diag.as_ref(), pa.elapsed_sec);
+                if pa.status_code.is_some() { entry.status_code = pa.status_code; }
+                entry.may_have_billed = pa.may_have_billed || entry.may_have_billed;
+                append_request_ledger(self.log_dir.as_deref(), &entry);
+            }
+
+            match outcome.result {
                 Ok(reply) => {
                     let out_chars = reply.text.chars().count();
                     self.log_telemetry(&json!({
-                        "step": step,
-                        "slot": slot,
-                        "protocol": spec.protocol,
-                        "provider": spec.provider,
-                        "model": spec.model,
-                        "thinking": spec.thinking,
-                        "elapsed_sec": elapsed,
-                        "attempt": attempt,
-                        "streamed": reply.streamed,
-                        "output_chars": out_chars,
-                        "reasoning_chars": reply.reasoning_chars,
-                        "finish_reason": reply.finish_reason,
+                        "step": step, "slot": slot, "protocol": spec.protocol, "provider": spec.provider,
+                        "model": spec.model, "thinking": spec.thinking, "elapsed_sec": elapsed,
+                        "attempt": attempt, "physical_attempts": physical_seq, "streamed": reply.streamed,
+                        "output_chars": out_chars, "reasoning_chars": reply.reasoning_chars,
+                        "finish_reason": reply.finish_reason, "stage_max_tokens": max_tokens,
+                        "model_max_tokens_override": spec.max_tokens_override, "effective_max_tokens": eff_max, "max_tokens_source": mt_source,
                     }));
-                    self.push_log(
-                        step,
-                        "success",
-                        &format!(
-                            "✓ {} 完成（耗时 {elapsed}s · 输出 {out_chars} 字{}{}{}）",
-                            spec.display_label,
-                            if reply.reasoning_chars > 0 { format!(" · 思考 {} 字", reply.reasoning_chars) } else { String::new() },
-                            if reply.streamed { " · 流式" } else { "" },
-                            reply.finish_reason.as_deref().map(|r| format!(" · finish={r}")).unwrap_or_default(),
-                        ),
-                    );
-                    if matches!(reply.finish_reason.as_deref(), Some("length" | "max_tokens" | "MAX_TOKENS")) {
-                        self.push_log(
-                            step,
-                            "warn",
-                            &format!("⚠️ {} 触发 max_tokens 上限截断（输出 {out_chars} 字），建议在「模型中心」调大该模型 Max Tokens", spec.display_label),
-                        );
+                    if reply.text.trim().is_empty() && super::llm_stream::exhausted(reply.finish_reason.as_deref()) {
+                        let msg = format!("{} 输出达到上限且无正文（可能已计费），跳过重试与切换", spec.display_label);
+                        self.push_log(step, "warn", &msg);
+                        return Err((msg, true));
+                    }
+                    self.push_log(step, "success", &format!("✓ {} 完成（耗时 {elapsed}s · 输出 {out_chars} 字{}{}{}）", spec.display_label, if reply.reasoning_chars > 0 { format!(" · 思考 {} 字", reply.reasoning_chars) } else { String::new() }, if reply.streamed { " · 流式" } else { "" }, reply.finish_reason.as_deref().map(|r| format!(" · finish={r}")).unwrap_or_default()));
+                    if super::llm_stream::exhausted(reply.finish_reason.as_deref()) {
+                        self.push_log(step, "warn", &format!("⚠️ {} 触发 max_tokens 上限截断（输出 {out_chars} 字），建议在「模型中心」调大 Max Tokens", spec.display_label));
                     }
                     return Ok(reply.text);
                 }
                 Err(e) => {
-                    last_err = e.clone();
-                    let stop_retry = e.contains("HTTP 400") || e.contains("HTTP 401") || e.contains("HTTP 403") || e.contains("HTTP 404") || e.contains("HTTP 429");
-                    self.push_log(
-                        step,
-                        if stop_retry || attempt == 3 { "error" } else { "warn" },
-                        &format!("✗ {} 第 {attempt} 次失败（{elapsed}s）：{e}", spec.display_label),
-                    );
+                    let diag = classify_llm_error(&e);
+                    let billed = outcome.may_have_billed || diag.may_have_billed;
+                    last_billed = billed;
+                    last_err = format!("{}（{}）", diag.hint, diag.detail);
+                    let stop_retry = !diag.retryable || billed;
+                    self.push_log(step, if stop_retry || attempt == attempts { "error" } else { "warn" }, &format!("✗ {} 第 {attempt} 次失败（{elapsed}s）[{}]{}：{}", spec.display_label, diag.category, if billed { "·可能已计费" } else { "" }, diag.hint));
                     if let Some((ref h, ref proj, ref stg, pct)) = self.progress_ctx {
-                        let brief: String = e.chars().take(72).collect();
-                        emit_progress(Some(h), proj, stg, &format!("{} 第 {attempt} 次失败({brief})，准备重试...", spec.display_label), pct);
+                        let brief: String = diag.hint.chars().take(72).collect();
+                        emit_progress(Some(h), proj, stg, &format!("{} 第 {attempt} 次失败({brief})", spec.display_label), pct);
                     }
-                    if stop_retry {
-                        break;
-                    }
+                    if stop_retry || attempt == attempts { break; }
                 }
             }
             tokio::time::sleep(Duration::from_millis(800 * attempt)).await;
         }
-        Err(last_err)
+        Err((last_err, last_billed))
     }
 
     fn build_fallback_chain(&self, slot: &str) -> AppResult<Vec<EndpointSpec>> {
@@ -249,7 +226,7 @@ impl LLMClient {
 
     /// 调用文本生成槽位（按主备模型链自动降级）。
     pub async fn call_text(&self, slot: &str, step: &str, system_prompt: &str, user_prompt: &str, max_tokens: Option<u32>) -> AppResult<String> {
-        if let Some(text) = self.account_text(slot, step, system_prompt, user_prompt).await? {
+        if let Some((_, text)) = self.account_text(slot, step, system_prompt, user_prompt).await? {
             return Ok(text);
         }
         let chain = self.build_fallback_chain(slot)?;
@@ -261,39 +238,57 @@ impl LLMClient {
             if idx > 0 {
                 self.push_log(step, "warn", &format!("主候选失败，自动降级切换至备用模型：{}", spec.display_label));
             }
-            match self.chat_one(spec, slot, step, system_prompt, user_prompt, false, max_tokens).await {
+            match self.chat_one(spec, slot, step, system_prompt, user_prompt, false, 3, max_tokens).await {
                 Ok(txt) => return Ok(txt),
-                Err(e) => errors.push(e),
+                Err((e, billed)) => {
+                    errors.push(e);
+                    if should_halt_fallback(billed) {
+                        self.push_log(step, "error", "上次请求可能已计费，已阻断自动切换备用模型以防重复扣费");
+                        break;
+                    }
+                }
             }
         }
         Err(AppError::llm(format!("槽位 [{slot}] 调用失败: {}", errors.join(" | "))))
     }
 
-    /// 调用结构化 JSON 生成槽位（含内嵌引号防截断约束、截断诊断与残片自动降级）。
-    pub async fn call_json(&self, slot: &str, step: &str, system_prompt: &str, user_prompt: &str, max_tokens: Option<u32>) -> AppResult<Value> {
+    /// 留下实际成功的端点和预算供同一轮局部修订使用。路由仅在内存中流转。
+    pub(crate) async fn json_draft(&self, slot: &str, step: &str, system_prompt: &str, user_prompt: &str, max_tokens: Option<u32>, policy: JsonPolicy) -> AppResult<(Value, draft::Route, Option<u32>)> {
         let json_sys = format!(
             "{system_prompt}\n\n【JSON 语法硬约束】：顶层必须返回单个完整 JSON Object `{{...}}`（严禁只返回数组 `[...]` 或残缺片段）；JSON 字符串值内部引用台词、地名、法器名时一律使用『』或中文弯引号“”，严禁在字符串值内部出现未转义的英文直双引号 `\"`！"
         );
-        if let Some(raw) = self.account_text(slot, step, &json_sys, user_prompt).await? {
-            return account::parse_object(&raw);
+        if let Some((choice, raw)) = self.account_text(slot, step, &json_sys, user_prompt).await? {
+            return Ok((account::parse_object(&raw, &policy)?, draft::Route::Account(choice), max_tokens));
         }
-        let chain = self.build_fallback_chain(slot)?;
+        let mut chain = self.build_fallback_chain(slot)?;
+        if let JsonPolicy::Director(_,low)=policy {
+            if low {director_budget::retry_low(&mut chain)?;}
+            for spec in &mut chain {
+                if director_budget::prefer_output(spec) {
+                    self.push_log(step, "info", &format!("导演分组 {} 自动模式优先输出正文，关闭额外思考",spec.model));
+                }
+            }
+        }
         let chain_desc = chain.iter().map(|s| s.display_label.as_str()).collect::<Vec<_>>().join(" → ");
         let in_chars = json_sys.chars().count() + user_prompt.chars().count();
         self.push_log(step, "info", &format!("槽位 [{slot}] 启动 JSON 编译 | 输入 {in_chars} 字 | 候选链：{chain_desc}"));
         let mut errors = Vec::new();
-        for (idx, spec) in chain.iter().enumerate() {
-            if idx > 0 {
-                self.push_log(step, "warn", &format!("上一候选失败，自动降级切换至：{}", spec.display_label));
-            }
-            match self.chat_one(spec, slot, step, &json_sys, user_prompt, true, max_tokens).await {
+        for (idx, spec) in chain.iter_mut().enumerate() {
+            let max_tokens = production_budget::stage_limit(&policy, step, spec, max_tokens);
+            if idx > 0 { self.push_log(step, "warn", &format!("上一候选失败，自动降级切换至：{}", spec.display_label)); }
+            match self.chat_one(spec, slot, step, &json_sys, user_prompt, true, 3, max_tokens).await {
+                Ok(raw) if policy.labels_only(&raw) => {
+                    return Err(AppError::llm("导演仅返回字段名或空表，缺少实际分镜，未自动换模"));
+                }
                 Ok(raw) => match extract_json_payload(&raw) {
-                    Ok(val) if val.as_object().is_some_and(|m| m.len() >= 2 || m.values().any(Value::is_array)) => return Ok(val),
-                    Ok(_) => {
-                        let msg = format!("{}: 返回了非完整顶层 Object 残片（共 {} 字）", spec.model, raw.chars().count());
-                        self.push_log(step, "error", &msg);
-                        errors.push(msg);
-                    }
+                    Ok(mut val) => match policy.validate(&mut val, &raw) {
+                        Ok(()) => return Ok((val, draft::Route::Api(Box::new(spec.clone())), max_tokens)),
+                        Err(reason) => {
+                            let msg = format!("{}: {reason}", spec.model);
+                            self.push_log(step, "error", &msg);
+                            errors.push(msg);
+                        }
+                    },
                     Err(e) => {
                         let tail: String = raw.chars().rev().take(80).collect::<String>().chars().rev().collect();
                         let msg = format!("{}: {}（共 {} 字，末尾片段: …{}）", spec.model, e.message, raw.chars().count(), tail.replace('\n', " "));
@@ -301,7 +296,13 @@ impl LLMClient {
                         errors.push(msg);
                     }
                 },
-                Err(e) => errors.push(e),
+                Err((e, billed)) => {
+                    errors.push(e);
+                    if should_halt_fallback(billed) {
+                        self.push_log(step, "error", "上次请求可能已计费，已阻断自动切换备用模型以防重复扣费");
+                        break;
+                    }
+                }
             }
         }
         Err(AppError::llm(format!("槽位 [{slot}] JSON 调用失败: {}", errors.join(" | "))))

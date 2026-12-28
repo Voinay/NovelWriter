@@ -17,7 +17,10 @@ import type { CategoryFilter, SourceFilter } from "./SkillListPane";
 import type { SkillCategory, SkillDetail, SkillScope, SkillSummary } from "../../types";
 
 const toCategory = (raw?: string): SkillCategory => {
-  if (raw === "structure" || raw === "plot" || raw === "craft" || raw === "polish" || raw === "cinema") {
+  if (
+    raw === "structure" || raw === "plot" || raw === "craft"
+    || raw === "polish" || raw === "cinema" || raw === "commercial"
+  ) {
     return raw;
   }
   return "craft";

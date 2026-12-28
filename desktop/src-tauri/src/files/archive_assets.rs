@@ -17,7 +17,7 @@ use tar::{Builder, Header};
 
 use crate::drama::voice_actions::MAX_AUDIO_UPLOAD_BYTES;
 use crate::files::archive_assets_ext::{
-    append_extra_voice_cards, build_voice_notes, extract_voice_transcript, find_matching_voice,
+    append_extra_voice_cards, bind_voice_clips, build_voice_notes, find_matching_voice,
     format_char_visual_notes, format_prop_visual_notes, format_scene_visual_notes,
 };
 use crate::files::archive_ref_images::{append_locked_variant_cards, bind_reference_images_to_assets, media_kind_for_path};
@@ -218,28 +218,8 @@ pub fn build_whitelisted_assets_and_media(
                 card["weaponIds"] = json!(w_ids);
             }
 
-            let reference = matched_v.filter(|_| include_voice_media).and_then(|v| v.get("local_reference_audio"));
-            if let (Some(reference), Some((ext, source))) = (reference, read_bound_voice(proj_dir, reference)?) {
-                let mid = format!("media-voice-{cid}");
-                let rel_media_path = format!("media/{mid}.{ext}");
-                let clip_id = format!("clip-{cid}-ref");
-                let transcript = extract_voice_transcript(matched_v, voice_text);
-                let mut clip = json!({
-                    "id": clip_id, "kind": "timbre", "label": format!("{cname}·参考声纹"),
-                    "audioUrl": format!("aicasset-media:{mid}"), "transcript": transcript,
-                    "createdAt": ts, "updatedAt": ts
-                });
-                if let Some(duration) = reference.get("duration_sec").and_then(Value::as_f64).filter(|duration| *duration > 0.0) {
-                    clip["durationSec"] = json!(duration);
-                }
-                card["voiceClips"] = json!([clip]);
-                card["primaryVoiceClipId"] = json!(clip_id);
-                media_blobs.push(PackedMediaBlob {
-                    media_id: mid,
-                    rel_media_path: rel_media_path.clone(),
-                    archive_rel: format!("assets/{rel_media_path}"),
-                    source,
-                });
+            if let Some(voice) = matched_v.filter(|_| include_voice_media) {
+                bind_voice_clips(proj_dir, voice, &mut card, &mut media_blobs, ts, voice_text)?;
             }
             chars_out.push(card);
         }

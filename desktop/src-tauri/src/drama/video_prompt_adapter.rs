@@ -1,7 +1,7 @@
 //! 多模型视频提示词适配规格（MiniMax H3 / Seedance 2.0 / Seedance 2.5 / Alibaba HappyWan）。
 //!
 //! 融合「电影小说化分镜规范（Realman 6 支柱）」与各模型原生多模态参考上限：
-//! - MiniMax H3：4–15s，图 ≤ 9、音频 ≤ 3、混合总数 ≤ 12，官方 ≤ 7000 字；
+//! - MiniMax H3：4–15s，图 ≤ 9、音频 ≤ 3、混合总数 ≤ 12，本地交付预算 6800 字符；
 //! - Seedance 2.0：4–15s，图 ≤ 9、音频 ≤ 3、混合总数 ≤ 12；
 //! - Seedance 2.5：4–30s，图 ≤ 30、音频 ≤ 10、混合总数 ≤ 30；
 //! - Alibaba HappyWan：2–45s 单次连贯多镜直出，图 ≤ 50、视频 ≤ 10、音频 ≤ 10、总参考 ≤ 70，支持时间戳局部精编。
@@ -168,21 +168,41 @@ pub fn strip_object_speaker_mouths(block: &mut Value, object_names: &[String]) {
     if out != raw { block["prompt"] = serde_json::json!(out); }
 }
 
-/// 按目标视频模型硬上限裁剪单块 `referenced_assets`（并在正文漏写 `@drama` 时于时间轴前确定性补齐）。
+/// 规整单块时长与正文；禁止上游静默裁剪 `referenced_assets`，仅去重保留全量并记录 `ref_limit_overflow`。
 pub fn enforce_video_block_limits(block: &mut Value, spec: VideoModelSpec) {
     if let Some(dur) = block.get("duration_sec").and_then(Value::as_u64) {
         block["duration_sec"] = serde_json::json!((dur as u32).clamp(spec.min_sec, spec.max_sec));
     }
+    let mut overflow_meta: Option<Value> = None;
     if let Some(refs) = block.get_mut("referenced_assets").and_then(Value::as_array_mut) {
-        let (mut kept, mut visual_n, mut audio_n) = (Vec::new(), 0usize, 0usize);
+        let mut kept: Vec<Value> = Vec::with_capacity(refs.len());
+        let mut seen = std::collections::HashSet::new();
+        let (mut visual_n, mut audio_n) = (0usize, 0usize);
+        let mut excess: Vec<String> = Vec::new();
         for item in refs.iter() {
-            if kept.len() >= spec.max_total_refs { break; }
-            let s = item.as_str().unwrap_or("");
-            if s.contains("#voice/") {
-                if audio_n < spec.max_audios { audio_n += 1; kept.push(item.clone()); }
-            } else if visual_n < spec.max_images { visual_n += 1; kept.push(item.clone()); }
+            let s = item.as_str().unwrap_or("").trim().to_string();
+            if s.is_empty() || !seen.insert(s.clone()) { continue; }
+            let is_aud = s.contains("#voice/");
+            let would_over = kept.len() >= spec.max_total_refs
+                || (is_aud && audio_n >= spec.max_audios)
+                || (!is_aud && visual_n >= spec.max_images);
+            if is_aud { audio_n += 1; } else { visual_n += 1; }
+            if would_over { excess.push(s); }
+            kept.push(item.clone());
         }
         *refs = kept;
+        if visual_n > spec.max_images || audio_n > spec.max_audios || visual_n + audio_n > spec.max_total_refs {
+            overflow_meta = Some(serde_json::json!({
+                "raw_visual": visual_n, "raw_audio": audio_n,
+                "max_images": spec.max_images, "max_audios": spec.max_audios,
+                "max_total": spec.max_total_refs, "excess_assets": excess,
+            }));
+        }
+    }
+    if let Some(meta) = overflow_meta {
+        block["ref_limit_overflow"] = meta;
+    } else if let Some(obj) = block.as_object_mut() {
+        obj.remove("ref_limit_overflow");
     }
     if let Some(prompt) = block.get("prompt").and_then(Value::as_str) {
         let mut normalized = sanitize_dialect_prompt(prompt, spec);
@@ -202,9 +222,7 @@ pub fn enforce_video_block_limits(block: &mut Value, spec: VideoModelSpec) {
                 };
             }
         }
-        if normalized.chars().count() > spec.max_prompt_chars {
-            normalized = normalized.chars().take(spec.max_prompt_chars).collect();
-        }
+        // 保留完整声音、对白与控制符。以最终绑定后的实际长度决定是否放行。
         block["prompt"] = serde_json::json!(normalized);
     }
 }
@@ -237,9 +255,14 @@ mod tests {
         assert!(!p.contains("。。"));
         assert!(!p.contains("\r\n"));
         let refs = blk["referenced_assets"].as_array().unwrap();
-        assert_eq!(refs.len(), 12);
-        assert_eq!(refs.iter().filter(|v| v.as_str().unwrap().contains("#voice/")).count(), 3);
-        assert_eq!(refs.iter().filter(|v| !v.as_str().unwrap().contains("#voice/")).count(), 9);
+        assert_eq!(refs.len(), 14);
+        assert_eq!(refs.iter().filter(|v| v.as_str().unwrap().contains("#voice/")).count(), 4);
+        assert_eq!(refs.iter().filter(|v| !v.as_str().unwrap().contains("#voice/")).count(), 10);
+        assert_eq!(blk["ref_limit_overflow"]["raw_visual"], 10);
+        assert_eq!(blk["ref_limit_overflow"]["raw_audio"], 4);
+        let excess = blk["ref_limit_overflow"]["excess_assets"].as_array().unwrap();
+        assert!(excess.iter().any(|v| v.as_str().unwrap().contains("prop-003")));
+        assert!(excess.iter().any(|v| v.as_str().unwrap().contains("char-004#voice")));
     }
 
     #[test]
@@ -297,4 +320,14 @@ mod tests {
         assert!(fp.contains("参考锚定：@drama{char-003:座钟}、@drama{scene-001:凶宅客厅}。"));
         assert!(!fp.contains("座钟嘴部清楚") && fp.contains("座钟保持原物外观不长嘴"));
     }
+}
+
+/// 在最终写回点检查本地交付预算，避免截出结构损坏的提示词。
+pub(super) fn length_gaps(ep: &Value, spec: VideoModelSpec) -> Vec<Value> {
+    ep["video_15s_blocks"].as_array().into_iter().flatten().enumerate()
+        .filter_map(|(i,b)| {
+            let size = b["prompt"].as_str()?.chars().count();
+            (size > spec.max_prompt_chars).then(|| serde_json::json!({"block_index":i+1,
+                "reason":format!("提示词 {size} 字符超出 {} 本地预算 {}，完整保留，需精简",spec.id,spec.max_prompt_chars)}))
+        }).collect()
 }
