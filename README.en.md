@@ -26,27 +26,28 @@ NovelWriter Studio is a local-first writing and pre-production workspace. Write 
 
 | Goal | Workspace | Output |
 |---|---|---|
-| Start a book or continue a serial | ① Setup → ② Novel | Story bible, chapters and revisions |
+| Browse examples & get started fast | **Top bar → Inspiration Gallery** | 6 fictional multi-genre examples with sample previews and one-click setup fill |
+| Start a book or continue a serial | ① Setup → ② Novel | Story bible, chapters, blind review, diff revisions and history |
 | **Make a standalone short film or brand story** | **① Setup → Short Film Studio (zero-chapter)** | **Single/dual pitches, blind review, script, director storyboard, reference edges & `.aicanvas`** |
-| Bring a cast into another story | IP Vault → ① Setup | Acting credits, casting choices and new roles |
+| Bring a cast into another story | IP Vault → ① Setup | Acting credits, cross-project casting, fitting room and new roles |
 | Plan a holiday short, merchandise story or brand collaboration | ① Setup → Single-IP stories and promotion | Brief, pitches, approved draft or standalone copy |
-| Record an audiobook | ④ Assets → ⑤ Audiobook | Voice references, line readings and chapter MP3s |
-| Adapt a serial for the screen | ③ Script → ④ Assets → ⑥ Board → ⑦ Export | Scripts, shot lists, model prompts and a production project |
+| Record a multi-voice audiobook & manage music | ④ Assets → ⑤ Audiobook | Voice references, line readings, imported/locked music tracks and chapter MP3s |
+| Adapt a serial for the screen | ③ Script → ④ Assets → ⑥ Board → ⑦ Export | Scripts, duration control, shot lists, multi-model prompts and a production project |
 
 ## Standalone Short Film Studio: from brief to shoot-ready AI-Canvas handoff
 
-Start a short film without creating novel chapters, completely isolated from the serial-novel pipeline:
+Start a short film without creating novel chapters (or open from an existing IP or commercial brief), completely isolated from the serial-novel pipeline:
 
-- **Pitches & blind selection**: Use your own draft with zero LLM calls, generate a fast single pitch, or compare dual pitches with optional shuffled anonymous recommendation (supporting ties, full rejections, and manual overrides) while preserving source materials and creative scope (`open` / `limited` / `faithful`).
-- **Script & autonomous director references**: Skills filter automatically by role; the director declares core assets and multi-state variants (e.g. before/after prop changes or day/night lighting) without polluting cast sheets with off-screen voices or background set dressing, backed by instant deterministic local linting. See [short-film references](./docs/short-film-references.md).
-- **Visual delivery & mother-image edges**: Supports selectable aspect ratios (`16:9`, `9:16`, etc.), four-tier visual style inheritance and explicit override (never forcing realistic style onto animation or neutral briefs), truthful asset metadata without fabricated defaults, and automatic `Canvas[0]` mother→variant dependency edges (`right → left` + `@drama` image-to-image anchors).
-- **Subtitles, audio timelines & multi-model preflight**: Preserves overlay copy, music cues, and per-role [thinking effort](./docs/thinking-effort.md) settings, with offline preflight and `.aicanvas` v4 export for MiniMax H3, Seedance 2.0/2.5, and HappyWan.
+- **Pitches & blind selection**: Use your own draft with zero LLM calls, generate a fast single pitch, or compare dual pitches with optional shuffled anonymous recommendation (supporting ties, full rejections, manual overrides, edits, and withdrawals—never silently auto-picking a winner) while preserving source materials and creative scope (`open` / `limited` / `faithful`).
+- **Script, runtime & autonomous director references**: Supports `auto`, `reference`, `ceiling`, and `exact` runtime targets; skills filter automatically by role; the director declares core assets and shared-key multi-state variants (e.g. before/after prop changes or day/night lighting) without polluting cast sheets with off-screen voices or background set dressing, backed by instant deterministic local linting. See [short-film references](./docs/short-film-references.md).
+- **Visual delivery & mother-image edges**: Supports selectable aspect ratios (`16:9`, `9:16`, etc.), four-tier visual style inheritance and explicit override (override > inherited project style > explicit commission cues > no forced style), truthful asset metadata without fabricated defaults, and automatic `Canvas[0]` mother→variant dependency edges (`right → left` + `@drama` image-to-image anchors).
+- **Subtitles, audio timelines & multi-model preflight**: Preserves overlay copy, music cues, and offline preflight for MiniMax H3, Seedance 2.0/2.5, and Alibaba HappyWan, verifying revisions and hashes before publishing.
 
 ## Write and revise fiction
 
-Explore several openings from one idea or import existing chapters. Keep character notes, world rules and chapter history alongside the manuscript. Run a blind read, check continuity and spot repetitive phrasing before publication.
+Explore several openings from one idea, launch from the built-in **Inspiration Gallery**, or import existing chapters. Keep character notes, world rules and chapter history alongside the manuscript. Run a blind read, check continuity and spot repetitive phrasing before publication.
 
-Select a passage, describe the change and accept individual edits from a diff. The **30 bundled skills** cover character work, dialogue, pacing and audiovisual direction. You can also import your own.
+Select a passage, describe the change and accept individual edits from a diff. Includes **30 general writing skills** plus **28 short-film craft & genre skills** (14 craft + 14 short-work skills, filtered automatically by role), along with custom skill import and distillation.
 
 ![Reading a chapter and reviewing prose style](./docs/screenshots/reader-stage.png)
 
@@ -79,14 +80,15 @@ As Xiaoman says “This letter took twenty years to arrive,” cut from her face
 
 The script workspace at the top of this page lets you edit each prompt, check continuity between tasks, place music cues and review voice assignments. Check outfits, scene states and props on the production board.
 
-- **Experimental H3 workflow.** Select MiniMax H3 with native audio and video to enable screenplay-first direction and v2 per-shot assembly. Both are opt-in. Optional action timing review makes a separate model request. With v2 repair enabled, validation failures can trigger up to two additional billable calls per episode to the same model.
-- **Changing models.** Generate missing prompt variants while keeping the existing main draft. Review references, duration and dialogue for the target model. See [screenplay-first direction and H3](./docs/screenplay-first.md).
+- **Experimental H3 workflow & duration control.** Select MiniMax H3 with native audio and video to enable screenplay-first direction and v2 per-shot assembly (both opt-in), with `auto`, `ceiling`, and `exact` runtime targets, slack-aware timing, and two-tier repair. Optional action timing review makes a separate model request. With v2 repair enabled, validation failures can trigger up to two additional billable calls per episode to the same model. See [screenplay-first direction and H3](./docs/screenplay-first.md) and [duration offline verification](./docs/duration-offline-verification.md).
+- **Changing models.** Generate missing prompt variants while keeping the existing main draft. Review references, duration and dialogue for the target model.
 
 ![Production board with cast, locations and linked assets](./docs/screenshots/production-board.png)
 
-## Produce a multi-voice audiobook
+## Produce multi-voice audiobooks & manage music versions
 
-Assign voices, preview an excerpt or synthesize the full chapter. Rerecord a single line, adjust pauses, place sound effects and mix in music before exporting an MP3. Voice options include local Breeze, Fish Audio, Doubao and Qwen.
+- **Audiobook Studio**: Assign voices, preview an excerpt or synthesize the full chapter. Rerecord a single line, adjust pauses, place sound effects and mix in music before exporting an MP3. Voice options include local Breeze, Fish Audio, Doubao and Qwen.
+- **Local music import & version locking**: Import local `MP3 / WAV / M4A / AAC / FLAC / OGG` tracks (up to 50 MB) or generate tracks with your HappyShrimp website account, audition multiple takes per slot, and **lock the delivery version** (missing or modified locked files halt export safely), including standalone song projects. See [music versions](./docs/music-versions.md) and [HappyShrimp integration](./docs/happyshrimp-integration.md).
 
 ![Editing individual performances and placing sound effects](./docs/screenshots/audiobook-editor.png)
 
@@ -109,13 +111,13 @@ Assign voices, preview an excerpt or synthesize the full chapter. Rerecord a sin
 | Local project | Open `project.aicproj` in AI-Canvas on the same computer. Move the entire folder, including the hidden `.aicanvas/project.db` and media. Each export creates an independent copy |
 | Archives and sync | Transfer `.aicanvas` and `.aicassets` to another machine. Confirm the linked destination before updating an existing project |
 
-See [local projects and archives](./docs/ai-canvas-native.md). Desktop [automatic post-production](./docs/auto-post.md) is off by default and requires an authorized local MCP connection to AI-Canvas. Once the clips are ready, it can populate an empty timeline with video, music and sound effects. Manual timeline edits stop automation. You control model selection and video generation in AI-Canvas.
+See [local projects and archives](./docs/ai-canvas-native.md). Desktop [automatic post-production](./docs/auto-post.md) is off by default and requires an authorized local MCP connection to AI-Canvas; once clips are ready, it can assemble video, music, natural tails, and silence windows into an empty timeline while respecting manual edits. Heavy file and archive work runs in an asynchronous background queue with subprocess slow-disk probing, streaming archives, and atomic publishing.
 
 ![Export options for standalone projects, archives and post-production](./docs/screenshots/export-hub.png)
 
-## Choose a writing model
+## Choose writing models & thinking effort
 
-Configure APIs by task, or connect a ChatGPT or Google account and explicitly select it for writing. Projects live on your computer. Remote models receive relevant content and may incur charges. Speech, music and the Python CLI have separate settings.
+Configure APIs by task, or connect a ChatGPT or Google account and explicitly select it for writing. Configure **thinking effort** per model and per production role (supporting GPT-6.2/6.3, Gemini 4, Claude 4.6, Qwen4-Max, DeepSeek V4, etc.) without silent downgrades or hidden fallbacks—see [thinking effort](./docs/thinking-effort.md). Projects live on your computer. Remote models receive relevant content and may incur charges. Speech, music and the Python CLI have separate settings.
 
 ![Writing account connections and API settings](./docs/screenshots/llm-settings.png)
 
