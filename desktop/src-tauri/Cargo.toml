@@ -1,6 +1,6 @@
 [package]
 name = "novelwriter-studio"
-version = "0.5.4"
+version = "0.5.5"
 description = "NovelWriter Studio — Local-first writing, IP casting, audiobooks and storyboards for AI-Canvas"
 authors = ["NovelWriter Contributors"]
 license-file = "../../LICENSE"

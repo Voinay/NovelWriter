@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "novel-writer"
-version = "0.5.4"
+version = "0.5.5"
 description = "Local-first CLI for serial fiction, audiobooks and AI-Canvas pre-production"
 readme = "README.md"
 license = { file = "LICENSE" }
