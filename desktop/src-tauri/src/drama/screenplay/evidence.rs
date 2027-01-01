@@ -203,23 +203,28 @@ fn inside_quote(chapter: &str, src: &str) -> bool {
             .any(|&(l, r)| prefix.rfind(l) > prefix.rfind(r))
 }
 
-/// 只有确有旧格式待核项时才要求终审补充理由。
+fn range(ep:&Value,b:&Value)->Option<Value>{
+    super::viewing::candidate(ep["video_15s_blocks"].as_array()?,b,b["beat_id"].as_u64()? as usize)
+}
+
+/// 只对旧格式和跨镜待核项要求终审给出可见理由。
 pub(super) fn brief(ep: &Value) -> String {
     let ids: Vec<_> = ep["screenplay"]["beats"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|b| b.get("source_claim").is_some())
+        .filter(|b| b.get("source_claim").is_some() || range(ep,b).is_some())
         .map(|b| &b["beat_id"])
         .collect();
     if ids.is_empty() {
         return String::new();
     }
-    format!("本次待核原文拍号 {}。逐拍比较 source_claim 与 shows 镜头的实际画面。动作、受力、人物关系和视点均能成立才在顶层 evidence_checks 数组给出 {{\"beat_id\":拍号,\"supported\":true,\"reason\":\"观众从哪个可见动作看出了什么\"}}。看不出或原意被改写则列 director_conflicts，原文不能替画面作证。\n",json!(ids))
+    format!("本次待核原文拍号 {}。逐拍比较 source_claim 与 shows 镜头的实际画面。跨镜缺标时逐镜对照本拍原文与动作，指出哪一镜可见施动、哪一镜可见结果，不能凭末镜或意图推定。动作、受力、人物关系和视点均能成立才在顶层 evidence_checks 数组给出 {{\"beat_id\":拍号,\"supported\":true,\"reason\":\"观众从哪个可见动作看出了什么\"}}。看不出或原意被改写则列 director_conflicts，原文不能替画面作证。\n",json!(ids))
 }
 
 fn binding(ep: &Value, b: &Value) -> Option<Value> {
     let n = b["beat_id"].as_u64()?;
+    if let Some(r)=range(ep,b){return Some(r);}
     let claim = required(b, "source_claim").ok()?;
     let action = required(b, "action").ok()?;
     if b["evidence"] != action || !required(b, "source").ok()?.contains(claim) {
@@ -262,8 +267,9 @@ pub(super) fn checked(ep: &Value, rows: &[Value]) -> Vec<Value> {
 
 /// 缺裁定、错拍或后续改写镜头都保留待审。
 pub(super) fn confirmed(ep: &Value, b: &Value) -> bool {
-    if b.get("source_claim").is_none() {
-        return true;
+    if b.get("source_claim").is_none() && range(ep,b).is_none() {
+        return !ep["screenplay_review"]["evidence_checks"].as_array().into_iter().flatten()
+            .any(|c| c["binding"]["beat_id"]==b["beat_id"] && c["binding"]["last"].is_number());
     }
     let Some(expected) = binding(ep, b) else {
         return false;

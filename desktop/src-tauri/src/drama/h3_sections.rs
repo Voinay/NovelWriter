@@ -24,7 +24,7 @@ pub(super) fn has_body(text: &str) -> bool {
 }
 
 /// 兼容标签后另起一行以及逐行定义。出现未知续行时保留原文，由绑定校验报告。
-pub(super) fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     let mut headers = SECTION.captures_iter(text);
     let Some(start) = headers.next() else {
         return text.into();
@@ -43,8 +43,10 @@ pub(super) fn normalize(text: &str) -> String {
         .map(str::trim)
         .filter(|x| !x.is_empty())
         .collect();
+    if !section.trim_end().contains('\n') {
+        return format!("{}{}{}", &text[..begin], description(section), &text[end..]);
+    }
     if lines.is_empty()
-        || !section.trim_end().contains('\n')
         || !lines
             .iter()
             .all(|s| s.starts_with("<Subject ") && s.contains("@drama{"))
@@ -59,7 +61,7 @@ pub(super) fn normalize(text: &str) -> String {
             }
             flat.push(' ');
         }
-        flat.push_str(line);
+        flat.push_str(&description(line));
     }
     format!("{} {flat}\n{}", &text[..begin], &text[end..])
 }
@@ -148,4 +150,72 @@ pub(super) fn reference_mode(text: &str, limit: usize) -> String {
         return text.into();
     }
     format!("{defs}summary: {prefix}{}", rest.trim_start())
+}
+
+// 下游把分号当槽位分隔。仅规范合法定义中成对括号内的描述，素材名和正文保持原字节。
+fn description(line: &str) -> String {
+    let mut stack = Vec::new();
+    let mut out = String::new();
+    let mut asset = false;
+    let mut subject = false;
+    for (i, c) in line.char_indices() {
+        if asset {
+            if c == '}' {
+                asset = false;
+            }
+        } else if line[i..].starts_with("<Subject ") {
+            if !stack.is_empty() {
+                return line.into();
+            }
+            subject = true;
+        } else if line[i..].starts_with("@drama{") {
+            if !stack.is_empty() {
+                return line.into();
+            }
+            asset = true;
+            subject = false;
+        } else if subject {
+            match c {
+                '(' => stack.push(')'),
+                '（' => stack.push('）'),
+                ')' | '）' if stack.pop() != Some(c) => return line.into(),
+                ';' | '；' if !stack.is_empty() => {
+                    out.push(if c == ';' { ',' } else { '，' });
+                    continue;
+                }
+                ';' | '；' => subject = false,
+                _ => {}
+            }
+        }
+        out.push(c);
+    }
+    if stack.is_empty() && !asset && !subject {
+        out
+    } else {
+        line.into()
+    }
+}
+
+#[test]
+fn normalize_description_does_not_change_boundaries_or_dialogue() {
+    let raw="subject_definitions: <Subject 1> (A; B（甲；乙）) is @drama{char-001:甲（乙）}; <Subject 2> is @drama{prop-001:灯}\ndetailed_description: <d>(A; B)</d>";
+    let cooked = normalize(raw);
+    assert_eq!(cooked, raw.replacen("A; B（甲；乙）", "A, B（甲，乙）", 1));
+    assert_eq!(normalize(&cooked), cooked);
+    let broken = raw.replace("）)", "）");
+    assert_eq!(normalize(&broken), broken);
+    assert_eq!(
+        description("<Subject 1> (a; <Subject 2>) is @drama{x}"),
+        "<Subject 1> (a; <Subject 2>) is @drama{x}"
+    );
+}
+
+/// 仅检查 H3 表演正文的实际发声标记。环境声、说明与原文引号不构成对白。
+pub(super) fn has_spoken_line(text: &str) -> bool {
+    static SPEECH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)<d>\s*[^<\s].*?</d>").unwrap());
+    let Some((_, body)) = text.split_once("detailed_description:") else {
+        return false;
+    };
+    SPEECH.is_match(body.split("overall_soundscape:").next().unwrap_or_default())
 }

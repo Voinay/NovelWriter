@@ -294,19 +294,12 @@ pub(super) fn build_v4_project_package(
     }
 
     let story_graph = build_valid_story_graph(series_id, &clean_lib, &sg_ep_tuples);
-    let visual_style = styled.get("visual_style_anchor").and_then(Value::as_str).unwrap_or("高质感电影光影");
+    let default_settings = super::film_visual::project_default_settings(styled, opts);
 
     let v4_project = json!({
         "id": series_id, "name": series_title, "kind": "series",
         "storageRoots": [{ "id": "shared", "role": "shared" }],
-        "defaultSettings": {
-            "visualStyle": { "styleId": "custom", "styleName": "NovelWriter 锁定剧集母风格", "prompt": visual_style, "locked": true },
-            "modelAutoRouting": true,
-            "generation": {
-                "imageAspectRatio": "4:5", "imageSize": "2K",
-                "videoAspectRatio": opts.video_aspect_ratio, "videoResolution": "1080p", "videoDuration": 15
-            }
-        }
+        "defaultSettings": default_settings
     });
     let v4_contents = json!({
         "project": {

@@ -144,7 +144,8 @@ pub fn build_episode_canvas(
         .iter()
         .map(|b| {
             let (raw_p, spec, unadapted) = resolve_block_export_info(b, ep_model, &opts.target_video_prompt_dialect);
-            let enriched = if ep_locked { raw_p } else { enrich_video_block_prompt(&raw_p, b, drama_lib, styled, spec) };
+            // 短片的镜头清单已经按实际媒介和预算核定，不能由台词或环境声二次推导。
+            let enriched = if ep_locked || b["reference_policy"] == "film_planned_v1" { raw_p } else { enrich_video_block_prompt(&raw_p, b, drama_lib, styled, spec) };
             (enriched, spec, unadapted)
         })
         .collect();

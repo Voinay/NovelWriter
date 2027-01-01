@@ -65,7 +65,7 @@ def _infer_provider(model: str) -> str:
         return "openai"
     if "deepseek" in m:
         return "deepseek"
-    if "qwen" in m:
+    if "qwen" in m or m in ("decision-model", "decision-model-preview"):
         return "qwen"
     return "llm"
 

@@ -6,6 +6,8 @@ import React, { useEffect, useRef, useState } from "react";
 
 import { CheckCircle2, Disc3, Loader2, Mic2, Music, Plus, RefreshCw, Save, Settings, Sparkles } from "lucide-react";
 
+import { StorySoundCard } from "./StorySoundCard";
+import { MusicVersions } from "./MusicVersions";
 import { BgmBedCard } from "./BgmBedCard";
 import { createDefaultBgmBed } from "./bgmModelRouting";
 import { type ActiveTrackModalTarget, BgmTrackStudioModal } from "./BgmTrackStudioModal";
@@ -28,11 +30,19 @@ export const BgmStudioEditor: React.FC = () => {
   const lastPackSyncSigRef = useRef<string>("");
   const [activeDirIdx, setActiveDirIdx] = useState(0);
   const [modalTarget, setModalTarget] = useState<ActiveTrackModalTarget | null>(null);
+  const [planning, setPlanning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [regenPackOpen, setRegenPackOpen] = useState(false);
   const [regenPackNote, setRegenPackNote] = useState("");
   const [regeningPack, setRegeningPack] = useState(false);
   const [musicCfg, setMusicCfg] = useState<MaskedMusicSettings | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [selection, setSelection] = useState(0);
+  const refresh = () => { setRevision(v => v + 1); setSelection(v => v + 1); };
+  const preview = (track: GeneratedMusicTrack) => {
+    setSavedTracks(prev => ({ ...prev, [track.trackId]: track }));
+    setRevision(v => v + 1);
+  };
   const [savedTracks, setSavedTracks] = useState<Record<string, GeneratedMusicTrack>>({});
 
   useEffect(() => {
@@ -68,21 +78,21 @@ export const BgmStudioEditor: React.FC = () => {
           for (const t of data) map[t.trackId] = t;
           setSavedTracks(map);
         })
-        .catch(() => {});
+        .catch(() => { if (alive) setSavedTracks({}); });
     }
     return () => {
       alive = false;
       window.removeEventListener("nw-music-settings-updated", refreshMusicConfig);
     };
-  }, [activeDetail?.overview.slug, settingsModalOpen]);
+  }, [activeDetail?.overview.slug, settingsModalOpen, selection]);
 
   if (!activeDetail) return null;
+  const versions = <MusicVersions key={activeDetail.overview.slug} slug={activeDetail.overview.slug} revision={revision} onSaved={refresh}/>;
+  const sound = <StorySoundCard key={`${activeDetail.overview.slug}:${revision}:${activeDetail.musicPack?.story_score?.source_sha256}`} detail={activeDetail}
+    hasChanges={JSON.stringify(pack) !== JSON.stringify(activeDetail.musicPack ?? null)}
+    disabled={saving || regeningPack || !!modalTarget || regenPackOpen} lock={setPlanning}/>;
   if (!pack || pack.directions.length === 0) {
-    return (
-      <div className="ui-card p-8 text-center text-xs text-[var(--studio-text-muted)]">
-        尚未生成配乐方案，点击上方「✨ AI 生成/刷新声画设定」即可自动设计 A/B 双方向免版税配乐与主角主题曲。
-      </div>
-    );
+    return <div className="space-y-4">{sound}{versions}</div>;
   }
 
   const safeIdx = Math.min(activeDirIdx, pack.directions.length - 1);
@@ -123,6 +133,7 @@ export const BgmStudioEditor: React.FC = () => {
     }
   };
 
+  const cue = pack.story_score?.music;
   const modalDir = modalTarget ? pack.directions[modalTarget.directionIndex] : null;
   const modalBed = modalTarget?.kind === "bed" ? (modalDir?.pure_instrumental_beds ?? [])[modalTarget.itemIndex] : undefined;
   const modalSong = modalTarget?.kind === "song" ? (modalDir?.character_vocal_songs ?? [])[modalTarget.itemIndex] : undefined;
@@ -134,6 +145,9 @@ export const BgmStudioEditor: React.FC = () => {
 
   return (
     <div className="space-y-4 text-xs">
+      {sound}
+      {versions}
+      <fieldset disabled={planning} className="space-y-4 min-w-0">
       {/* 精简顶栏：方向切换 Tab + 引擎设置 + 保存 */}
       <div className="ui-card p-3 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -200,7 +214,7 @@ export const BgmStudioEditor: React.FC = () => {
                 className="ui-input py-1 text-xs font-bold w-full max-w-md"
               />
               <div className="text-[11px] text-[var(--studio-text-muted)] truncate">
-                {(dir.musical_dna?.lead_instruments ?? []).join(" · ")} · {dir.musical_dna?.default_bpm ?? 108} BPM
+                {[...(dir.musical_dna?.lead_instruments ?? []), dir.musical_dna?.default_bpm ? `${dir.musical_dna.default_bpm} BPM` : ""].filter(Boolean).join(" · ")}
                 {dir.musical_dna?.key_and_mode ? ` · ${dir.musical_dna.key_and_mode}` : ""}
               </div>
             </div>
@@ -241,7 +255,7 @@ export const BgmStudioEditor: React.FC = () => {
                       list[sIdx] = nextSong;
                       updateDir(safeIdx, { character_vocal_songs: list });
                     }}
-                    onGenerated={(t) => setSavedTracks((prev) => ({ ...prev, [t.trackId]: t }))}
+                    onGenerated={preview}
                   />
                 );
               })}
@@ -276,14 +290,15 @@ export const BgmStudioEditor: React.FC = () => {
                   bed={bed}
                   target={null}
                   existingTrack={savedTracks[tid]}
-                  onOpenStudio={() => setModalTarget({ kind: "bed", directionIndex: safeIdx, itemIndex: bIdx })}
+                  onOpenStudio={() => setModalTarget({ kind: "bed", directionIndex: safeIdx, itemIndex: bIdx,
+                    durationSec: cue && cue.track_id === bed.track_id ? Math.ceil(cue.end_sec - cue.start_sec) : undefined })}
                   onChangeBed={(nextBed) => {
                     const list = [...beds];
                     list[bIdx] = nextBed;
                     updateDir(safeIdx, { pure_instrumental_beds: list });
                   }}
                   onDeleteBed={() => updateDir(safeIdx, { pure_instrumental_beds: beds.filter((_, i) => i !== bIdx) })}
-                  onGenerated={(t) => setSavedTracks((prev) => ({ ...prev, [t.trackId]: t }))}
+                  onGenerated={preview}
                 />
               );
             })}
@@ -305,9 +320,10 @@ export const BgmStudioEditor: React.FC = () => {
           musicCfg={musicCfg}
           existingTrack={savedTracks[modalTrackId]}
           onClose={() => setModalTarget(null)}
-          onGenerated={(t) => setSavedTracks((prev) => ({ ...prev, [t.trackId]: t }))}
+          onGenerated={preview}
         />
       )}
+      </fieldset>
     </div>
   );
 };

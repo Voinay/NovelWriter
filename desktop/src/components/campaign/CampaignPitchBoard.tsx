@@ -201,6 +201,7 @@ export const CampaignPitchBoard: React.FC<Props> = ({
         </div>
       )}
 
+      {!blindMode && pack?.independentRead && <p className="text-xs leading-relaxed">独立试读 · {pack.independentRead}</p>}
       {showImport && (
         <div className="p-3 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-elevated)] space-y-2">
           <div className="font-semibold">沿用已有选稿为可编辑工作稿（无需重抽三案，不会自动批准或授予演员权限）</div>
@@ -261,8 +262,8 @@ export const CampaignPitchBoard: React.FC<Props> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="ui-badge ui-badge--accent">{blindMode ? (pack.blindLabels[cand.pitchId] ?? cand.pitchId) : cand.angle}</span>
                     <strong className="text-sm">《{cand.workingTitle}》</strong>
-                    <span className="text-[11px] text-[var(--studio-text-muted)]">预计 {cand.estimatedSec}s · rev {cand.candidateRev ?? 1}</span>
-                    {cand.sourceNote && <span className="text-[11px] text-[var(--studio-text-muted)]">来源：{cand.sourceNote}</span>}
+                    <span className="text-[11px] text-[var(--studio-text-muted)]">{cand.estimatedSec ? "预计 " + cand.estimatedSec + "s" : "待分镜估时"} · rev {cand.candidateRev ?? 1}</span>
+                    {!blindMode && cand.sourceNote && <span className="text-[11px] text-[var(--studio-text-muted)]">来源：{cand.sourceNote}</span>}
                     {!blindMode && cand.recommended && <span className="ui-badge">模型建议（非批准）</span>}
                     {isApproved && <span className="ui-badge ui-badge--success">已批准</span>}
                   </div>

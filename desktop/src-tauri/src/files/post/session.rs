@@ -36,13 +36,21 @@ fn same(a: &Value, b: &Value) -> bool {
         .all(|k| a[k] == b[k])
 }
 
+// 浏览器往返会把 5.0 变成 5。只放宽数字表示，禁止增删、隐藏或移动已有轨道。
+fn same_seed(a: &Value, b: &Value) -> bool {
+    matches(a, b) && matches(b, a)
+}
+
 fn matches(plan: &Value, actual: &Value) -> bool {
     match plan {
-        Value::Number(n) => actual.as_f64().zip(n.as_f64()).is_some_and(|(a, b)| (a - b).abs() < 1e-8),
+        Value::Number(n) => actual
+            .as_f64()
+            .zip(n.as_f64())
+            .is_some_and(|(a, b)| (a - b).abs() < 1e-8),
         Value::Object(m) => m.iter().all(|(k, v)| matches(v, &actual[k])),
-        Value::Array(a) => {
-            actual.as_array().is_some_and(|b| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| matches(x, y)))
-        }
+        Value::Array(a) => actual
+            .as_array()
+            .is_some_and(|b| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| matches(x, y))),
         _ => plan == actual,
     }
 }
@@ -67,8 +75,11 @@ impl Session {
         let mut context = Value::Null;
         let ids = plan.ids();
         for batch in ids.chunks(10) {
-            let (d, c) =
-                self.read(h, "canvas_query", json!({"nodeIds":batch,"detail":true,"limit":batch.len()}))?;
+            let (d, c) = self.read(
+                h,
+                "canvas_query",
+                json!({"nodeIds":batch,"detail":true,"limit":batch.len()}),
+            )?;
             if context.is_object() && context != c {
                 return Err(conflict());
             }
@@ -119,17 +130,25 @@ impl Session {
                     self.current(h)?;
                     let (probe, _) = self.read(h, "video_media_probe", json!({"nodeId":r["nodeId"]}))?;
                     if probe["decodable"] != true
-                        || probe["duration"].as_f64().is_none_or(|t| (t - p.summary.seconds).abs() > 0.1)
+                        || probe["duration"]
+                            .as_f64()
+                            .is_none_or(|t| (t - p.summary.seconds).abs() > 0.1)
                         || ((!p.cues.is_empty() || p.music.is_some() || p.shots.iter().any(|s| s.dialogue))
                             && probe["audioCodec"].as_str().is_none())
                     {
                         return Err(AppError::io("已导出，成片时长或音轨复核失败"));
                     }
-                    Ok((true, format!("已保存到画布 · {:.2} 秒 · 请审看切点与混音", p.summary.seconds)))
+                    Ok((
+                        true,
+                        format!("已保存到画布 · {:.2} 秒 · 请审看切点与混音", p.summary.seconds),
+                    ))
                 }
                 Some("running" | "saving" | "queued" | "pending") => Ok((
                     false,
-                    format!("本地合成 {:.0}% · 请勿切换画布", r["progress"].as_f64().unwrap_or(0.) * 100.),
+                    format!(
+                        "本地合成 {:.0}% · 请勿切换画布",
+                        r["progress"].as_f64().unwrap_or(0.) * 100.
+                    ),
                 )),
                 _ => Err(AppError::io("合成未完成，请在 AI Canvas 查看已保存的剪辑工程")),
             };
@@ -141,7 +160,10 @@ impl Session {
         if !scope(&c) {
             return Ok((false, format!("等待打开导入项目的第 {} 集", p.episode)));
         }
-        if windows["windows"].as_array().is_none_or(|w| w.iter().any(|x| x["label"] == "video-editor")) {
+        if windows["windows"]
+            .as_array()
+            .is_none_or(|w| w.iter().any(|x| x["label"] == "video-editor"))
+        {
             return Ok((false, "等待保存并关闭 AI Canvas 剪辑窗口".into()));
         }
         if self.editor.is_empty() {
@@ -163,15 +185,18 @@ impl Session {
         let ed = self.current(h)?;
         if !self.version.is_string()
             || ed["anchorNodeId"] != p.shots[0].id
-            || ed["tracks"] != p.empty()
-            || ed["output"] != initial_output()
+            || !same_seed(&ed["tracks"], &p.empty())
+            || ed["output"] != p.output()
             || ed["name"] != p.name()
         {
             return Err(conflict());
         }
         let (n, ctx) = self.ready(h, p)?;
         if n < p.shots.len() {
-            return Ok((false, format!("等待成片 {n}/{} · 仅接收，不触发生成", p.shots.len())));
+            return Ok((
+                false,
+                format!("等待成片 {n}/{} · 仅接收，不触发生成", p.shots.len()),
+            ));
         }
         let mut probes = Probes::new();
         for id in p.ids() {
@@ -187,7 +212,9 @@ impl Session {
         let mut adjusted = p.clone();
         let mut budget = 60;
         for (i, shot) in p.shots.iter().enumerate() {
-            let samples = timing::samples(p, shot);
+            let available = probes[&shot.id]["duration"].as_f64().unwrap_or(shot.length);
+            let shift = timing::source_in(shot, available, timeline::frames(shot) as f64 / 24.);
+            let samples: Vec<_> = timing::samples(p, shot).into_iter().map(|t| t + shift).collect();
             if samples.is_empty() || samples.len().div_ceil(6) > budget {
                 continue;
             }
@@ -198,8 +225,11 @@ impl Session {
                     return Err(conflict());
                 }
                 budget -= 1;
-                let (data, scope) =
-                    self.read(h, "video_media_extract_frames", json!({"nodeId":shot.id,"timestamps":times}))?;
+                let (data, scope) = self.read(
+                    h,
+                    "video_media_extract_frames",
+                    json!({"nodeId":shot.id,"timestamps":times}),
+                )?;
                 if scope != ctx || data["nodeId"] != shot.id {
                     return Err(conflict());
                 }
@@ -212,7 +242,7 @@ impl Session {
                     let at = data["samples"][j]["actualTime"].as_f64().unwrap_or(times[j]);
                     if let Some((prev, old)) = &prior {
                         if (0.05..0.25).contains(&(at - prev)) {
-                            peaks.push(((prev + at) * 0.5, timing::delta(old, &frame)));
+                            peaks.push(((prev + at) * 0.5 - shift, timing::delta(old, &frame)));
                         }
                     }
                     prior = Some((at, frame));
@@ -232,16 +262,26 @@ impl Session {
             "tracks":edit["tracks"],"output":edit["output"]}),
             Some(&latest),
         )?;
-        if saved["editorId"] != self.editor || !saved["version"].is_string() || saved["version"] == self.version
+        if saved["editorId"] != self.editor
+            || !saved["version"].is_string()
+            || saved["version"] == self.version
         {
             return Err(conflict());
         }
         self.version = saved["version"].clone();
         let verify = self.current(h)?;
         if !matches(&edit, &verify)
-            || verify["duration"].as_f64().is_none_or(|d| (d - p.summary.seconds).abs() > 0.05)
+            || verify["duration"]
+                .as_f64()
+                .is_none_or(|d| (d - p.summary.seconds).abs() > 0.05)
         {
             return Err(AppError::io("时间线已写入，回读校验失败，已暂停导出"));
+        }
+        if p.film.is_some() {
+            return Ok((
+                true,
+                "已写入并回读剪辑时间线。请在 AI-Canvas 审看字幕、裁点和原声后自行导出。".into(),
+            ));
         }
         let (_, after) = self.ready(h, p)?;
         if stopped() || latest != after {

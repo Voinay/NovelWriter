@@ -46,6 +46,7 @@ pub(in crate::drama) const PASS2B_V2_SCHEMA: &str = r#"【v2 唯一结构化逐�
 1. 仅输出单行紧凑 JSON 对象 `{"blocks":[...]}`，每项必须含正整数 `block_index` 与 `shots` 数组，严禁返回 `prompt` 字段；
 2. `shots` 必须与输入的 `camera_shots` 数量及 `shot` 序号（1..N）一一对应；程序会自动前置每镜编号、精确切点时间码与入镜切镜前缀（第 2 镜起自动拼接 `the camera cuts to `），因此从第 2 镜起 `segments` 须直接以英文画面名词短语或主体引用起笔，切勿重复写 `Cut to` / `Hard cut to`，也不要在单镜内新增额外切镜；任务末尾的切黑或跨任务转场已由 `transition` 锁定，画面正文写到当前可拍状态与停顿即可，不要在句尾追加黑场时长或下一任务切镜；
 3. `segments` 仅含英文视觉短语字符串、`{"ref":"asset_id"}`（对应已确认的非音色视觉资产 ID，禁止替换锁定主体或引入禁入/越界场景）或 `{"voice":"V1"}`（严格按顺序对应本镜 `camera_shots.voices.slot`）；按 `purpose` 决定详略，支持镜内走位、换焦、画外声、静止留白与跨镜声桥，尊重 `silent_ms` 与 `final_hold_ms`；
+本镜只拍痕迹或物件始终藏在容器里时，写画面实际能看到的结果，retention_notes 可注明物件状态。本体显形的镜头才引用其 ref。
 4. 切勿在 `summary`、`retention_notes`、`segments` 或 `overall_soundscape` 中复写任何角色台词原文；程序将自动唯一拼装全部六段 H3 文本、镜号标题、精确切点时间码、主体编号标签、发声控制标签与无配乐锁。"#;
 
 fn strip_dialogue_tags(text: &str) -> String {
@@ -129,6 +130,11 @@ pub(in crate::drama) fn assemble_h3_block(block: &Value, spec_obj: &Value) -> Re
             }
         } else if !subject_by_id.contains_key(&parsed.exact_id) {
             subj_idx += 1;
+            // 编号属于逻辑主体，移除中间的非画面图引用不能让后面的角色或道具冒用旧号。
+            while spec_obj["nonvisual_props"].as_array().into_iter().flatten()
+                .any(|p| p["reserved_subject"] == subj_idx) {
+                subj_idx += 1;
+            }
             let tag = format!("<Subject {subj_idx}>");
             visual_defs.push(format!("{tag} is {tok}"));
             expected_bindings.push((subj_idx as u32, parsed.exact_id.clone(), parsed.display_name));

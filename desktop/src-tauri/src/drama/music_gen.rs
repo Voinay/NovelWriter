@@ -278,11 +278,7 @@ pub async fn generate_project_music(workspace_root: &Path, req: &GenerateMusicRe
 
     let ext = detect_audio_ext(&bytes);
     let stem = sanitize_track_stem(&req.track_id);
-    let file_name = format!("{stem}.{ext}");
-    let music_dir = proj_dir.join("drama").join("music");
-    fs::create_dir_all(&music_dir).map_err(|e| AppError::io(e.to_string()))?;
-    fs::write(music_dir.join(&file_name), &bytes).map_err(|e| AppError::io(e.to_string()))?;
-
+    let file_name = super::music_versions::save(&proj_dir, &stem, ext, &bytes, &req.intent.title, &engine_label)?;
     let rel_path = format!("drama/music/{file_name}");
     let data_url = format!("data:{};base64,{}", audio_mime(ext), base64::engine::general_purpose::STANDARD.encode(&bytes));
     Ok(GeneratedMusicTrack {
@@ -295,26 +291,8 @@ pub async fn generate_project_music(workspace_root: &Path, req: &GenerateMusicRe
 /// 列出当前项目 `drama/music/` 下所有已生成的 BGM / 主题曲文件。
 pub fn list_project_generated_music(workspace_root: &Path, slug: &str) -> AppResult<Vec<GeneratedMusicTrack>> {
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
-    let music_dir = proj_dir.join("drama").join("music");
-    let Ok(entries) = fs::read_dir(&music_dir) else { return Ok(Vec::new()) };
-    let mut out = Vec::new();
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if !p.is_file() { continue; }
-        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-        if !matches!(ext.as_str(), "mp3" | "wav" | "flac" | "ogg" | "m4a") { continue; }
-        let fname = entry.file_name().to_string_lossy().to_string();
-        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(&fname).to_string();
-        let size = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-        out.push(GeneratedMusicTrack {
-            track_id: stem.clone(), title: stem, file_name: fname.clone(),
-            rel_path: format!("drama/music/{fname}"), engine_label: "已落盘".into(),
-            family: "saved".into(), size_bytes: size, compiled_prompt: None,
-            audio_data_url: None, created_at: String::new(),
-        });
-    }
-    out.sort_by(|a, b| a.file_name.cmp(&b.file_name));
-    Ok(out)
+    Ok(super::music_versions::versions(&proj_dir)?.into_iter()
+        .filter(|v| v.active && !v.missing).map(|v|v.track).collect())
 }
 
 /// 读取项目 `drama/music/<fileName>` 为浏览器可直接播放的 Data URL。
@@ -323,10 +301,10 @@ pub fn read_project_music_data_url(workspace_root: &Path, slug: &str, file_name:
         return Err(AppError::invalid("非法的音频文件名"));
     }
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
-    let path = proj_dir.join("drama").join("music").join(file_name);
+    let path = super::music_versions::audio_path(&proj_dir, file_name)?;
     let bytes = crate::file_job::read_audio(&path).map_err(|_| AppError::not_found("找不到该音乐文件"))?;
-    let ext = detect_audio_ext(&bytes);
-    Ok(format!("data:{};base64,{}", audio_mime(ext), base64::engine::general_purpose::STANDARD.encode(&bytes)))
+    let mime = super::music_lyria_pack::upload_audio_mime(&path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase());
+    Ok(format!("data:{};base64,{}", mime, base64::engine::general_purpose::STANDARD.encode(&bytes)))
 }
 
 /// 将项目生成好的成品音乐一键加入 ⑤ 有声工坊全局 `bgm_library/`。
@@ -335,7 +313,7 @@ pub fn promote_project_music_to_bgm(workspace_root: &Path, slug: &str, file_name
         return Err(AppError::invalid("非法的音频文件名"));
     }
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
-    let source = proj_dir.join("drama").join("music").join(file_name);
+    let source = super::music_versions::audio_path(&proj_dir, file_name)?;
     let bgm_dir = resolve_audio_creds(workspace_root).bgm_library_dir;
     fs::create_dir_all(&bgm_dir).map_err(|e| AppError::io(e.to_string()))?;
     let safe_mood = sanitize_track_stem(if mood_tag.trim().is_empty() { "drama" } else { mood_tag });

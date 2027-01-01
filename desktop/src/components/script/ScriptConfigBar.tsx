@@ -8,26 +8,36 @@ import React, { useEffect, useState } from "react";
 
 import { BookMarked, ChevronDown, ChevronUp, SlidersHorizontal, Sparkles } from "lucide-react";
 
+import { GoalPicker } from "../inspiration/GoalPicker";
+import { goals, validGoal } from "../../types/adaptation";
 import { useI18n } from "../../i18n";
 
-import type { ScriptCompileConfig } from "../../types";
+import { DurationField } from "./DurationField";
+import { DurationSummary } from "./DurationSummary";
+import { fromConfig, compileLength, changedLength } from "../../types/cutLength";
+import type { DramaEpisode, ScriptCompileConfig } from "../../types";
 
 interface ScriptConfigBarProps {
   cfg: ScriptCompileConfig;
+  compiled?: DramaEpisode | null;
+  shortWork?: boolean;
+  compiledGoal?: ScriptCompileConfig["adaptationGoal"];
   hasEpisodes: boolean;
   disabled: boolean;
   onChange: (next: ScriptCompileConfig) => void;
   onOpenBible: () => void;
   onCompileAll: () => void;
+  onCompileEpisode: () => void;
 }
 
 export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
   cfg,
+  shortWork, compiledGoal, compiled,
   hasEpisodes,
   disabled,
   onChange,
   onOpenBible,
-  onCompileAll,
+  onCompileAll, onCompileEpisode,
 }) => {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(!hasEpisodes);
@@ -36,6 +46,9 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
     setExpanded(!hasEpisodes);
   }, [hasEpisodes]);
 
+  const retiming = compiled && changedLength(compiled, cfg);
+  const existing = validGoal(compiledGoal) ? compiledGoal : "original";
+  const selected = validGoal(cfg.adaptationGoal) ? cfg.adaptationGoal : "original";
   const PROJECT_MAX_CLIP_SEC = 15;
   const effectiveBlockSec = Math.min(cfg.blockDurationSec, PROJECT_MAX_CLIP_SEC);
   const hasHistoricalOverCap = cfg.blockDurationSec > PROJECT_MAX_CLIP_SEC;
@@ -71,9 +84,10 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
             <div className="flex flex-wrap items-center gap-1.5 text-[var(--studio-text-secondary)]">
               <span className="ui-badge ui-badge--accent">{modelLabel}</span>
               <span className="ui-badge">{modeSummary}</span>
+              {existing !== "original" && <span className="ui-badge">{t(goals[existing][0],goals[existing][1])}</span>}
               <span className="ui-badge">{cfg.aspectRatio}</span>
               <span className="ui-badge">
-                {cfg.targetEpisodeSec === 0 ? t("按戏量弹性时长", "Adaptive Length") : `${cfg.targetEpisodeSec}s`} / {effectiveBlockSec}s
+                {cfg.targetEpisodeSec === 0 ? t("按戏量弹性时长", "Adaptive Length") : `${cfg.targetEpisodeSec}s`} · {t("单次", "per task")} ≤ {effectiveBlockSec}s
               </span>
               {hasHistoricalOverCap && (
                 <span className="ui-badge text-[var(--studio-warning)]">
@@ -97,12 +111,12 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
           <button
             type="button"
             disabled={disabled}
-            onClick={onCompileAll}
+            onClick={retiming ? onCompileEpisode : onCompileAll}
             className="ui-btn ui-btn--primary py-1 px-3 text-xs"
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>
-              {hasEpisodes
+              {retiming ? t("按新时长重编本集", "Replan this episode") : hasEpisodes
                 ? t("按规格重编全集", "Recompile All")
                 : t("✨ 编译剧本与分镜", "✨ Compile Scripts & Shots")}
             </span>
@@ -110,8 +124,16 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
         </div>
       </div>
 
+      {compiled && <DurationSummary ep={compiled} cfg={cfg} />}
+      {hasEpisodes && existing !== selected && (
+        <p role="status" className="mt-2 text-[var(--studio-warning)]">
+          {t(`当前集仍是「${goals[existing][0]}」。新目标「${goals[selected][0]}」需重编后生效。`,
+             `This episode still uses “${goals[existing][1]}”. Recompile to apply “${goals[selected][1]}”.`)}
+        </p>
+      )}
       {expanded && (
         <div className="mt-2.5 pt-2.5 border-t border-[var(--studio-border)] flex flex-wrap items-center gap-2.5">
+          <div className="w-full"><GoalPicker context={shortWork ? "short_script" : undefined} value={selected} change={adaptationGoal => onChange({...cfg, adaptationGoal})} disabled={disabled} explain /></div>
           <span className="font-semibold text-[var(--studio-text-secondary)]">
             {t("目标视频模型：", "Video Model:")}
           </span>
@@ -151,18 +173,7 @@ export const ScriptConfigBar: React.FC<ScriptConfigBarProps> = ({
             </option>
           </select>
 
-          <select
-            value={cfg.targetEpisodeSec}
-            onChange={(e) => onChange({ ...cfg, targetEpisodeSec: Number(e.target.value) })}
-            className="ui-select w-44 py-1 text-xs"
-          >
-            <option value={0}>{t("✨ 按戏量弹性分段（推荐）", "✨ Adaptive by Plot (Rec)")}</option>
-            <option value={60}>{t("固定 60 秒", "Fixed 60s")}</option>
-            <option value={90}>{t("固定 90 秒", "Fixed 90s")}</option>
-            <option value={120}>{t("固定 120 秒", "Fixed 120s")}</option>
-            <option value={180}>{t("固定 180 秒", "Fixed 180s")}</option>
-            <option value={300}>{t("固定 300 秒 (5分钟)", "Fixed 300s")}</option>
-          </select>
+          <DurationField value={fromConfig(cfg)} disabled={disabled} change={v => onChange({...cfg, ...compileLength(v)})} />
 
           <select
             value={cfg.blockDurationSec}

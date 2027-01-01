@@ -126,9 +126,16 @@ pub fn build_sanitized_creative_prompt(workspace_root: &Path, brief: &CampaignBr
             "guidance": sound_rule_note,
         },
         "durationBudget": brief.duration_budget,
+        "durationGuidance": "时长以秒计，0 表示不另设限制。storyBudgetSec 非零时只安排故事部分。ceiling 允许提前结束，exact 按指定总时长构思，reference 为参考。纯文案不受片长约束。",
         "commercial": commercial_view,
         "creativeAssets": safe_assets,
     });
+    // 创意目的属于公开委托。作者与匿名读者均可见，不引入内部推荐或审批信息。
+    if let Some(goal) = crate::novel::adaptation_goal::AdaptationGoal::for_project(
+        brief.adaptation_goal, &brief.identity.story_type,
+    ) {
+        root["adaptationGoal"] = json!(goal);
+    }
     if let (Some(obj), Some(ip)) = (root.as_object_mut(), primary_ip) {
         obj.insert(
             "ipWorldSummary".into(),
@@ -176,10 +183,16 @@ pub fn build_structured_creative_intent(brief: &CampaignBrief) -> String {
         lines.push(format!("声画约束：{}", sound_parts.join("、")));
     }
     let db = &brief.duration_budget;
-    lines.push(format!(
-        "时长预算：故事主体约 {} 秒 / 成片总目标 {} 秒（交付形态：{}）",
-        db.story_budget_sec, db.delivery_target_sec, db.delivery_kind
-    ));
+    // 新版预算由批准后的 episodeLength 单独传递，避免制片人改时长时旧数字仍在创作要求里。
+    if db.duration_mode.is_none() && db.delivery_kind != "copy_only" {
+        let total = crate::novel::cut_length::CutLength {
+            seconds: db.delivery_target_sec, mode: db.duration_mode.unwrap_or_default(),
+        };
+        lines.push(format!("时长预算：{}", total.brief()));
+        if db.story_budget_sec > 0 {
+            lines.push(format!("其中故事主体预算 {} 秒，其余交付内容不挤占故事。", db.story_budget_sec));
+        }
+    }
     if let Some(comm) = &brief.commercial {
         if !comm.mandatory_claims.is_empty() {
             let claims: Vec<String> = comm

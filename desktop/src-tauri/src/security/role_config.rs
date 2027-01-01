@@ -1,9 +1,5 @@
 //! 按职能角色配置的多协议模型路由与全局网络代理存储（0600 隔离，前端永不接触明文密钥）。
-//!
-//! 职责边界：
-//! 1. 支持 4 种原生接口协议：`openai_chat`、`openai_responses`、`anthropic`、`gemini`；
-//! 2. 按五大职能（`prose` / `reasoning` / `fast` / `asset_review` / `decision`）独立配置协议、模型与思考开关；
-//! 3. 提供全局网络代理（`globalProxy`）及国内直连绕过策略，统一接管所有出站 HTTP 客户端。
+//! 按职能独立配置协议、模型与思考开关，统一处理全局代理及国内直连。
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -23,6 +19,7 @@ const DOMESTIC_BYPASS_HOSTS: &[&str] = &[
     "deepseek.com",
     "minimaxi.com",
     "xiaomimimo.com",
+    "happyshrimp.cn",
     "localhost",
     "127.0.0.1",
 ];
@@ -208,13 +205,14 @@ pub fn build_routed_http_client(
         .map_err(|e| AppError::io(format!("初始化网络客户端失败: {e}")))
 }
 
+/// 百炼决策模型的官方 ID 不含 qwen，只匹配完整名称，避免误接管自定义模型。
 pub fn infer_provider_from_model(model: &str) -> &'static str {
     let low = model.to_ascii_lowercase();
     if low.contains("gemini") { "google" }
     else if low.contains("claude") { "anthropic" }
     else if low.starts_with("gpt-") || low.starts_with("o1") || low.starts_with("o3") || low.starts_with("o4") { "openai" }
     else if low.contains("deepseek") { "deepseek" }
-    else if low.contains("qwen") { "qwen" }
+    else if low.contains("qwen") || matches!(low.as_str(), "decision-model" | "decision-model-preview") { "qwen" }
     else { "llm" }
 }
 
@@ -238,12 +236,11 @@ pub fn normalize_protocol(raw: &str) -> String {
         _ => "openai_chat".to_string(),
     }
 }
-
 pub fn normalize_thinking(raw: &str, role: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "off" | "false" | "disabled" => "off".to_string(),
         "on" | "true" | "enabled" => "on".to_string(),
-        "auto" => "auto".to_string(),
+        t if t == "auto" || super::thinking::explicit(t) => t.to_string(),
         _ => default_thinking_for_role(role).to_string(),
     }
 }
@@ -336,6 +333,7 @@ pub fn save_role_and_proxy_settings(
         prev.base_url = inc.base_url.trim().to_string();
         prev.model = inc.model.trim().to_string();
         prev.thinking = normalize_thinking(&inc.thinking, &role_k);
+        super::thinking::validate(&prev.protocol, &prev.model, &prev.thinking)?;
         let key_t = inc.api_key.trim();
         if !key_t.is_empty() && !key_t.starts_with("••••") {
             prev.api_key = key_t.to_string();

@@ -162,6 +162,7 @@ pub fn approve_pitch(
                 obj.insert("project_mode".into(), json!(latest.brief.identity.project_mode));
                 obj.insert("story_type".into(), json!(latest.brief.identity.story_type));
                 obj.insert("creative_intent".into(), json!(creative_intent));
+                obj.insert("sound_constraints".into(), json!(latest.brief.sound));
                 obj.insert("approved_brief_rev".into(), json!(brief_rev));
                 obj.insert("approved_brief_hash".into(), json!(latest.brief_hash));
                 obj.insert("approved_pitch_id".into(), json!(pitch_id));
@@ -208,6 +209,22 @@ pub fn approve_pitch(
         let ap_val = serde_json::to_value(&approval).unwrap();
 
         let mut next_meta = existing_meta;
+        if delivery_kind != "copy_only" {
+            if !next_meta["creation_profile"].is_null() && !next_meta["creation_profile"].is_object() {
+                return Err(AppError::invalid("项目创作配置损坏，未写入改编设置"));
+            }
+            let budget = &latest.brief.duration_budget;
+            if budget.duration_mode.is_some() {
+                next_meta["creation_profile"]["episodeLength"] = json!(budget.script_length());
+            }
+            if let Some(goal) = crate::novel::adaptation_goal::AdaptationGoal::for_project(
+                latest.brief.adaptation_goal, &latest.brief.identity.story_type,
+            ) {
+                next_meta["creation_profile"]["adaptationGoal"] = json!(goal);
+            } else if let Some(cp) = next_meta.get_mut("creation_profile").and_then(Value::as_object_mut) {
+                if prev_approval.is_some() { cp.remove("adaptationGoal"); }
+            }
+        }
         if let Some(obj) = next_meta.as_object_mut() {
             obj.insert("series_title".into(), json!(pitch.working_title.trim()));
             obj.insert("approved_brief_rev".into(), json!(brief_rev));

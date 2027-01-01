@@ -6,17 +6,25 @@ import { setTimeout as delay } from "node:timers/promises";
 import ts from "typescript";
 import { createStore } from "zustand/vanilla";
 
-const source = readFileSync(new URL("../src/store/store.projects.ts", import.meta.url), "utf8");
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-});
+function loadModule(file, dependencies = new Map()) {
+  const source = readFileSync(new URL("../src/" + file, import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const exports = {};
+  new Function("require", "exports", outputText)((name) => {
+    assert.ok(dependencies.has(name), "Unexpected dependency " + name);
+    return dependencies.get(name);
+  }, exports);
+  return exports;
+}
 
 function studio(service) {
-  const slice = {};
-  new Function("require", "exports", outputText)((name) => {
-    assert.equal(name, "../services/studioService");
-    return service;
-  }, slice);
+  const slice = loadModule("store/store.projects.ts", new Map([
+    ["../services/studioService", service],
+    ["../services/castPlan", loadModule("services/castPlan.ts")],
+    ["./unsavedGuard", loadModule("store/unsavedGuard.ts")],
+  ]));
   const messages = [];
   const store = createStore((...args) => ({
     ...slice.createProjectSlice(...args),
@@ -29,6 +37,18 @@ function studio(service) {
 const detail = (slug, title = slug) => ({
   data: { overview: { slug, seriesTitle: title }, chapterIndex: [{ chapterNum: 1 }], chapters: [] },
   timestamp: 10,
+});
+
+test("零章短片重开进选稿，普通小说与未启用的零章旧项目保留立项页", async () => {
+  const s = studio({ fetchProjectDetail: async slug => ({
+    data: { overview: {slug}, chapterIndex: [], chapters: [], workspace: {
+      projectMode: slug === "novel" ? "serial_novel" : "ip_story", shortFilmEnabled: slug !== "old",
+    }}, timestamp: 10,
+  })});
+  for (const slug of ["film", "novel", "old"]) {
+    await s.get().selectProject(slug, true);
+    assert.equal(s.get().activeStage, slug === "film" ? "novel" : "setup");
+  }
 });
 
 test("慢读中可切换，A → B → A 不接收旧详情", async () => {
@@ -92,3 +112,16 @@ for (const action of ["triggerGeneralExport", "triggerExportBundle"]) {
     assert.equal(get().lastGeneralReceipt, null);
   });
 }
+
+test("零章节歌曲项目重开直接进入配乐台，小说路径不变", async () => {
+  const s = studio({fetchProjectDetail:async slug => {
+    const r = detail(slug);
+    if (slug === "song") Object.assign(r.data,{storyBible:{music_first:true},chapterIndex:[]});
+    return r;
+  }});
+  await s.get().selectProject("song",true);
+  assert.equal(s.get().activeStage,"assets");
+  assert.equal(s.get().assetsTab,"bgm");
+  await s.get().selectProject("novel",true);
+  assert.equal(s.get().activeStage,"novel");
+});

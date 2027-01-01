@@ -5,6 +5,7 @@
 import React, { useState } from "react";
 import { FilePlus2, Plus, Save, Trash2 } from "lucide-react";
 
+import { DurationField } from "../script/DurationField";
 import { uploadCampaignAsset } from "../../services/campaignService";
 import { readFileAsDataUrl } from "../../services/ipVaultService";
 import { useStudioStore } from "../../store/useStudioStore";
@@ -126,16 +127,17 @@ export const CampaignBriefForm: React.FC<Props> = ({ slug, initialBrief, current
             <option value="copy_only">纯宣发文案（零章交付，不生假章节）</option>
           </select>
         </label>
-        <div className="grid grid-cols-2 gap-1.5">
+        {brief.durationBudget.deliveryKind !== "copy_only" && <div className="space-y-2">
+          <DurationField single disabled={busy}
+            value={{seconds: brief.durationBudget.deliveryTargetSec, mode: brief.durationBudget.durationMode ?? "reference"}}
+            change={goal => setBrief({...brief, durationBudget: {...brief.durationBudget,
+              deliveryTargetSec: goal?.seconds ?? 0, durationMode: goal?.mode ?? "ceiling"}})} />
           <label className="space-y-1">
-            <span className="font-semibold">成片秒数</span>
-            <input type="number" min={5} max={300} value={brief.durationBudget.deliveryTargetSec} onChange={(e) => setBrief({ ...brief, durationBudget: { ...brief.durationBudget, deliveryTargetSec: Number(e.target.value) } })} className="ui-input text-xs w-full" />
+            <span className="font-semibold">单独限制故事部分（秒，可选）</span>
+            <input type="number" min={1} step={1} placeholder="留空沿用成片要求" value={brief.durationBudget.storyBudgetSec || ""}
+              onChange={e => setBrief({...brief, durationBudget: {...brief.durationBudget, durationMode: brief.durationBudget.durationMode ?? "reference", storyBudgetSec: Number(e.target.value)}})} className="ui-input text-xs w-full" />
           </label>
-          <label className="space-y-1">
-            <span className="font-semibold">故事预算秒</span>
-            <input type="number" min={5} max={300} value={brief.durationBudget.storyBudgetSec} onChange={(e) => setBrief({ ...brief, durationBudget: { ...brief.durationBudget, storyBudgetSec: Number(e.target.value) } })} className="ui-input text-xs w-full" />
-          </label>
-        </div>
+        </div>}
       </div>
 
       <label className="block space-y-1">

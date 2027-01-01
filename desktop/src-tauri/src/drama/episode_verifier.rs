@@ -195,6 +195,7 @@ pub fn sync_and_verify_episode_refs(
     let load_summary = crate::drama::prompt_load_guard::analyze_episode_prompt_load(ep, spec);
     let mut qa: Vec<Value> = ep.get("qa_warnings").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut push_warn = |msg: String| { if !qa.iter().any(|v| v.as_str() == Some(msg.as_str())) { qa.push(json!(msg)); } };
+    for msg in super::screenplay::v2_guard::visibility::review(ep) { push_warn(msg); }
     for msg in super::screenplay::scenes::unbound(ep) { push_warn(msg); }
     for gap in &gaps { push_warn(gap["message"].as_str().unwrap_or_default().to_string()); }
     for c in &dup_scene_states {
@@ -224,7 +225,7 @@ pub fn sync_and_verify_episode_refs(
     let technical_render_ready = unknown_ver.is_none() && scene_ready && production_gaps.is_empty() && passed && !gaps.iter().any(|g|g["kind"]=="unsafe_event_trim") && miss_img_v.is_empty() && miss_aud_v.is_empty() && dup_scene_states.is_empty() && subj_ready;
     let high_mf_ok = prod_guards["high_risk_multi_form_count"].as_u64().unwrap_or(0) == 0;
     let director_issues = super::screenplay::native::conflicts(ep);
-    let quality_ok = unknown_ver.is_none() && within_budget && director_issues.is_empty() && gaps.is_empty() && fidelity_ok && temp_scene_conflicts.is_empty() && gear_issues.is_empty() && h3_subject_issues.is_empty() && high_mf_ok;
+    let quality_ok = super::screenplay::boundaries::meets_duration(ep) && unknown_ver.is_none() && within_budget && director_issues.is_empty() && gaps.is_empty() && fidelity_ok && temp_scene_conflicts.is_empty() && gear_issues.is_empty() && h3_subject_issues.is_empty() && high_mf_ok;
     let quality_gate_status = if quality_ok { "passed" } else { "needs_review" };
     ep["technical_render_ready"] = json!(technical_render_ready); ep["quality_gate_status"] = json!(quality_gate_status);
     let report = json!({
@@ -255,16 +256,17 @@ pub fn assign_dynamic_clip_timings(ep: &mut Value, ep_num: u32, min_sec: u32, ma
                 .or_else(|| blk.get("duration_sec").and_then(Value::as_f64))
                 .unwrap_or(6.0).clamp(1.5, max_sec as f64);
             let gen = blk.get("generation_duration_sec").and_then(Value::as_u64)
-                .map(|v| v as u32).unwrap_or_else(|| tgt.ceil() as u32).clamp(min_sec, max_sec);
+                .unwrap_or_default().max(tgt.ceil() as u64).clamp(min_sec as u64, max_sec as u64) as u32;
             crate::drama::trim_policy::set_trim(blk,tgt,gen as f64);
             blk["block_index"] = json!(idx + 1);
             blk["row_id"] = json!(format!("shot-ep{ep_num:02}-{:02}", idx + 1));
-            blk["target_duration_sec"] = json!((tgt * 10.0).round() / 10.0);
+            blk["target_duration_sec"] = json!((tgt * 1000.0).round() / 1000.0);
             blk["generation_duration_sec"] = json!(gen);
             blk["duration_sec"] = json!(gen);
-            blk["time_range"] = json!(format!("{acc:.1}-{:.1}s", acc + tgt));
+            let kept=super::screenplay::boundaries::task_ms(blk) as f64 / 1000.;
+            blk["time_range"] = json!(format!("{acc:.1}-{:.1}s", acc + kept));
             blk["production_mode"] = json!("dynamic_clip");
-            acc += tgt;
+            acc += kept;
         }
     }
     acc

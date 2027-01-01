@@ -10,6 +10,7 @@ import { useI18n } from "../../i18n";
 
 interface ImportManuscriptTabProps {
   rawIdea: string;
+  storyIdea: string;
   importTitle: string;
   onRawIdeaChange: (val: string) => void;
   onImportTitleSuggest: (title: string) => void;
@@ -18,6 +19,7 @@ interface ImportManuscriptTabProps {
 
 export const ImportManuscriptTab: React.FC<ImportManuscriptTabProps> = ({
   rawIdea,
+  storyIdea,
   importTitle,
   onRawIdeaChange,
   onImportTitleSuggest,
@@ -51,6 +53,9 @@ export const ImportManuscriptTab: React.FC<ImportManuscriptTabProps> = ({
           />
         </label>
       </div>
+      {!rawIdea && storyIdea.trim() && <button type="button" className="ui-btn ui-btn--sm" onClick={() => onRawIdeaChange(storyIdea)}>
+        {t("复制故事灵感到原稿", "Copy story idea to manuscript")}
+      </button>}
       <textarea
         rows={7}
         value={rawIdea}

@@ -14,7 +14,7 @@ use crate::novel::detail::{
 use crate::novel::greenlight::{answer_greenlight_and_maybe_write, diagnose_idea};
 use crate::novel::languages::{get_supported_content_languages, ContentLanguageOption};
 use crate::novel::presets::{
-    get_genre_presets, import_external_novel, CreationProfile, GenrePreset,
+    get_genre_presets, import_text, CreationProfile, GenrePreset,
 };
 use crate::novel::storage::fork_project_branch;
 use crate::novel::writer::{continue_or_pivot, express_create_with_engine, save_or_polish_chapter};
@@ -106,10 +106,11 @@ pub async fn import_external_novel_cmd(
     slug: String,
     series_title: String,
     raw_manuscript: String,
+    single_text: Option<bool>,
     profile: CreationProfile,
 ) -> IpcResponse<ProjectOverview> {
     super::file_worker::project_write(window, move |root, _| {
-        import_external_novel(root, &slug, &series_title, &raw_manuscript, profile)
+        import_text(root, &slug, &series_title, &raw_manuscript, profile, single_text.unwrap_or(false))
     }).await
 }
 

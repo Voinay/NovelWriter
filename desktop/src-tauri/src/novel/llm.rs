@@ -31,6 +31,7 @@ mod json_policy;
 mod production_budget;
 pub(crate) use json_policy::JsonPolicy;
 mod draft;
+pub(crate) use draft::{Route as DraftRoute, SingleShotOutput};
 mod account;
 
 /// 推送给前端顶部进度条的实时事件载荷。
@@ -226,30 +227,7 @@ impl LLMClient {
 
     /// 调用文本生成槽位（按主备模型链自动降级）。
     pub async fn call_text(&self, slot: &str, step: &str, system_prompt: &str, user_prompt: &str, max_tokens: Option<u32>) -> AppResult<String> {
-        if let Some((_, text)) = self.account_text(slot, step, system_prompt, user_prompt).await? {
-            return Ok(text);
-        }
-        let chain = self.build_fallback_chain(slot)?;
-        let chain_desc = chain.iter().map(|s| s.display_label.as_str()).collect::<Vec<_>>().join(" → ");
-        let in_chars = system_prompt.chars().count() + user_prompt.chars().count();
-        self.push_log(step, "info", &format!("槽位 [{slot}] 启动文本生成 | 输入 {in_chars} 字 | 候选链：{chain_desc}"));
-        let mut errors = Vec::new();
-        for (idx, spec) in chain.iter().enumerate() {
-            if idx > 0 {
-                self.push_log(step, "warn", &format!("主候选失败，自动降级切换至备用模型：{}", spec.display_label));
-            }
-            match self.chat_one(spec, slot, step, system_prompt, user_prompt, false, 3, max_tokens).await {
-                Ok(txt) => return Ok(txt),
-                Err((e, billed)) => {
-                    errors.push(e);
-                    if should_halt_fallback(billed) {
-                        self.push_log(step, "error", "上次请求可能已计费，已阻断自动切换备用模型以防重复扣费");
-                        break;
-                    }
-                }
-            }
-        }
-        Err(AppError::llm(format!("槽位 [{slot}] 调用失败: {}", errors.join(" | "))))
+        self.text_draft(slot, step, system_prompt, user_prompt, max_tokens).await.map(|(text, _)| text)
     }
 
     /// 留下实际成功的端点和预算供同一轮局部修订使用。路由仅在内存中流转。
@@ -280,7 +258,7 @@ impl LLMClient {
                 Ok(raw) if policy.labels_only(&raw) => {
                     return Err(AppError::llm("导演仅返回字段名或空表，缺少实际分镜，未自动换模"));
                 }
-                Ok(raw) => match extract_json_payload(&raw) {
+                Ok(raw) => match policy.payload(&raw) {
                     Ok(mut val) => match policy.validate(&mut val, &raw) {
                         Ok(()) => return Ok((val, draft::Route::Api(Box::new(spec.clone())), max_tokens)),
                         Err(reason) => {

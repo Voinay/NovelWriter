@@ -49,6 +49,21 @@ fn round_sec(t0: Instant) -> f64 {
 pub async fn run_negotiated_loop<F, Fut>(
     protocol: &str,
     model: &str,
+    payload: Map<String, Value>,
+    send_step: F,
+) -> ProtocolOutcome
+where
+    F: FnMut(Map<String, Value>) -> Fut,
+    Fut: Future<Output = HttpStepOutcome>,
+{
+    run_with_effort_guard(protocol, model, false, payload, send_step).await
+}
+
+/// 明确指定档位时仍可协商无关字段，但不得静默删除或改变思考参数。
+pub(crate) async fn run_with_effort_guard<F, Fut>(
+    protocol: &str,
+    model: &str,
+    pinned: bool,
     mut payload: Map<String, Value>,
     mut send_step: F,
 ) -> ProtocolOutcome
@@ -78,14 +93,21 @@ where
             }
             HttpStepOutcome::HttpError { status, body } => {
                 let brief = redact_error_text(&body);
-                let err_msg = format!("HTTP {status} ({model}): {brief}");
+                let mut err_msg = format!("HTTP {status} ({model}): {brief}");
                 if status == 400 || status == 422 {
+                    let effort = |p: &Map<String, Value>| {
+                        ["reasoning", "reasoning_effort", "thinking", "enable_thinking"]
+                            .map(|key| p.get(key).cloned())
+                    };
+                    let prev = pinned.then(|| effort(&payload));
                     let change = if protocol == "openai_responses" {
                         negotiate_responses_param(status, &body, &mut payload)
                     } else {
                         negotiate_chat_param(status, &body, &mut payload)
                     };
-                    if let Some(ch) = change {
+                    if prev.is_some_and(|old| old != effort(&payload)) {
+                        err_msg = format!("HTTP {status} ({model})：接入源拒绝指定的思考参数，已停止自动降档。{brief}");
+                    } else if let Some(ch) = change {
                         applied_changes.push(ch.clone());
                         attempts.push(PhysicalAttempt {
                             status_code: Some(status),

@@ -156,7 +156,7 @@ pub fn verify_and_safely_bind_h3_subjects(ep: &mut Value, spec: VideoModelSpec) 
                 && s.name.chars().all(is_cjk);
             if unique_cjk {
                 let candidate = transform_outside_dialogue(&updated_body, |seg| {
-                    if seg.contains(&s.name) { seg.replace(&s.name, &s.tag) } else { seg.to_string() }
+                    if seg.contains(&s.name) && !(s.asset_id.starts_with("prop-") && super::screenplay::v2_guard::visibility::only_trace(seg,&s.name)) { seg.replace(&s.name, &s.tag) } else { seg.to_string() }
                 });
                 if candidate != updated_body {
                     updated_body = candidate;

@@ -92,6 +92,8 @@ export interface PremiseSession {
 
 /** 项目级正交创作基线（题材 × AI视觉/真人细腻导向 + 出海创作目标语种）。 */
 export interface CreationProfile {
+  episodeLength?: import("./cutLength").CutLength;
+  adaptationGoal?: import("./adaptation").AdaptationGoal;
   genreId: string;
   genreLabel: string;
   subFlavors?: string[];
@@ -278,6 +280,7 @@ export interface RollingLedger {
 
 /** 全局可随时编辑的《作品设定圣经（Story Bible）》。 */
 export interface StoryBible {
+  music_first?: boolean;
   series_title?: string;
   engine_dna?: string;
   genre_and_tone?: string;
@@ -315,6 +318,8 @@ export interface ProjectSyncStatus {
 }
 
 export interface ProjectDetail {
+  /** 立项当时的只读试读记录，不作为后续生成输入。 */
+  shortRead?: import("./shortRead").ShortRead | null;
   overview: ProjectOverview;
   workspace?: WorkspaceDescriptor;
   creationProfile: CreationProfile;

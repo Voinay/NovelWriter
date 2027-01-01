@@ -4,7 +4,7 @@
 
 import type { MaskedMusicSettings, MusicDirection } from "../../types";
 
-export type MusicModelFamily = "lyria" | "suno" | "minimax" | "ace_step" | "yue";
+export type MusicModelFamily = "happyshrimp" | "lyria" | "suno" | "minimax" | "ace_step" | "yue";
 
 export interface ModelFamilyMeta {
   id: MusicModelFamily;
@@ -25,6 +25,15 @@ export interface DirectRouteOption {
 }
 
 export const MUSIC_MODEL_FAMILIES: ModelFamilyMeta[] = [
+  {
+    id: "happyshrimp",
+    label: "HappyShrimp 官网",
+    defaultModel: "happyshrimp-2.0",
+    compileProtocol: "auto",
+    webLabel: "HappyShrimp 官网",
+    webHint: "直接使用个人 HappyShrimp 官网账号登录、免费报价并消耗个人会员额度生成音乐。",
+    directHint: "通过系统浏览器 PKCE 回环登录你自己的 HappyShrimp 官网账号（国内站 / 海外站），先报价确认再生成。",
+  },
   {
     id: "lyria",
     label: "Google Lyria",

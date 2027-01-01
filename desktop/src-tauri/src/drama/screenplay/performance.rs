@@ -44,6 +44,11 @@ fn estimate(text: &str, delivery: &str) -> u64 {
     }
 }
 
+/// 按剧本原声逐句估读，每句只统计一次，不叠加镜头时长。
+pub(super) fn spoken_ms(doc: &Value) -> u64 {
+    lines(doc).map(|l| estimate(l["line"].as_str().unwrap_or(""), l["vocal_bracket"].as_str().unwrap_or(""))).sum()
+}
+
 /// 仅在导演输入中发送估读，不给表演设置硬下限或集数配额。
 pub(super) fn brief(doc: &Value) -> String {
     let estimates: Vec<_> = lines(doc)
@@ -57,10 +62,10 @@ pub(super) fn brief(doc: &Value) -> String {
     if estimates.is_empty() {
         return String::new();
     }
-    format!("按 line_id 从1起逐句粗估毫秒 {estimates:?}，未计换人和独立动作。先试排每次接话、走位、停顿与辨认所需时间。抢白可紧接，画外可叠动作，切镜续句只算本段。紧时优先从次要过场挪时，不能截词或拆断施力；无须填满。")
+    format!("按 line_id 从1起逐句粗估毫秒 {estimates:?}，未计换人和独立动作。先试排每次接话、走位、停顿与辨认所需时间。抢白可紧接，画外可叠动作，切镜续句只算本段。紧时优先从次要过场挪时，不能截词或拆断施力；单个任务无须填满。")
 }
 
-fn measure(
+pub(super) fn measure(
     shot: &Value,
     dialogue: &[Value],
     num: usize,

@@ -156,7 +156,7 @@ export const BgmTrackGenerateBar: React.FC<BgmTrackGenerateBarProps> = ({
       beginRead();
       if (data.audioDataUrl) setAudioUrl(data.audioDataUrl);
       onGenerated(data);
-      pushToast("success", `已上传并绑定「${file.name}」至 ${data.relPath}`);
+      pushToast("success", `已保存新版本「${file.name}」至 ${data.relPath}`);
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {

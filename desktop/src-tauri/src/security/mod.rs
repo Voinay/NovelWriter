@@ -9,3 +9,9 @@ pub mod model_registry_env;
 pub mod music_config;
 pub mod path_policy;
 pub mod role_config;
+pub(crate) mod thinking;
+#[cfg(test)]
+mod decision_tests;
+
+#[cfg(test)]
+mod thinking_tests;

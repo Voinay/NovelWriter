@@ -4,13 +4,27 @@ use serde_json::Value;
 /// 仅指定业务契约的调用替换默认顶层检查。
 pub(crate) enum JsonPolicy {
     Standard,
+    /// 该阶段只接收评议。格式失败时保留真实端点，在业务层按原候选补问一次。
+    Review(fn(&str) -> Value),
     Director(fn(&mut Value) -> Result<(), String>, bool),
     Checked(fn(&mut Value) -> Result<(), String>),
 }
 
 impl JsonPolicy {
+    /// 分开处理作品评议和生产对象。后者沿用原有完整性检查与网关兼容处理。
+    pub(super) fn payload(&self, raw: &str) -> crate::response::AppResult<Value> {
+        match self {
+            Self::Review(unpack) => Ok(unpack(raw)),
+            _ => super::extract_json_payload(raw),
+        }
+    }
+
     /// 场记等业务校验可精确区分角色表、缺字段和完整账本。
     pub(super) fn validate(&self, value: &mut Value, raw: &str) -> Result<(), String> {
+        if matches!(self, Self::Review(_)) {
+            // 由评议调用方校验选择、代号与依据，不把未决意见视作创作结果。
+            return Ok(());
+        }
         if let Self::Checked(check) | Self::Director(check, _) = self {
             return check(value);
         }

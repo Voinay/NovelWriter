@@ -1,6 +1,5 @@
 //! 分镜拆分契约。保留原始叙事依据，无法归属的动作或装备交给质量复核，不猜测分配。
 use serde_json::{json, Value};
-use std::collections::HashSet;
 
 /// 给已有模型阶段的共同约束，必须与落盘和 RenderLab 使用的字段一致。
 pub const PROMPT_RULES: &str = "每个动作明确发起者、受力/接触对象、空间路径、结果与下一拍的关系。结合 planned_scene_ids 和入场状态选择场景，已完成事件及离场物跨镜持续有效，勿用旧参考复原。仅为有有效 @drama 图片的资产定义 <Subject N>，每个编号唯一且只绑定一图。临时物件、路人用稳定自然语言名称，保留关键动作；角色附属配件写入 weapons_props，需独立跨镜追踪的道具缺图须报告。referenced_assets 只用 @drama 胶囊。trim_hint 为 keep_head 时，须在 target_duration_sec 内完成动作，剩余生成时间只保持尾姿；keep_tail 则先延持起姿。不得裁掉对白或连续动作。";
@@ -55,7 +54,7 @@ pub fn project_source(blk: &mut Value, bp: &Value, split: bool) {
                     v == item
                         || (field == "gear_states"
                             && item["prop_id"].is_string()
-                            && v["prop_id"] == item["prop_id"])
+                            && v["prop_id"] == item["prop_id"] && v["instance_id"] == item["instance_id"])
                 });
                 if !present {
                     local.push(item.clone());
@@ -184,16 +183,14 @@ pub fn audit(ep: &Value) -> Vec<Value> {
                     != 1
             })
             .collect();
-        let gears: HashSet<_> = children
-            .iter()
-            .flat_map(|c| items(c, "gear_states"))
-            .filter_map(|g| g["prop_id"].as_str())
-            .collect();
-        let missing: Vec<_> = items(bp, "gear_states")
-            .iter()
-            .filter_map(|g| g["prop_id"].as_str())
-            .filter(|id| !id.is_empty() && !gears.contains(id))
-            .collect();
+        let gears: Vec<_> = children.iter().flat_map(|c| items(c, "gear_states")).collect();
+        let missing: Vec<_> = items(bp, "gear_states").iter().filter_map(|g| {
+            let id = g["prop_id"].as_str().filter(|id| !id.is_empty())?;
+            let instance = g["instance_id"].as_str();
+            let found = gears.iter().any(|v| v["prop_id"] == id
+                && instance.is_none_or(|key| v["instance_id"] == key));
+            (!found).then(|| instance.map_or_else(|| id.to_owned(), |key| format!("{id}#{key}")))
+        }).collect();
         let mut boundary = 0.0;
         for child in &children[..children.len() - 1] {
             boundary += child["target_duration_sec"].as_f64().unwrap_or_default();

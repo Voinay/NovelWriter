@@ -54,7 +54,7 @@ fn make_duo_brief(ip: &IpProfile) -> CampaignBrief {
             CastRightEntry { actor_id: Some(ip.members[1].actor_id.clone()), member_id: Some(ip.members[1].id.clone()), role_name: "小木马".into(), cast_mode: "role".into(), non_human: true, ..Default::default() },
             CastRightEntry { actor_id: None, member_id: None, role_name: "守夜人".into(), cast_mode: "new_character".into(), non_human: false, ..Default::default() },
         ],
-        duration_budget: DurationBudget { delivery_target_sec: 45, story_budget_sec: 30, target_story_chars: 500, delivery_kind: "short_story_and_copy".into(), aspect_ratios: vec!["9:16".into()] },
+        duration_budget: DurationBudget { duration_mode: None, delivery_target_sec: 45, story_budget_sec: 30, target_story_chars: 500, delivery_kind: "short_story_and_copy".into(), aspect_ratios: vec!["9:16".into()] },
         ..Default::default()
     }
 }
@@ -63,11 +63,15 @@ fn make_duo_brief(ip: &IpProfile) -> CampaignBrief {
 fn approved_character_ids_use_char_nnn_and_pass_downstream_guards_plus_legacy_compat() {
     let ws = ws_dir("ids");
     let ip = seed_ip(&ws);
-    save_brief_revision(&ws, "std_ids", make_duo_brief(&ip), None).unwrap();
+    let mut brief = make_duo_brief(&ip);
+    brief.adaptation_goal = Some(crate::novel::adaptation_goal::AdaptationGoal::Silent);
+    save_brief_revision(&ws, "std_ids", brief, None).unwrap();
     let pack = seed_working_draft_pitch(&ws, "std_ids", Some(1), "风车节拍".into(), "青纸鹤与小木马在雪夜敲鼓。".into(), "文案".into(), String::new(), vec![], 30).unwrap();
     approve_pitch(&ws, "std_ids", 1, "draft-1", "ok", None, &PitchMatchGuard::from_candidate(&pack, &pack.candidates[0])).unwrap();
 
     let proj = ws.join("projects/std_ids");
+    let profile = crate::novel::presets::load_creation_profile(&proj, &serde_json::Value::Null);
+    assert_eq!(profile.adaptation_goal, Some(crate::novel::adaptation_goal::AdaptationGoal::Silent));
     let styled_raw = read_json_opt(&proj.join("drama/styled_assets.json")).unwrap();
     let bible = read_json_opt(&proj.join("story_bible.json")).unwrap();
     let styled = normalize_styled_assets(Some(styled_raw), &bible, None);

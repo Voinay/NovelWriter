@@ -51,6 +51,12 @@ export const THINKING_LABELS: Record<ThinkingMode, string> = {
   off: "关闭思考",
   auto: "模型默认",
   on: "开启思考",
+  minimal: "极低 · minimal",
+  low: "低 · low",
+  medium: "中 · medium",
+  high: "高 · high",
+  xhigh: "超高 · xhigh",
+  max: "最高 · max",
 };
 
 export function protocolShortLabel(protocol: ApiProtocol): string {

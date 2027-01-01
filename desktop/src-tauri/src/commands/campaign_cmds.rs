@@ -8,7 +8,7 @@ use crate::drama::campaign::delivery::{
     list_ip_campaign_events,
 };
 use crate::drama::campaign::pitches::{
-    approve_pitch, generate_campaign_pitches, revoke_approval, seed_working_draft_pitch,
+    approve_pitch, generate_with_reader, revoke_approval, seed_working_draft_pitch,
     update_pitch_draft,
 };
 use crate::drama::campaign::{
@@ -73,13 +73,14 @@ pub async fn generate_campaign_pitches_cmd(
     state: State<'_, StudioAppState>,
     slug: String,
     brief_rev: Option<u32>,
+    independent: Option<bool>,
 ) -> Result<IpcResponse<PitchPack>, String> {
     if let Err(e) = ensure_trusted_window(&window) {
         return Ok(IpcResponse::err(e));
     }
     let root = state.root();
     Ok(IpcResponse::from_result(
-        generate_campaign_pitches(Some(&app), &root, &slug, brief_rev).await,
+        generate_with_reader(Some(&app), &root, &slug, brief_rev, independent.unwrap_or(false)).await,
     ))
 }
 

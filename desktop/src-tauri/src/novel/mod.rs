@@ -1,5 +1,7 @@
 //! 小说总编与连载引擎子系统入口 —— 聚合预设配置、设定中枢、机检、落盘、立项、续写与详情视图。
 
+pub mod adaptation_goal;
+pub mod cut_length;
 pub mod auditor;
 pub mod auditor_ai;
 pub mod bible_editor;
@@ -32,6 +34,7 @@ pub mod skills_parser;
 pub mod skills_routing;
 pub mod skills_store;
 pub mod storage;
+pub mod story_room;
 pub mod sync_guard;
 pub mod workspace_descriptor;
 pub mod writer;

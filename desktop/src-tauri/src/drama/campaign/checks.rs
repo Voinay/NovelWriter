@@ -56,13 +56,10 @@ pub fn check_content_against_brief(
             warn.push(format!("Brief 要求无角色发声，正文含发声描写「{hit}」，若需全静音请核改"));
         }
     }
-    if brief.duration_budget.story_budget_sec > 0
-        && estimated_sec > brief.duration_budget.story_budget_sec + 5
-    {
-        warn.push(format!(
-            "提案预计 {estimated_sec} 秒，超出故事预算 {} 秒",
-            brief.duration_budget.story_budget_sec
-        ));
+    if let Some(goal) = brief.duration_budget.script_length() {
+        if estimated_sec > goal.seconds {
+            warn.push(format!("提案预计 {estimated_sec} 秒，超出故事预算 {} 秒，待分镜复核", goal.seconds));
+        }
     }
     if let Some(comm) = &brief.commercial {
         for bad in &comm.forbidden_claims {

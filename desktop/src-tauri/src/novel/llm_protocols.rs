@@ -11,7 +11,7 @@ use std::time::Instant;
 use crate::novel::json_parser::strip_thinking;
 use crate::novel::llm_errors::redact_error_text;
 use crate::novel::llm_negotiate::{
-    run_negotiated_loop, HttpStepOutcome, PhysicalAttempt, ProtocolOutcome,
+    run_with_effort_guard, HttpStepOutcome, PhysicalAttempt, ProtocolOutcome,
 };
 use crate::novel::llm_stream::{
     read_openai_chat_stream, read_openai_responses_stream, ProtocolReply, StreamCounters,
@@ -45,6 +45,9 @@ pub async fn send_protocol_request_tracked(
     max_tokens: Option<u32>,
     counters: Option<&Arc<StreamCounters>>,
 ) -> ProtocolOutcome {
+    if let Err(e) = crate::security::thinking::validate(&spec.protocol,&spec.model,&spec.thinking) {
+        return ProtocolOutcome { result: Err(e.message), attempts: vec![], may_have_billed: false };
+    }
     let (eff_max, _) = resolve_effective_max_tokens(spec, max_tokens);
     match spec.protocol.as_str() {
         "openai_responses" => {
@@ -139,18 +142,10 @@ async fn send_openai_chat(
     for (k, v) in &spec.extra_body {
         payload.insert(k.clone(), v.clone());
     }
-    if spec.thinking == "off" && !payload.contains_key("thinking") && !payload.contains_key("enable_thinking") {
-        if spec.provider == "qwen" || spec.provider == "deepseek" {
-            payload.insert("enable_thinking".into(), Value::Bool(false));
-        } else if spec.provider == "google" {
-            payload.insert("reasoning_effort".into(), Value::String("none".into()));
-        }
-    } else if spec.thinking == "on" && !payload.contains_key("enable_thinking") && spec.provider == "qwen" {
-        payload.insert("enable_thinking".into(), Value::Bool(true));
-    }
+    crate::security::thinking::apply(spec, &mut payload);
 
     let url_ref = url.as_str();
-    run_negotiated_loop("openai_chat", &spec.model, payload, |body_map| async move {
+    run_with_effort_guard("openai_chat", &spec.model, crate::security::thinking::explicit(&spec.thinking), payload, |body_map| async move {
         let before_bytes = counters.map(|c| c.received_bytes.load(Ordering::Relaxed)).unwrap_or(0);
         let resp = match client.post(url_ref).bearer_auth(&spec.api_key).json(&Value::Object(body_map)).send().await {
             Ok(r) => r,
@@ -197,18 +192,10 @@ async fn send_openai_responses(
     if expect_json {
         payload.insert("text".into(), json!({"format": {"type": "json_object"}}));
     }
-    if spec.thinking == "off" {
-        payload.insert("reasoning".into(), json!({"effort": "none"}));
-    } else if spec.thinking == "production_high" {
-        payload.insert("reasoning".into(), json!({"effort": "high"}));
-    } else if spec.thinking == "director_low" {
-        payload.insert("reasoning".into(), json!({"effort": "low"}));
-    } else if spec.thinking == "on" {
-        payload.insert("reasoning".into(), json!({"effort": "medium"}));
-    }
+    crate::security::thinking::apply(spec, &mut payload);
 
     let url_ref = url.as_str();
-    run_negotiated_loop("openai_responses", &spec.model, payload, |body_map| async move {
+    run_with_effort_guard("openai_responses", &spec.model, crate::security::thinking::explicit(&spec.thinking), payload, |body_map| async move {
         let before_bytes = counters.map(|c| c.received_bytes.load(Ordering::Relaxed)).unwrap_or(0);
         let resp = match client.post(url_ref).bearer_auth(&spec.api_key).json(&Value::Object(body_map)).send().await {
             Ok(r) => r,
@@ -243,11 +230,7 @@ async fn send_anthropic(
     payload.insert("system".into(), Value::String(system_prompt.to_string()));
     payload.insert("messages".into(), json!([{"role": "user", "content": user_prompt}]));
     payload.insert("max_tokens".into(), json!(max_tokens.unwrap_or(4096).max(2048)));
-    if spec.thinking == "on" {
-        payload.insert("thinking".into(), json!({"type": "enabled", "budget_tokens": 2048}));
-    } else {
-        payload.insert("temperature".into(), json!(spec.temperature));
-    }
+    crate::security::thinking::apply(spec, &mut payload);
 
     let resp = client
         .post(&url)
@@ -303,11 +286,8 @@ async fn send_gemini_native(
     if expect_json {
         gen_cfg.insert("responseMimeType".into(), Value::String("application/json".into()));
     }
-    if spec.thinking == "off" {
-        gen_cfg.insert("thinkingConfig".into(), json!({"thinkingBudget": 0}));
-    } else if spec.thinking == "on" {
-        gen_cfg.insert("thinkingConfig".into(), json!({"thinkingBudget": 2048}));
-    }
+    crate::security::thinking::apply(spec, &mut gen_cfg);
+
     let payload = json!({
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],

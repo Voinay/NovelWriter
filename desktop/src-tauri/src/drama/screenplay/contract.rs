@@ -16,6 +16,24 @@ fn subtitle_policy(doc: &Value, issues: &mut Vec<String>) {
     }
 }
 
+/// 仅排除保留给有声书的旁白卡，保留正常的画外角色、广播与跨镜原声。
+pub(in crate::drama) fn screen_cast(cast: &Value) -> Value {
+    let mut filtered = cast.clone();
+    if let Some(rows) = filtered.get_mut("characters").and_then(Value::as_array_mut) {
+        rows.retain(|c| {
+            c["is_narrator"] != true
+                && c["character_id"] != "char-narrator"
+                && !narrator(c["name"].as_str().unwrap_or(""))
+        });
+    }
+    filtered
+}
+
+pub(super) fn narrator(speaker: &str) -> bool {
+    matches!(speaker.trim(), "旁白" | "叙述" | "叙述者" | "char-narrator")
+        || speaker.trim().eq_ignore_ascii_case("narrator")
+}
+
 /// 检查控制字段，不扫描小说、角色台词、实景文字或独立的后期配乐建议。
 pub(super) fn writing(doc: &Value) -> Result<(), String> {
     let mut issues = vec![];
@@ -27,6 +45,9 @@ pub(super) fn writing(doc: &Value) -> Result<(), String> {
         }
         for l in b["lines"].as_array().into_iter().flatten() {
             id += 1;
+            if narrator(l["speaker"].as_str().unwrap_or("")) {
+                return Err(format!("节拍 {} 对白 {id} 使用了无旁白模式禁止的旁白声源。请重新安排声画，保留角色本人和剧情中的画外原声。", i+1));
+            }
             let note = l["vocal_bracket"].as_str().unwrap_or("");
             if overlay(note)
                 || note.contains("不配音")

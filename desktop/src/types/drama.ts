@@ -191,8 +191,9 @@ export interface StyledAssetsPack {
 
 /** 剧本与分镜转制可调参数。 */
 export interface ScriptCompileConfig {
+  adaptationGoal?: import("./adaptation").AdaptationGoal;
   chapterNums: number[];
-  targetEpisodeSec: number;
+  targetEpisodeSec: number; durationCeiling?: boolean; durationExact?: boolean;
   blockDurationSec: number;
   aspectRatio: string;
   maxLineChars: number;
@@ -239,13 +240,14 @@ export interface VideoShotBlock {
 }
 /** 单集脱水剧本与分镜包。 */
 export interface DramaEpisode {
+  adaptation_goal?: import("./adaptation").AdaptationGoal;
   action_timing_review?: import("./actionTiming").ActionTimingReview;
   episode_num: number;
   source_chapter_num?: number;
   episode_id?: string;
   structural_verification?: { preflight_notes?: string[] };
   title: string;
-  target_duration_sec?: number;
+  target_duration_sec?: number; planned_cut_sec?: number; director_target_sec?: number; duration_ceiling?: boolean; duration_exact?: boolean; duration_report?: import("./cutLength").DurationReport;
   aspect_ratio?: string;
   dialogue_mode?: "audio_video_sync" | "silent_post_dub" | string;
   target_video_model?: string;
@@ -308,11 +310,11 @@ export interface MusicDirection {
 }
 /** 归一化后的 `music_pack.json` 结构。 */
 export interface MusicPack {
+  story_score?: import("./music").StoryScore;
   schema_version?: string;
   selected_direction_id?: string;
   directions: MusicDirection[];
 }
-
 /** 通用创作材料导出选项与回执。 */
 export interface GeneralExportOptions {
   includeNovel: boolean;

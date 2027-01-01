@@ -6,7 +6,7 @@ export type AudioTtsProvider = "fish" | "doubao" | "breeze" | "qwen" | "custom";
 export type AudiobookMode = "full" | "teaser";
 
 export type ApiProtocol = "openai_chat" | "openai_responses" | "anthropic" | "gemini";
-export type ThinkingMode = "off" | "auto" | "on";
+export type ThinkingMode = "off" | "auto" | "on" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type ModelRoleId = "prose" | "reasoning" | "fast" | "asset_review" | "decision";
 
 export interface RoleSlotInput {

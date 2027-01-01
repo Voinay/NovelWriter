@@ -133,14 +133,14 @@ export const AssetsStudioPanel: React.FC = () => {
           </button>
           <button type="button" role="tab" aria-selected={tab === "bgm"} onClick={() => setTab("bgm")} className="ui-tab">
             <Music className="w-3.5 h-3.5" />
-            <span>{t(`双方向 BGM 与主题曲 (${bgmCount})`, `BGM & Songs (${bgmCount})`)}</span>
+            <span>{t(`音乐与配乐 (${bgmCount})`, `BGM & Songs (${bgmCount})`)}</span>
           </button>
         </div>
 
         {tab === "characters" && <CharacterSheetEditor />}
         {tab === "scenes_props" && <ScenePropEditor />}
         {tab === "voices" && <VoiceStudioEditor />}
-        {tab === "bgm" && <BgmStudioEditor />}
+        {tab === "bgm" && <BgmStudioEditor key={activeDetail.overview.slug} />}
       </div>
     </div>
   );

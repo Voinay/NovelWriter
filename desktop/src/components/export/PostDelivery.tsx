@@ -1,6 +1,7 @@
 /** 自动后期仅接收主进程脱敏回执。显式点击才读取本机配对配置，切换页面不重复启动。 */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { callIpc } from "../../services/ipcService";
+import { useI18n } from "../../i18n";
 import type { AiCanvasExportOptions, DramaEpisode, ExportBundleReceipt } from "../../types";
 
 interface Props {
@@ -41,7 +42,13 @@ export function PostOptions({ options, set, episodes }: Props) {
 
 interface Progress { running: boolean; finished: boolean; message: string }
 
-export function PostDelivery({ receipt }: { receipt: ExportBundleReceipt }) {
+type PostReceipt = Pick<ExportBundleReceipt, "slug" | "archiveSha256" | "nativeProjectPath"> & {
+  post?: ExportBundleReceipt["post"] | null;
+};
+
+/** 复用同一受控 IPC。短片模式只回填时间线，不发起合成。 */
+export function PostDelivery({ receipt, film = false }: { receipt: PostReceipt; film?: boolean }) {
+  const { t } = useI18n();
   const [status, setStatus] = useState<Progress>();
   const [pending, setPending] = useState(false);
   const serial = useRef(0);
@@ -73,20 +80,26 @@ export function PostDelivery({ receipt }: { receipt: ExportBundleReceipt }) {
   if (!plan) return null;
   return (
     <section className="ui-card p-3 space-y-2 text-xs">
-      <strong>已打包 · 第 {plan.episode} 集 · {plan.shots} 段 · {plan.seconds.toFixed(2)} 秒</strong>
-      <p className="m-0">配乐 {plan.music ?? "未添加"}</p>
+      <strong>{t("已打包","Packaged")} · {t(`第 ${plan.episode} 集`,`Episode ${plan.episode}`)} · {plan.shots} {t("段","clips")} · {plan.seconds.toFixed(2)}s</strong>
+      {film && <p>{t("连接后，素材到齐时将按分镜时长回填画面、字幕和已选声音。请在剪辑器审看后导出，不会自动合成。",
+        "Once connected, the editor will assemble available clips, timed text and selected audio when all clips are ready. Review the timeline before exporting manually.")}</p>}
+      <p className="m-0">{t("时间线配乐","Timeline music")} {plan.music ?? t("未添加","None")}</p>
       {plan.sounds.length > 0 && <details>
-        <summary className="cursor-pointer">查看 {plan.sounds.length} 个拟音计划点</summary>
+        <summary className="cursor-pointer">{t(`查看 ${plan.sounds.length} 个拟音计划点`,`Show ${plan.sounds.length} sound cues`)}</summary>
         <div className="py-2 leading-relaxed">{plan.sounds.join(" / ")}</div>
       </details>}
       {plan.notes.map((text) => <p key={text} className="m-0">{text}</p>)}
       {!status?.finished && !status?.running && <p className="text-[var(--studio-text-secondary)] leading-relaxed m-0">
-        AI Canvas 设置 → MCP 控制 → 本机 stdio，开启并复制客户端配置。点击连接仅在本机内存使用一次。{receipt.nativeProjectPath ? "打开本次生成的 project.aicproj" : "将本次包导入为新项目"}，进入第 {plan.episode} 集。等待期间请保持两款应用运行，关闭独立剪辑窗口。
+        {t("AI-Canvas 设置 → MCP 控制 → 本机 stdio，开启并复制客户端配置。点击连接仅在本机内存使用一次。",
+          "In AI-Canvas settings, enable local stdio under MCP control and copy the client configuration. Connect uses it once in local memory. ")}
+        {receipt.nativeProjectPath ? t("打开本次生成的 project.aicproj","Open the new project.aicproj") : t("将本次包导入为新项目","Import this archive as a new project")}
+        {t(`，进入第 ${plan.episode} 集。等待期间请保持两款应用运行，关闭独立剪辑窗口。`,
+          ` and go to episode ${plan.episode}. Keep both apps running and close the separate editor window.`)}
       </p>}
       <div className="flex items-center gap-3 flex-wrap">
         {!status?.finished && <button type="button" className="ui-btn" disabled={pending}
           onClick={() => void run(status?.running ? "stop" : "connect")}>
-          {status?.running ? "停止监听" : "读取剪贴板配置并连接"}
+          {status?.running ? t("停止监听","Stop listening") : t("读取剪贴板配置并连接","Connect using clipboard configuration")}
         </button>}
         <span role="status">{status?.message}</span>
       </div>

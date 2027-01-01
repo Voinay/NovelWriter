@@ -1,13 +1,4 @@
-/**
- * ScriptStudioPanel.tsx —— 工作区 ③「剧本与分镜工作台」。
- *
- * 布局优化：
- * 1. 全页面配备显式整体下拉滚动条（`.studio-page-scroll`），彻底消除挤成一团的无滚动条高度死锁；
- * 2. 顶部「制作模式与编译参数」默认收起为摘要胶囊，点击随时展开；
- * 3. 首屏置顶双栏直出「多切视频分镜块（左）」与「后期 BGM 卡点建议单 + 本集音色速览（右）」，点开即见；
- * 4. 下方顺接可折叠「分集脱水拍摄剧本与原著对照」，兼顾顶层概览与深度改稿。
- */
-
+/** 剧本与分镜台。切换集数只恢复该集规格，未保存的剧本与分镜保留在同一工作稿。 */
 import React, { useEffect, useRef, useState } from "react";
 
 import { ChevronLeft, ChevronRight, Clapperboard, FileText, Layers, RefreshCw, Save } from "lucide-react";
@@ -17,6 +8,7 @@ import { EpisodeScriptCard } from "./EpisodeScriptCard";
 import { EpisodeShotlistColumn } from "./EpisodeShotlistColumn";
 import { DirectorRecovery, PreflightNotes } from "./DirectorRecovery";
 import { ActionTimingPanel } from "./ActionTimingPanel";
+import { initialLength } from "../../types/cutLength";
 import { ScriptConfigBar } from "./ScriptConfigBar";
 
 import { adaptEpisodePromptDialects, fetchChapterFull, recompileSingleEpisode, saveDramaPack } from "../../services/studioService";
@@ -52,22 +44,28 @@ export const ScriptStudioPanel: React.FC = () => {
   const [selectedEpNum, setSelectedEpNum] = useState<number>(1);
   const [lazyChapter, setLazyChapter] = useState<ChapterFull | null>(null);
 
+  const justSaved = useRef<DramaPack | null>(null);
+  const projectLength = activeDetail?.creationProfile?.episodeLength;
+  const projectGoal = activeDetail?.creationProfile?.adaptationGoal;
   useEffect(() => {
     setDirty(false);
+    setDraftPack(activeDetail?.dramaPack ? structuredClone(activeDetail.dramaPack) : null);
+  }, [activeDetail?.dramaPack, activeDetail?.overview.slug]);
+  useEffect(() => {
     if (activeDetail?.dramaPack) {
-      const cloned = structuredClone(activeDetail.dramaPack);
+      const cloned = activeDetail.dramaPack;
+      if (justSaved.current === cloned) { justSaved.current = null; return; }
       const { forceFullRecompile: _discardForce, ...cleanCfg } = cloned.compile_config ?? {};
       void _discardForce;
-      setDraftPack(cloned);
-      setCfg((prev) => ({ ...prev, actionTiming: false, ...cleanCfg, forceFullRecompile: false }));
+      const ep = cloned.episodes.find(e => e.episode_num === selectedEpNum) ?? cloned.episodes[0];
+      setCfg((prev) => ({ ...prev, actionTiming: false, adaptationGoal: projectGoal, ...cleanCfg, ...initialLength(projectLength, cloned.compile_config, ep), forceFullRecompile: false }));
       if (!cloned.episodes.some((e) => e.episode_num === selectedEpNum)) {
         setSelectedEpNum(cloned.episodes[0]?.episode_num ?? 1);
       }
     } else {
-      setCfg((prev) => ({ ...prev, actionTiming: false, forceFullRecompile: false }));
-      setDraftPack(null);
+      setCfg((prev) => ({ ...prev, actionTiming: false, ...initialLength(projectLength), adaptationGoal: projectGoal, forceFullRecompile: false }));
     }
-  }, [activeDetail?.dramaPack, activeDetail?.overview.slug, selectedEpNum]);
+  }, [activeDetail?.dramaPack, activeDetail?.overview.slug, selectedEpNum, projectGoal, projectLength]);
 
   const episodes = draftPack?.episodes ?? [];
   const currentIdx = episodes.findIndex((e) => e.episode_num === selectedEpNum);
@@ -121,6 +119,7 @@ export const ScriptStudioPanel: React.FC = () => {
     setBusyLabel("正在保存剧本与分镜并重算指纹...");
     try {
       const { data, timestamp } = await saveDramaPack(activeDetail.overview.slug, draftPack);
+      justSaved.current = data.dramaPack ?? null;
       applyUpdatedDetail(data, timestamp);
       pushToast("success", "剧本、分镜与 BGM 卡点已保存！");
     } catch (err) {
@@ -136,7 +135,7 @@ export const ScriptStudioPanel: React.FC = () => {
       pushToast("error", "当前有未保存的剧本或分镜修改，请先点击「保存修改」后再重编，避免未保存内容丢失。");
       return;
     }
-    const hasPending = (currentEp.director_review_tasks?.length ?? 0) > 0 || currentEp.quality_gate_status === "needs_review";
+    const hasPending = currentEp.duration_report?.script_edited || (currentEp.director_review_tasks?.length ?? 0) > 0 || currentEp.quality_gate_status === "needs_review";
     if (!forceFull && hasPending) {
       const ok = window.confirm(`第 ${currentEp.episode_num} 集存在人工修改或待复核分镜。点击确定将自动保存可恢复备份（ep${String(currentEp.episode_num).padStart(3, "0")}_manual_backup.json）并强制全量重编；取消则保留原稿。`);
       if (!ok) return;
@@ -194,13 +193,15 @@ export const ScriptStudioPanel: React.FC = () => {
 
   return (
     <div className="h-full flex flex-col min-h-0">
-      <ScriptConfigBar
+      <ScriptConfigBar shortWork={projectGoal === "short" || activeDetail.workspace?.projectMode === "ip_story" || activeDetail.workspace?.projectMode === "commercial_campaign"}
+        compiledGoal={currentEp?.adaptation_goal} compiled={currentEp}
         cfg={cfg}
         hasEpisodes={episodes.length > 0}
         disabled={Boolean(busyLabel) || activeDetail.chapterIndex.length === 0}
         onChange={setCfg}
         onOpenBible={() => setBibleDrawerOpen(true)}
-        onCompileAll={() => void triggerCompileDrama(cfg)}
+        onCompileEpisode={() => void handleRecompileEpisode()}
+        onCompileAll={() => dirty ? pushToast("error", "请先保存修改后再重编。") : void triggerCompileDrama(cfg)}
       />
 
       <DirectorRecovery

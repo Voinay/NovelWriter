@@ -81,3 +81,200 @@ impl LLMClient {
         self.push_log(step, "info", msg);
     }
 }
+
+impl LLMClient {
+    /// 自由行文与普通文本调用共用路由。保留实际作者仅供本次会话定向返修。
+    pub(crate) async fn text_draft(
+        &self,
+        slot: &str,
+        step: &str,
+        system_prompt: &str,
+        user_prompt: &str,
+        max_tokens: Option<u32>,
+    ) -> AppResult<(String, Route)> {
+        if let Some((choice, text)) = self
+            .account_text(slot, step, system_prompt, user_prompt)
+            .await?
+        {
+            return Ok((text, Route::Account(choice)));
+        }
+        let chain = self.build_fallback_chain(slot)?;
+        let chain_desc = chain
+            .iter()
+            .map(|s| s.display_label.as_str())
+            .collect::<Vec<_>>()
+            .join(" → ");
+        let in_chars = system_prompt.chars().count() + user_prompt.chars().count();
+        self.push_log(
+            step,
+            "info",
+            &format!("槽位 [{slot}] 启动文本生成 | 输入 {in_chars} 字 | 候选链：{chain_desc}"),
+        );
+        let mut errors = Vec::new();
+        for (idx, spec) in chain.iter().enumerate() {
+            if idx > 0 {
+                self.push_log(
+                    step,
+                    "warn",
+                    &format!("主候选失败，自动降级切换至备用模型：{}", spec.display_label),
+                );
+            }
+            match self
+                .chat_one(
+                    spec,
+                    slot,
+                    step,
+                    system_prompt,
+                    user_prompt,
+                    false,
+                    3,
+                    max_tokens,
+                )
+                .await
+            {
+                Ok(txt) => return Ok((txt, Route::Api(Box::new(spec.clone())))),
+                Err((e, billed)) => {
+                    errors.push(e);
+                    if should_halt_fallback(billed) {
+                        self.push_log(
+                            step,
+                            "error",
+                            "上次请求可能已计费，已阻断自动切换备用模型以防重复扣费",
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+        Err(AppError::llm(format!(
+            "槽位 [{slot}] 调用失败: {}",
+            errors.join(" | ")
+        )))
+    }
+
+    /// 另一稿或一次性反馈只交原作者。网络异常不自动重试、不转发给下一位作者。
+    pub(crate) async fn same_author_text(
+        &self,
+        route: &Route,
+        step: &str,
+        sys: &str,
+        user: &str,
+        limit: u32,
+    ) -> AppResult<String> {
+        match route {
+            Route::Account(c) => self.write_with_choice(c, "prose", step, sys, user).await,
+            Route::Api(spec) => {
+                if self
+                    .accounts
+                    .as_ref()
+                    .is_some_and(|a| !matches!(a.selected(), Ok(None)))
+                {
+                    return Err(AppError::llm("写作渠道已改变，停止自动修订"));
+                }
+                self.chat_one(spec, "prose", step, sys, user, false, 1, Some(limit))
+                    .await
+                    .map_err(|(error, billed)| {
+                        AppError::llm(if billed {
+                            format!("修订可能已计费，{error}")
+                        } else {
+                            error
+                        })
+                    })
+            }
+        }
+    }
+
+    /// 显式单次调用（仅发主端点、零自动重试、零自动换模），用于短片创意与盲选。
+    pub(crate) async fn single_shot_text(
+        &self,
+        slot: &str,
+        step: &str,
+        sys: &str,
+        user: &str,
+        expect_json: bool,
+        max_tokens: Option<u32>,
+    ) -> AppResult<SingleShotOutput> {
+        let t0 = Instant::now();
+        if let Some((choice, text)) = self.account_text(slot, step, sys, user).await? {
+            return Ok(SingleShotOutput {
+                text,
+                route: Route::Account(choice),
+                model: "writing_account".into(),
+                provider: "account".into(),
+                protocol: "account".into(),
+                requested_thinking: "account_default".into(),
+                elapsed_sec: (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0,
+            });
+        }
+        let chain = resolve_slot_chain(&self.workspace_root, slot)?;
+        let mut spec = chain
+            .into_iter()
+            .next()
+            .ok_or_else(|| AppError::llm(format!("槽位 [{slot}] 未配置可用模型")))?;
+        crate::security::thinking::resolve_film_legacy_switch(&mut spec);
+        let text = self
+            .chat_one(&spec, slot, step, sys, user, expect_json, 1, max_tokens)
+            .await
+            .map_err(|(e, billed)| {
+                AppError::llm(if billed {
+                    format!("请求失败（可能已计费，未自动重试或换模）：{e}")
+                } else {
+                    format!("请求失败（未自动重试或换模）：{e}")
+                })
+            })?;
+        Ok(SingleShotOutput {
+            text,
+            route: Route::Api(Box::new(spec.clone())),
+            model: spec.model,
+            provider: spec.provider,
+            protocol: spec.protocol,
+            requested_thinking: spec.thinking,
+            elapsed_sec: (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0,
+        })
+    }
+
+    /// 绑定同一路由的单次补问（绝不换模或自动重试）。
+    pub(crate) async fn single_shot_same_route(
+        &self,
+        route: &Route,
+        slot: &str,
+        step: &str,
+        sys: &str,
+        user: &str,
+        expect_json: bool,
+        max_tokens: Option<u32>,
+    ) -> AppResult<String> {
+        match route {
+            Route::Account(c) => self.write_with_choice(c, slot, step, sys, user).await,
+            Route::Api(spec) => {
+                if self
+                    .accounts
+                    .as_ref()
+                    .is_some_and(|a| !matches!(a.selected(), Ok(None)))
+                {
+                    return Err(AppError::llm("写作渠道已改变，已停止补问"));
+                }
+                self.chat_one(spec, slot, step, sys, user, expect_json, 1, max_tokens)
+                    .await
+                    .map_err(|(e, billed)| {
+                        AppError::llm(if billed {
+                            format!("补问失败（可能已计费，未自动重试）：{e}")
+                        } else {
+                            format!("补问失败（未自动重试）：{e}")
+                        })
+                    })
+            }
+        }
+    }
+}
+
+/// 显式单次调用返回正文、同路由句柄与脱敏元数据。
+pub(crate) struct SingleShotOutput {
+    pub text: String,
+    pub route: Route,
+    pub model: String,
+    pub provider: String,
+    pub protocol: String,
+    pub requested_thinking: String,
+    pub elapsed_sec: f64,
+}

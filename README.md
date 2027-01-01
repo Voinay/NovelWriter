@@ -147,6 +147,15 @@ npm run tauri dev
 
 **断开连接** 只停用本软件的连接，其他应用的登录会保留。授权失效、额度不足或断开时不会自动调用 API Key。要恢复原有的职能分配，点击 **切回 API 配置**。
 
+#### 用 HappyShrimp 官网账号生成配乐（非官方接入）
+
+> **非官方客户端声明**：NovelWriter Studio 的 HappyShrimp 音乐接入为**非官方客户端实现**，使用与官方 CLI 0.1.0 相同的系统浏览器 PKCE 本机回环授权流程（`http://127.0.0.1:<port>/callback`），**可能随官方接口或协议更新而失效**。使用前请遵守 HappyShrimp 官网用户协议。
+
+1. 打开 **设置 → 有声 TTS 与盲听 → HappyShrimp 官网账号**，或在 **④ 资产 → 配乐 → 单曲生曲弹窗 → HappyShrimp 官网** 中选择国内站（`happyshrimp.cn`）或海外站（`happyshrimp.ai`），点击 **登录 HappyShrimp**。
+2. 应用通过系统默认浏览器打开官网授权页，由你登录**自己的官网账号**，消耗**本人官网会员额度与积分**（不依赖本机安装官方 CLI，不使用阿里云百炼 API Key，不内置任何共享账号或官方 CLI 二进制）。
+3. 令牌仅保存在本机系统安全存储中（macOS Keychain / Windows DPAPI / Linux Secret Service），不写入日志、不提交 Git；退出登录时立即清空本地令牌。由于回环回调仅限 `127.0.0.1/localhost`，此流程仅适用于原生桌面端，不适用于纯托管网页应用。
+4. 生成音乐前强制执行免费报价并由你明确确认总积分（内置客户端积分上限保护与余额预检，且绝不静默重试提交接口）。完成后可直接下载 MP3 / WAV 到当前项目 `drama/music/` 并一键入库 ⑤ 有声工坊 BGM 库。
+
 ### 方式三：运行 Python CLI（`nw`）
 
 环境要求：**Python 3.11+**、[`uv`](https://docs.astral.sh/uv/) 及 `ffmpeg`。

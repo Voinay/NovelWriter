@@ -21,6 +21,13 @@ pub(in crate::drama) fn apply(
     {
         block["referenced_assets"] = json!(assets);
     }
+    if block["director_version"] == crate::drama::screenplay::VERSION_V2 {
+        if let Some(props) = row.get("nonvisual_props") {
+            block["nonvisual_props"] = props.clone();
+        } else if let Some(obj) = block.as_object_mut() {
+            obj.remove("nonvisual_props");
+        }
+    }
     block["prompt"] = json!(crate::drama::screenplay::native::expand(
         block,
         sanitize_dialect_prompt(prompt, spec)

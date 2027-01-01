@@ -1,11 +1,16 @@
 /**
- * IpStoryLaunchTab.tsx —— 立项台「⭐ IP 独立故事 / 周边种草 / 创意广告」启动面板（按小说宇宙自选资产 + 4 档一键预设）。
+ * IpStoryLaunchTab.tsx —— 短作品和活动入口，允许使用自选 IP，沿用独立的制片要求。
  */
 
 import React, { useEffect, useState } from "react";
 import { Sparkles, Star } from "lucide-react";
 
 import { buildZeroChapterCampaignBrief, IP_ASSET_PRESETS, IP_STORY_TYPES, type AssetPresetId } from "./campaignDraftSeed";
+import { StoryModeField } from "./StoryModeField";
+import { DurationField } from "../script/DurationField";
+import type { CutLength } from "../../types/cutLength";
+import { GoalPicker } from "../inspiration/GoalPicker";
+import { InspirationButton } from "../inspiration/InspirationButton";
 import { useI18n } from "../../i18n";
 import { ipVaultService, storyProfiles } from "../../services/ipVaultService";
 import { useStudioStore } from "../../store/useStudioStore";
@@ -17,6 +22,7 @@ interface Props {
   contentLanguage: string;
   selectedSkillIds: string[];
   busy: boolean;
+  onShortFilm?: (input: LaunchIpStoryInput) => void;
   onLaunch: (input: LaunchIpStoryInput) => void;
   onCreateDraftBrief: (brief: CampaignBrief) => void;
 }
@@ -26,7 +32,7 @@ export const IpStoryLaunchTab: React.FC<Props> = ({
   contentLanguage,
   selectedSkillIds,
   busy,
-  onLaunch,
+  onLaunch, onShortFilm,
   onCreateDraftBrief,
 }) => {
   const { t } = useI18n();
@@ -41,8 +47,9 @@ export const IpStoryLaunchTab: React.FC<Props> = ({
   const [sceneIds, setSceneIds] = useState<string[]>([]);
   const [propIds, setPropIds] = useState<string[]>([]);
   const [productIds, setProductIds] = useState<string[]>([]);
-  const [targetChars, setTargetChars] = useState(800);
-  const [targetSec, setTargetSec] = useState(60);
+  const [targetChars, setTargetChars] = useState(0);
+  const [length, setLength] = useState<CutLength>();
+  const targetSec = storyType === "copy_only" ? 0 : length?.seconds ?? 0;
   const [storyBudgetSec, setStoryBudgetSec] = useState<string>("");
   const [noDialogue, setNoDialogue] = useState(false);
   const [noCharacterVoice, setNoCharacterVoice] = useState(false);
@@ -50,10 +57,13 @@ export const IpStoryLaunchTab: React.FC<Props> = ({
   const [noSfx, setNoSfx] = useState(false);
   const [styleMode, setStyleMode] = useState<"primary" | "alt" | "hybrid">("primary");
   const [switchTrigger, setSwitchTrigger] = useState("");
+  const [chosenGoal, setGoal] = useState<LaunchIpStoryInput["adaptationGoal"]>();
+  const goal = chosenGoal ?? (storyType === "brand_creative" ? "ad" : storyType === "copy_only" ? undefined : "short");
+  const [mode, setMode] = useState<NonNullable<LaunchIpStoryInput["creativeMode"]>>("quick");
   const [idea, setIdea] = useState("");
 
   const applyPreset = (ip: IpProfile | undefined, preset: AssetPresetId) => {
-    if (!ip) return;
+    if (!ip) { setMemberIds([]); setSceneIds([]); setPropIds([]); setProductIds([]); return; }
     const allM = ip.members.map((m) => m.id);
     const allS = (ip.signatureScenes ?? []).map((s) => s.id);
     const allP = (ip.signatureProps ?? []).map((p) => p.id);
@@ -84,12 +94,9 @@ export const IpStoryLaunchTab: React.FC<Props> = ({
   useEffect(() => {
     void ipVaultService.listProfiles().then(storyProfiles).then((list) => {
       setProfiles(list);
-      if (list.length > 0 && !list.some((x) => x.id === ipId)) {
-        const first = list[0];
-        setIpId(first.id);
-        setStyleMode(first.styleSwitchTrigger ? "hybrid" : "primary");
-        setSwitchTrigger(first.styleSwitchTrigger ?? "");
-        applyPreset(first, "golden4");
+      if (ipId && !list.some((x) => x.id === ipId)) {
+        setIpId(""); setMemberIds([]); setSceneIds([]); setPropIds([]); setProductIds([]);
+        setSwitchTrigger(""); setStyleMode("primary");
       }
     }).catch(() => undefined);
   }, [ipVaultModalOpen]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -108,26 +115,24 @@ export const IpStoryLaunchTab: React.FC<Props> = ({
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   };
 
-  if (profiles.length === 0) {
-    return (
-      <div className="rounded-xl border border-dashed border-[var(--studio-border)] p-6 text-center space-y-3">
-        <div className="text-sm font-semibold">{t("先在「IP 资产库」创建或导入一份 IP 档案", "Create or import a Novel IP in IP Vault")}</div>
-        <p className="text-xs text-[var(--studio-muted)]">
-          {t("按小说收录人物、招牌场景、标志道具武器与商品图后，可在此按需勾选资产无限开独立故事与商业短片。", "Organize cast, scenes, props & products per novel IP, then pick any combo to launch stories.")}
-        </p>
-        <button type="button" onClick={() => setIpVaultModalOpen(true, "edit")} className="ui-btn ui-btn--primary px-4 py-2 text-xs">
-          <Star className="w-3.5 h-3.5" /><span>{t("打开 IP 资产库", "Open IP Vault")}</span>
-        </button>
-      </div>
-    );
-  }
-
+  const unavailable = busy || !slug.trim() || (!!ipId && !activeIp) || (!!activeIp?.members.length && !memberIds.length) || !idea.trim();
+  const input: LaunchIpStoryInput = {
+    slug, ipId, storyType, episodeIdea: idea.trim(), adaptationGoal: goal, creativeMode: mode,
+    sound: (noDialogue || noCharacterVoice || noNarration || noSfx)
+      ? { noDialogue, noCharacterVoice, noNarration, noSfx, requireSpokenPitch: false } : undefined,
+    selectedMemberIds: memberIds, selectedSceneIds: sceneIds, selectedPropIds: propIds, selectedProductIds: productIds,
+    roleNames: Object.fromEntries(memberIds.filter(id => roles[ipId + "/" + id]?.trim()).map(id => [id, roles[ipId + "/" + id].trim()])),
+    targetStoryChars: targetSec ? 0 : targetChars, targetDurationSec: targetSec, durationMode: length?.mode ?? "ceiling",
+    enabledSkillIds: selectedSkillIds, contentLanguage, visualStyleMode: styleMode,
+    styleSwitchTrigger: styleMode === "hybrid" ? (switchTrigger || activeIp?.styleSwitchTrigger || "") : "",
+  };
   return (
     <div className="space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex-1 min-w-[220px]">
-          <label className="block text-xs font-semibold mb-1">{t("这里沿用一个 IP 的素材。跨 IP 选人请用「灵感开新书 → 邀请演员」", "Select Novel / Resident IP")}</label>
+          <label className="block text-xs font-semibold mb-1">{t("可直接写，也可沿用一个 IP 的素材。跨 IP 选人请用「灵感开新书 → 邀请演员」", "Write from scratch or use a resident IP")}</label>
           <select value={ipId} onChange={(e) => handleSwitchIp(e.target.value)} className="ui-input text-xs">
+            <option value="">{t("原创 · 不带入 IP", "Original · No IP")}</option>
             {profiles.map((p) => (
               <option key={p.id} value={p.id}>{p.name}{p.englishName ? ` (${p.englishName})` : ""}</option>
             ))}
@@ -173,7 +178,7 @@ export const IpStoryLaunchTab: React.FC<Props> = ({
           </div>
           {styleMode === "hybrid" && (
             <input
-              value={switchTrigger || activeIp.styleSwitchTrigger || ""}
+              value={switchTrigger || activeIp?.styleSwitchTrigger || ""}
               onChange={(e) => setSwitchTrigger(e.target.value)}
               placeholder={t("固定切换节点规则（如：合体变身/共鸣附身期间切二次元 3D，结束后切回实拍）", "Fixed trigger rule...")}
               className="ui-input text-xs"
@@ -255,86 +260,85 @@ export const IpStoryLaunchTab: React.FC<Props> = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <div>
-          <label className="block text-[11px] font-semibold mb-1">{t("微故事字数", "Story Length")}</label>
-          <select value={targetChars} onChange={(e) => setTargetChars(Number(e.target.value))} className="ui-input text-xs">
-            <option value={600}>600 字（30–45s 短片）</option>
-            <option value={800}>800 字（60s 单元故事）</option>
-            <option value={1200}>1200 字（90s 深度反转）</option>
+          <label className="block text-[11px] font-semibold mb-1">{t("文字参考篇幅", "Writing length")}</label>
+          <select disabled={busy || targetSec > 0} value={targetSec ? 0 : targetChars} onChange={(e) => setTargetChars(Number(e.target.value))} className="ui-input text-xs">
+            <option value={0}>{targetSec ? t("随成片时长", "Fit duration") : t("自动", "Auto")}</option>
+            <option value={600}>600 字</option>
+            <option value={800}>800 字</option>
+            <option value={1200}>1200 字</option>
           </select>
         </div>
-        <div>
-          <label className="block text-[11px] font-semibold mb-1">{t("成片总时长", "Total Duration")}</label>
-          <select value={targetSec} onChange={(e) => setTargetSec(Number(e.target.value))} className="ui-input text-xs">
-            <option value={30}>30 秒</option>
-            <option value={45}>45 秒</option>
-            <option value={60}>60 秒</option>
-            <option value={90}>90 秒</option>
-          </select>
-        </div>
-        <div>
-          <label className="block text-[11px] font-semibold mb-1">{t("故事主体预算秒（可选，默认同总时长）", "Story Budget (s)")}</label>
-          <input type="number" min={5} max={targetSec} value={storyBudgetSec} onChange={(e) => setStoryBudgetSec(e.target.value)} placeholder={`留空同总时长 ${targetSec}s`} className="ui-input text-xs w-full" />
-        </div>
+        {storyType !== "copy_only" && <div className="sm:col-span-2 space-y-2">
+          <DurationField single value={length} change={setLength} disabled={busy}/>
+          <details>
+            <summary className="cursor-pointer text-xs">{t("仅活动草稿 · 单独限制故事部分", "Campaign draft only · Story limit")}</summary>
+            <label className="text-xs">{t("故事上限（秒）", "Story limit (s)")}
+              <input type="number" min={1} step={1} max={targetSec || undefined} value={storyBudgetSec} onChange={e => setStoryBudgetSec(e.target.value)}
+                placeholder={t("留空沿用成片要求", "Use overall timing")} className="ui-input text-xs w-full" />
+            </label>
+          </details>
+        </div>}
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-xs">
-        <span className="font-semibold text-[11px] text-[var(--studio-muted)]">{t("草稿声音约束：", "Sound Rules:")}</span>
-        <label className="inline-flex items-center gap-1"><input type="checkbox" checked={noDialogue} onChange={(e) => setNoDialogue(e.target.checked)} />无对白（允自然声）</label>
-        <label className="inline-flex items-center gap-1"><input type="checkbox" checked={noCharacterVoice} onChange={(e) => setNoCharacterVoice(e.target.checked)} />无角色发声</label>
-        <label className="inline-flex items-center gap-1"><input type="checkbox" checked={noNarration} onChange={(e) => setNoNarration(e.target.checked)} />无旁白</label>
-        <label className="inline-flex items-center gap-1"><input type="checkbox" checked={noSfx} onChange={(e) => setNoSfx(e.target.checked)} />无音效</label>
+        <span className="font-semibold text-[11px] text-[var(--studio-muted)]">{t("声音要求", "Sound")}</span>
+        <label className="inline-flex items-center gap-1"><input type="checkbox" checked={noDialogue} onChange={(e) => setNoDialogue(e.target.checked)} />{t("无对白（允自然声）", "No dialogue")}</label>
+        <label className="inline-flex items-center gap-1"><input type="checkbox" checked={noCharacterVoice} onChange={(e) => setNoCharacterVoice(e.target.checked)} />{t("无角色发声", "No character voices")}</label>
+        <label className="inline-flex items-center gap-1"><input type="checkbox" checked={noNarration} onChange={(e) => setNoNarration(e.target.checked)} />{t("无旁白", "No narration")}</label>
+        <label className="inline-flex items-center gap-1"><input type="checkbox" checked={noSfx} onChange={(e) => setNoSfx(e.target.checked)} />{t("无音效", "No effects")}</label>
       </div>
 
       <div>
-        <label className="block text-xs font-semibold mb-1">{t("本集活动 / 推广主题灵感（2–3 句话即可，由引擎写成完整故事）", "Episode / Promo Spark")}</label>
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <label className="text-xs font-semibold" htmlFor="episode-spark">{t("想让观众看到什么，或感受到什么？", "What would you like people to see or feel?")}</label>
+          <InspirationButton target="ip_story" value={idea} goal={goal} onUse={(s,g) => { setIdea(s); setGoal(g); }} disabled={busy} />
+        </div>
+        <GoalPicker context="short" value={goal} change={setGoal} disabled={busy} explain />
         <textarea
-          rows={3}
+          id="episode-spark" rows={3}
           value={idea}
           onChange={(e) => setIdea(e.target.value)}
-          placeholder={t("例如：除夕，守塔人值最后一班岗。邮递员带来一封寄出二十年的信，落款却是守塔人自己。", "Describe the story or product twist...")}
+          placeholder={t("写下你的想法或原始资料，也可以说说希望谁看完有什么感受。", "Add an idea or source material. Who is it for, and how should it feel?")}
           className="ui-textarea text-xs"
         />
       </div>
 
+      {storyType !== "copy_only" && <details className="text-xs">
+        <summary className="cursor-pointer">{t("短篇正文的写作选项（仅写正文时使用）","Writing options for prose only")}</summary>
+        <StoryModeField value={mode} change={setMode} disabled={busy} />
+      </details>}
+      {storyType !== "copy_only" && onShortFilm && <p className="text-xs text-[var(--studio-muted)]">
+        {t("写故事选短篇正文。有审批需求选商业活动。想直接做剧本和分镜，选独立短片。","Choose prose for a story, campaign for approvals, or short film for scripts and storyboards.")}
+      </p>}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           disabled={busy || !slug.trim() || !idea.trim()}
           onClick={() => onCreateDraftBrief(buildZeroChapterCampaignBrief({
-            slug, activeIp, storyType, idea, memberIds, roles, targetChars, targetSec,
-            storyBudgetSec: storyBudgetSec.trim() ? Number(storyBudgetSec) : null,
+            slug, activeIp, storyType, idea, adaptationGoal: goal, memberIds, roles, targetChars: targetSec ? 0 : targetChars, targetSec, durationMode: length?.mode ?? "ceiling",
+            storyBudgetSec: storyType !== "copy_only" && storyBudgetSec.trim() ? Number(storyBudgetSec) : null,
             sound: { noDialogue, noCharacterVoice, noNarration, noSfx },
             contentLanguage,
           }))}
           className="ui-btn ui-btn--primary px-4 py-2 text-xs"
         >
-          <span>{t("📝 零章建活动草稿（0 费用，授权默认待确认）", "Create 0-Chapter Brief Draft (No LLM)")}</span>
+          <span>{t("新建商业活动 · 进入审批流程", "Campaign · Brief and approval")}</span>
         </button>
         {storyType !== "copy_only" && (
           <button
             type="button"
-            disabled={busy || !activeIp || (!!activeIp.members.length && !memberIds.length) || !idea.trim()}
-            onClick={() => onLaunch({
-              slug,
-              ipId,
-              storyType,
-              episodeIdea: idea.trim(),
-              selectedMemberIds: memberIds,
-              roleNames: Object.fromEntries(memberIds.filter(id => roles[ipId + "/" + id]?.trim()).map(id => [id, roles[ipId + "/" + id].trim()])),
-              selectedSceneIds: sceneIds,
-              selectedPropIds: propIds,
-              selectedProductIds: productIds,
-              targetStoryChars: targetChars,
-              targetDurationSec: targetSec,
-              enabledSkillIds: selectedSkillIds,
-              contentLanguage,
-              visualStyleMode: styleMode,
-              styleSwitchTrigger: styleMode === "hybrid" ? (switchTrigger || activeIp?.styleSwitchTrigger || "") : "",
-            })}
+            disabled={unavailable}
+            onClick={() => onLaunch(input)}
             className="ui-btn px-4 py-2 text-xs"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{t("✨ 直接快速成稿（旧一键流）", "Quick Generate Chapter 1")}</span>
+            <span>{t("写成短篇正文", "Write a short story")}</span>
+          </button>
+        )}
+        {storyType !== "copy_only" && onShortFilm && (
+          <button type="button" disabled={unavailable} className="ui-btn px-4 py-2 text-xs"
+            onClick={() => onShortFilm({ ...input, episodeIdea: idea })}>
+            {t("独立短片 · 从想法或剧本开始", "Short film · Idea or script")}
           </button>
         )}
       </div>

@@ -33,6 +33,11 @@ pub fn collect_episode_explicit_asset_ids(ep: &Value, drama_re: &Regex) -> HashS
     ids
 }
 
+// 旧稿仅在导出副本中规范化 H3 主体定义，不覆盖人工稿或其他方言。
+fn export_text(raw: &str, spec: &VideoModelSpec) -> String {
+    if spec.id == "minimax_h3" { crate::drama::h3_sections::normalize(raw) } else { raw.into() }
+}
+
 /// 解析目标模型提示词版本，并在目标方言缺失时显式返回 `unadapted_target`（拒绝静默伪装可执行）。
 pub fn resolve_block_export_info(
     block: &Value,
@@ -47,7 +52,8 @@ pub fn resolve_block_export_info(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            return (vp.to_string(), resolve_video_model_spec(req), None);
+            let spec = resolve_video_model_spec(req);
+            return (export_text(vp, &spec), spec, None);
         }
     }
     let active_model = block
@@ -64,7 +70,7 @@ pub fn resolve_block_export_info(
     let spec = resolve_video_model_spec(active_model);
     let unadapted = (!req.is_empty() && req != "active" && req != "default" && req != spec.id)
         .then(|| req.to_string());
-    (raw, spec, unadapted)
+    (export_text(&raw, &spec), spec, unadapted)
 }
 
 /// 按用户导出选项从 `video_15s_blocks[i]` 解析目标模型提示词与对应规格（缺省回退默认主稿）。

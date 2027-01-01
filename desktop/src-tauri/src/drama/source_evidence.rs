@@ -263,3 +263,61 @@ mod tests {
         assert_eq!(report["technical_render_ready"], true);
     }
 }
+
+/// 导演先行的定向改编没有按拍回查原文的上下文。短稿保持原样，长稿在锚点外补首尾，沿用原预算。
+pub(super) fn include_source(rows: &mut Vec<Value>, chapter: &str) {
+    let chapter = chapter.trim_end();
+    if chapter.is_empty() {
+        return;
+    }
+    if chapter.chars().take(WIDTH * LIMIT + 1).count() <= WIDTH * LIMIT
+        && !rows.iter().any(|r| r.get("bible_hint").is_some())
+    {
+        let mut start = 1;
+        let mut chunk = String::new();
+        rows.clear();
+        for (i, line) in chapter.split_inclusive('\n').enumerate() {
+            if chunk.is_empty() && line.trim().is_empty() {
+                start = i + 2;
+                continue;
+            }
+            if !chunk.is_empty()
+                && chunk.chars().count() + line.chars().count() > WIDTH
+                && rows.len() + 1 < LIMIT
+            {
+                rows.push(json!({"id":rows.len()+1,"line":start,"text":chunk.trim_end()}));
+                start = i + 1;
+                chunk.clear();
+            }
+            chunk.push_str(line);
+        }
+        rows.push(json!({"id":rows.len()+1,"line":start,"text":chunk}));
+        return;
+    }
+    let lines: Vec<_> = chapter
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+        .collect();
+    for (at, tail) in [(lines.first(), false), (lines.last(), true)] {
+        let Some(&(i, line)) = at else { continue };
+        if rows.len() >= LIMIT {
+            break;
+        }
+        let used = rows
+            .iter()
+            .filter_map(|r| r["text"].as_str())
+            .map(|t| t.chars().count())
+            .sum::<usize>();
+        let size = WIDTH.min((WIDTH * LIMIT).saturating_sub(used));
+        let skip = if tail {
+            line.chars().count().saturating_sub(size)
+        } else {
+            0
+        };
+        let text: String = line.chars().skip(skip).take(size).collect();
+        if !text.is_empty() && !rows.iter().any(|r| r["line"] == i + 1 && r["text"] == text) {
+            rows.push(json!({"id":rows.len()+1,"line":i+1,"text":text}));
+        }
+    }
+}

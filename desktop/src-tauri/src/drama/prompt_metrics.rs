@@ -156,6 +156,8 @@ fn parse_action_timecodes(action_body: &str, dur_sec: u64, tc_re: &Regex) -> (us
     (segs.len(), bounds)
 }
 
+mod material;
+
 fn find_explicit_cut_hits(action_body: &str) -> Vec<String> {
     let clean = Regex::new(r"(?is)<d>.*?</d>").unwrap().replace_all(action_body, "");
     let body = clean.as_ref();
@@ -167,7 +169,7 @@ fn find_explicit_cut_hits(action_body: &str) -> Vec<String> {
     let mut hits = Vec::new();
     for m in en_cut_re.find_iter(body) {
         let tail = &body[m.start()..];
-        if idiom_re.is_match(tail) {
+        if idiom_re.is_match(tail) || material::physical_result(&body[..m.start()], tail) {
             continue;
         }
         hits.push(m.as_str().to_string());

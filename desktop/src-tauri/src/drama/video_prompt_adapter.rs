@@ -59,34 +59,11 @@ pub fn build_video_model_prompt_directive(
     build_dialect_prompt_directive(spec, blk_sec, aspect_ratio, no_sub_no_bgm_lock, dialogue_mode)
 }
 
-/// 按本章字数与时长模式生成弹性/固定分块指导（`target_episode_sec == 0` 表示按戏量弹性出块）。
+/// 编剧和导演共享成片时长，分开计算模型请求与实际剪入时长。
 pub fn build_episode_pacing_directive(
-    target_episode_sec: u32,
-    blk_sec: u32,
-    aspect_ratio: &str,
-    chapter_chars: usize,
+    timing: &str, blk_sec: u32, aspect_ratio: &str,
 ) -> String {
-    if target_episode_sec == 0 {
-        let (min_sec, max_sec) = if chapter_chars < 1500 {
-            (60u32, 120u32)
-        } else if chapter_chars < 2600 {
-            (90, 180)
-        } else if chapter_chars < 4000 {
-            (135, 225)
-        } else {
-            (180, 270)
-        };
-        let step = blk_sec.max(4);
-        let min_b = (min_sec / step).max(2);
-        let max_b = max_sec.div_ceil(step).max(min_b + 1);
-        format!(
-            "采用【按戏量弹性分段模式】（不锁死固定秒数，画幅 `{aspect_ratio}`）：请按本章真实有效戏剧事件自主决定输出 **{min_b}~{max_b} 个** `{blk_sec}秒` 视频块。宁可多出 1~3 个块也要把开篇动机、逻辑因果链、关键对话与前后呼应伏笔完整拍透，严禁为凑短时长腰斩剧情，也严禁无信息量注水"
-        )
-    } else {
-        let target_sec = target_episode_sec.clamp(30, 480);
-        let blk_count = (target_sec / blk_sec.max(4)).clamp(2, 32);
-        format!("总长约 {target_sec} 秒（共 {blk_count} 个 `{blk_sec}秒` 视频块，画幅 `{aspect_ratio}`）")
-    }
+    format!("{timing}画幅 {aspect_ratio}，每次生成最多{blk_sec}秒。按动作和理解所需自由分组，摄影切镜不等于新任务。短任务独立成段亦可，仅可安全裁去的补时不计入成片，不凑满、不切断连续动作。")
 }
 
 /// 读取上一集尾镜/上章尾段与下章开头摘要，保证跨集剧情与动作无缝衔接且不提前剧透。
@@ -282,6 +259,7 @@ mod tests {
         let h3 = resolve_video_model_spec("minimax_h3");
         let h3_dir = build_video_model_prompt_directive(h3, 15, "9:16", true, "audio_video_sync");
         assert!(h3_dir.contains("subject_definitions:") && h3_dir.contains("retention_analysis:"));
+        assert!(h3_dir.contains("only clearly visible speaking lips") && !h3_dir.contains("speaking clearly with synced lips"));
         assert!(h3_dir.contains("<d>[Chinese]") && h3_dir.contains("non_diegetic_music: N/A"));
 
         let hw = resolve_video_model_spec("happywan");
@@ -298,17 +276,18 @@ mod tests {
     }
 
     #[test]
-    fn test_adaptive_pacing_scales_with_chapter_length() {
-        let rich = build_episode_pacing_directive(0, 15, "9:16", 3100);
-        assert!(rich.contains("按戏量弹性分段模式") && rich.contains("9~15 个"));
-        let short = build_episode_pacing_directive(0, 15, "9:16", 1100);
-        assert!(short.contains("4~8 个"));
-        let fixed = build_episode_pacing_directive(120, 15, "9:16", 3100);
-        assert!(fixed.contains("共 8 个"));
+    fn test_adaptive_pacing_preserves_requested_seconds() {
+        for seconds in [0,6,15,18,22,30,45,60,90,510] {
+            let cfg=crate::drama::shotlist_compiler::ScriptCompileConfig{target_episode_sec:seconds,..Default::default()};
+            let plan=build_episode_pacing_directive(&cfg.timing(),15,"9:16");
+            if seconds==0 {assert!(plan.contains("自然时长"));}
+            else {assert!(plan.contains(&format!("全片参考{seconds}秒")));}
+            assert!(!plan.contains("个视频块"));
+        }
         let hw = resolve_video_model_spec("happywan");
         assert_eq!((hw.max_sec, hw.max_images, hw.max_audios, hw.max_total_refs), (45, 50, 10, 70));
-        let hw_pace = build_episode_pacing_directive(0, 45, "9:16", 3100);
-        assert!(hw_pace.contains("3~5 个"));
+        let hw_pace = build_episode_pacing_directive("自然时长", 45, "9:16");
+        assert!(hw_pace.contains("最多45秒"));
 
         let mut obj_blk = json!({
             "referenced_assets": ["@drama{char-003:座钟}", "@drama{scene-001:凶宅客厅}"],

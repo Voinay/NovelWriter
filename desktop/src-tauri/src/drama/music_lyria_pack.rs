@@ -7,7 +7,6 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs;
 use std::path::Path;
 
 use crate::drama::music_gen::GeneratedMusicTrack;
@@ -196,7 +195,8 @@ fn resolve_upload_ext(file_name: &str, bytes: &[u8]) -> &'static str {
     match ext.as_str() {
         "wav" => "wav",
         "mp3" => "mp3",
-        "m4a" | "aac" => "m4a",
+        "m4a" => "m4a",
+        "aac" => "aac",
         "flac" => "flac",
         "ogg" => "ogg",
         _ if bytes.len() >= 4 && &bytes[0..4] == b"RIFF" => "wav",
@@ -206,10 +206,11 @@ fn resolve_upload_ext(file_name: &str, bytes: &[u8]) -> &'static str {
     }
 }
 
-fn upload_audio_mime(ext: &str) -> &'static str {
+pub(crate) fn upload_audio_mime(ext: &str) -> &'static str {
     match ext {
         "wav" => "audio/wav",
         "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
         "flac" => "audio/flac",
         "ogg" => "audio/ogg",
         _ => "audio/mpeg",
@@ -242,19 +243,7 @@ pub fn import_project_music_file(
     }
     let stem = sanitize_upload_stem(track_id);
     let ext = resolve_upload_ext(file_name, &bytes);
-    let dest_name = format!("{stem}.{ext}");
-    let music_dir = proj_dir.join("drama").join("music");
-    fs::create_dir_all(&music_dir).map_err(|e| AppError::io(e.to_string()))?;
-    for old_ext in ["mp3", "wav", "m4a", "flac", "ogg"] {
-        if old_ext != ext {
-            let _ = fs::remove_file(music_dir.join(format!("{stem}.{old_ext}")));
-        }
-    }
-    let dest_path = music_dir.join(&dest_name);
-    let tmp_path = music_dir.join(format!(".{dest_name}.tmp"));
-    fs::write(&tmp_path, &bytes).map_err(|e| AppError::io(e.to_string()))?;
-    fs::rename(&tmp_path, &dest_path).map_err(|e| AppError::io(e.to_string()))?;
-
+    let dest_name = super::music_versions::save(&proj_dir, &stem, ext, &bytes, title, "本地导入")?;
     let data_url = format!(
         "data:{};base64,{}",
         upload_audio_mime(ext),

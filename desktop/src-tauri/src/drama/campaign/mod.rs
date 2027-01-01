@@ -103,6 +103,8 @@ pub struct CommercialTerms {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DurationBudget {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_mode: Option<crate::novel::cut_length::DurationMode>,
     pub delivery_target_sec: u32,
     pub story_budget_sec: u32,
     pub target_story_chars: u32,
@@ -114,8 +116,9 @@ pub struct DurationBudget {
 impl Default for DurationBudget {
     fn default() -> Self {
         Self {
-            delivery_target_sec: 45,
-            story_budget_sec: 30,
+            duration_mode: None,
+            delivery_target_sec: 0,
+            story_budget_sec: 0,
             target_story_chars: 600,
             delivery_kind: "short_story_and_copy".into(),
             aspect_ratios: vec!["9:16".into()],
@@ -150,6 +153,9 @@ pub struct CampaignAssetRef {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CampaignBrief {
+    /// User-selected adaptation. Absent for legacy projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptation_goal: Option<crate::novel::adaptation_goal::AdaptationGoal>,
     pub identity: BriefIdentity,
     pub summary_prompt: String,
     pub locked_story_facts: Vec<String>,
@@ -227,6 +233,7 @@ pub struct PitchPack {
     pub generated_at: String,
     pub model_label: String,
     pub blind_labels: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub independent_read: Option<String>,
     pub candidates: Vec<PitchCandidate>,
 }
 

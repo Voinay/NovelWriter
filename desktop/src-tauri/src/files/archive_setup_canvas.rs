@@ -15,10 +15,12 @@ pub fn build_full_asset_setup_canvas(
     music_rel_files: &[(String, String)],
 ) -> (Vec<Value>, Vec<Value>, String) {
     let mut nodes: Vec<Value> = Vec::new();
-    let edges: Vec<Value> = Vec::new();
     let mut disp_id = 10u32;
     let mut cursor_y = 80i32;
     let mut summary_lines = vec!["【00 · 全剧资产定妆与音色总览（人物/换装 · 场景/反打/变化 · 道具/变化 · 音色）】".to_string()];
+    if let Some(style_line) = super::film_visual::setup_style_summary_line(styled) {
+        summary_lines.push(style_line);
+    }
 
     // 1. 人物基础定妆（全量）
     if let Some(chars) = styled.get("character_sheets").and_then(Value::as_array) {
@@ -33,11 +35,7 @@ pub fn build_full_asset_setup_canvas(
                 nodes.push(json!({
                     "id": format!("node-setup-char-{:03}", idx + 1), "type": "ai-image",
                     "position": { "x": 80 + col * 370, "y": cursor_y + row * 470 },
-                    "data": {
-                        "type": "ai-image", "displayId": disp_id, "label": format!("【角色定妆】{name}"),
-                        "role": "generator", "status": "idle", "dramaAssetId": id, "dramaAssetKind": "character",
-                        "aspectRatio": ratio, "imageSize": "2K", "prompt": prompt, "nodeWidth": 320, "nodeHeight": 400
-                    }
+                    "data": { "type": "ai-image", "displayId": disp_id, "label": format!("【角色定妆】{name}"), "role": "generator", "status": "idle", "dramaAssetId": id, "dramaAssetKind": "character", "aspectRatio": ratio, "imageSize": "2K", "prompt": prompt, "nodeWidth": 320, "nodeHeight": 400 }
                 }));
                 summary_lines.push(format!("- {name} ({id})：{prompt}"));
                 disp_id += 1;
@@ -171,11 +169,7 @@ pub fn build_full_asset_setup_canvas(
                 nodes.push(json!({
                     "id": format!("node-setup-prop-{:03}", idx + 1), "type": "ai-image",
                     "position": { "x": 80 + col * 340, "y": cursor_y + row * 350 },
-                    "data": {
-                        "type": "ai-image", "displayId": disp_id, "label": format!("【{tag}定妆】{pname}"),
-                        "role": "generator", "status": "idle", "dramaAssetId": pid, "dramaAssetKind": "prop",
-                        "aspectRatio": ratio, "imageSize": "2K", "prompt": prompt, "nodeWidth": 280, "nodeHeight": 280
-                    }
+                    "data": { "type": "ai-image", "displayId": disp_id, "label": format!("【{tag}定妆】{pname}"), "role": "generator", "status": "idle", "dramaAssetId": pid, "dramaAssetKind": "prop", "aspectRatio": ratio, "imageSize": "2K", "prompt": prompt, "nodeWidth": 280, "nodeHeight": 280 }
                 }));
                 summary_lines.push(format!("- {pname} ({pid})：{prompt}"));
                 disp_id += 1;
@@ -237,13 +231,7 @@ pub fn build_full_asset_setup_canvas(
                 nodes.push(json!({
                     "id": format!("node-setup-voice-{cid}"), "type": "source-audio",
                     "position": { "x": 80 + (voice_col % COLS) * 380, "y": cursor_y + (voice_col / COLS) * 200 },
-                    "data": {
-                        "type": "source-audio", "displayId": disp_id,
-                        "label": format!("【角色音色】{cname}·参考声纹"),
-                        "role": "source", "status": "success",
-                        "fileName": fname, "relativePath": clip_rel,
-                        "nodeWidth": 340, "nodeHeight": 150
-                    }
+                    "data": { "type": "source-audio", "displayId": disp_id, "label": format!("【角色音色】{cname}·参考声纹"), "role": "source", "status": "success", "fileName": fname, "relativePath": clip_rel, "nodeWidth": 340, "nodeHeight": 150 }
                 }));
                 voice_col += 1;
                 disp_id += 1;
@@ -254,12 +242,7 @@ pub fn build_full_asset_setup_canvas(
     nodes.push(json!({
         "id": "node-setup-voice-roster", "type": "source-text",
         "position": { "x": 80, "y": notes_y },
-        "data": {
-            "type": "source-text", "displayId": disp_id,
-            "label": "【音色总表】全剧角色音色设计词与声纹状态",
-            "role": "source", "output": voice_sheet_lines.join("\n"),
-            "status": "success", "nodeWidth": 620, "nodeHeight": 320
-        }
+        "data": { "type": "source-text", "displayId": disp_id, "label": "【音色总表】全剧角色音色设计词与声纹状态", "role": "source", "output": voice_sheet_lines.join("\n"), "status": "success", "nodeWidth": 620, "nodeHeight": 320 }
     }));
     summary_lines.push("\n四、角色音色选角总表".into());
     summary_lines.extend(voice_sheet_lines.into_iter().skip(1));
@@ -272,18 +255,13 @@ pub fn build_full_asset_setup_canvas(
             nodes.push(json!({
                 "id": format!("node-setup-bgm-{:02}", idx + 1), "type": "source-audio",
                 "position": { "x": 80 + col * 380, "y": bgm_y + row * 200 },
-                "data": {
-                    "type": "source-audio", "displayId": disp_id + 1 + (idx as u32),
-                    "label": format!("【成品配乐】{fname}"),
-                    "role": "source", "status": "success",
-                    "fileName": fname, "relativePath": rel,
-                    "nodeWidth": 340, "nodeHeight": 150
-                }
+                "data": { "type": "source-audio", "displayId": disp_id + 1 + (idx as u32), "label": format!("【成品配乐】{fname}"), "role": "source", "status": "success", "fileName": fname, "relativePath": rel, "nodeWidth": 340, "nodeHeight": 150 }
             }));
             summary_lines.push(format!("- {fname} ({rel})"));
         }
     }
 
+    let edges = super::film_visual::build_setup_dependency_edges(styled, &nodes);
     (nodes, edges, summary_lines.join("\n"))
 }
 

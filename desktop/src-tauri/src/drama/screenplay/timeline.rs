@@ -1,4 +1,4 @@
-//! 从导演选中的任务范围计算配乐与声画时间。时间基于叙事长度，排除模型补足的尾部。
+//! 从导演选中的任务范围计算配乐与声画时间。仅扣除可安全去掉的补时。
 use serde_json::{json, Value};
 
 fn clock(ticks: u64) -> String {
@@ -18,11 +18,9 @@ pub(super) fn align(episode: &mut Value) -> Result<(), String> {
         .ok_or("缺少任务")?
     {
         let start = *ticks.last().unwrap();
-        ticks.push(
-            start
-                + (task["target_duration_sec"].as_f64().ok_or("缺少目标时长")? * 10.).round()
-                    as u64,
-        );
+        task["target_duration_sec"].as_f64().ok_or("缺少目标时长")?;
+        let kept_ms = super::boundaries::task_ms(task);
+        ticks.push(start + kept_ms.div_ceil(100));
         for shot in task["camera_shots"].as_array_mut().ok_or("缺少摄影镜头")? {
             shot["episode_start_ms"] =
                 json!(start * 100 + shot["start_ms"].as_u64().ok_or("缺少局部时刻")?);

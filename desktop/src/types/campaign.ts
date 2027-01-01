@@ -21,6 +21,10 @@ export interface WorkspaceDescriptor {
   hasReadableScript: boolean;
   isLegacyCompat: boolean;
   metadataConflict: boolean;
+  /** 仅由 Rust 从独立短片工作区派生，不影响正式批准和制作权限。 */
+  shortFilmEnabled?: boolean;
+  hasShortFilmDraft?: boolean;
+  shortFilmSelectedId?: string | null;
   missingFields: string[];
   allowedActions: string[];
   blockedReasons: Record<string, string>;
@@ -82,6 +86,7 @@ export interface CommercialTerms {
 }
 
 export interface DurationBudget {
+  durationMode?: import("./cutLength").DurationMode;
   deliveryTargetSec: number;
   storyBudgetSec: number;
   targetStoryChars: number;
@@ -106,6 +111,7 @@ export interface CampaignAssetRef {
 }
 
 export interface CampaignBrief {
+  adaptationGoal?: import("./adaptation").AdaptationGoal;
   identity: BriefIdentity;
   summaryPrompt: string;
   lockedStoryFacts: string[];
@@ -146,6 +152,7 @@ export interface PitchCandidate {
 }
 
 export interface PitchPack {
+  independentRead?: string;
   batchId?: string;
   briefRev: number;
   briefHash: string;

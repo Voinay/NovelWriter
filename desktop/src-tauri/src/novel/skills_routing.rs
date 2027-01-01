@@ -77,7 +77,8 @@ fn has_any_scope(sk: &LoadedSkill, scopes: &[&str]) -> bool {
     sk.scopes.iter().any(|s| s == "all" || scopes.contains(&s.as_str()))
 }
 
-fn evaluate_skill_for_role(
+/// 供独立委托复用角色过滤规则，无须修改项目或全局技能选择。
+pub(crate) fn evaluate_skill_for_role(
     sk: &LoadedSkill,
     role: SkillRole,
     hint_keywords: &[&str],

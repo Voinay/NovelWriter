@@ -24,16 +24,23 @@ import {
   updateCampaignPitch,
 } from "../../services/campaignService";
 import { useStudioStore } from "../../store/useStudioStore";
+import { useI18n } from "../../i18n";
+import { getUnsavedEditGuard } from "../../store/unsavedGuard";
+import { ShortFilmPanel } from "../shortFilm/ShortFilmPanel";
 
 import type { CampaignBrief, CampaignWorkspaceState, IpEventEntry } from "../../types";
 
 export const CampaignWorkspacePanel: React.FC = () => {
+  const { t } = useI18n();
+  const [film, setFilm] = useState(false);
+  const [briefDirty, setBriefDirty] = useState(false);
   const activeDetail = useStudioStore((s) => s.activeDetail);
   const selectProject = useStudioStore((s) => s.selectProject);
   const refreshProjects = useStudioStore((s) => s.refreshProjects);
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const [state, setState] = useState<CampaignWorkspaceState | null>(null);
+  const [independent, setIndependent] = useState(false);
   const [ipEvents, setIpEvents] = useState<IpEventEntry[]>([]);
   const [channelNote, setChannelNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -68,9 +75,9 @@ export const CampaignWorkspacePanel: React.FC = () => {
     (typeof bibleObj.creative_intent === "string" && bibleObj.creative_intent.trim()) ||
     (activeDetail.storyBible.logline ?? "").trim();
   const targetSec =
-    (typeof bibleObj.target_duration_sec === "number" && bibleObj.target_duration_sec) || 45;
+    (typeof bibleObj.target_duration_sec === "number" && bibleObj.target_duration_sec) || 0;
   const storySec =
-    (typeof bibleObj.story_budget_sec === "number" && bibleObj.story_budget_sec) || Math.min(targetSec, 30);
+    (typeof bibleObj.story_budget_sec === "number" && bibleObj.story_budget_sec) || 0;
 
   const seedBrief: CampaignBrief = state?.latestBrief?.brief ?? {
     identity: {
@@ -92,6 +99,7 @@ export const CampaignWorkspacePanel: React.FC = () => {
     sound: { noDialogue: false, noCharacterVoice: false, noNarration: false, noSfx: false, requireSpokenPitch: false },
     commercial: null,
     durationBudget: {
+      durationMode: activeDetail.creationProfile?.episodeLength?.mode ?? (targetSec ? "reference" : "ceiling"),
       deliveryTargetSec: targetSec,
       storyBudgetSec: storySec,
       targetStoryChars: 600,
@@ -103,6 +111,8 @@ export const CampaignWorkspacePanel: React.FC = () => {
   };
 
   const isReadOnly = ws.metadataConflict || ws.projectMode === "unknown_readonly";
+  const canOpenFilm = !isReadOnly && ws.deliveryKind !== "copy_only" && ws.allowedActions.includes("short_film_open");
+  const planning = film && canOpenFilm;
   const canDeliverAction = ws.allowedActions.includes("deliver");
 
   const run = async (fn: () => Promise<void>, okMsg: string): Promise<ActionOutcome> => {
@@ -139,7 +149,10 @@ export const CampaignWorkspacePanel: React.FC = () => {
   };
 
   return (
-    <div className="ui-scroll h-full p-5">
+    <>
+    {planning && <ShortFilmPanel key={slug} slug={slug} onBack={() => setFilm(false)}
+      initialText={seedBrief.summaryPrompt} briefRev={state?.latestBrief?.revision} />}
+    <div hidden={planning} className="ui-scroll h-full p-5">
       <div className="max-w-4xl mx-auto space-y-4">
         {isReadOnly && (
           <div className="p-3 rounded-lg border border-rose-500 text-xs text-rose-600 dark:text-rose-300 flex items-center gap-2">
@@ -160,14 +173,27 @@ export const CampaignWorkspacePanel: React.FC = () => {
           </div>
         )}
 
+        {canOpenFilm && <div className="ui-card px-4 py-3 flex items-center justify-between flex-wrap gap-2 text-xs">
+          <span>{t("先看短片方向，保留活动三案和原批准记录。", "Develop a film idea separately from campaign pitches and approvals.")}</span>
+          <button type="button" disabled={busy || !state} className="ui-btn text-xs" onClick={() => {
+            if (briefDirty || getUnsavedEditGuard()) {
+              pushToast("info", t("请先保存 Brief 或处理未保存的选稿修改。", "Save the brief or finish pending pitch edits first."));
+            } else setFilm(true);
+          }}>{t("短片工作台 · 独立工作稿", "Short film studio · Working copy")}</button>
+        </div>}
+        <div onChangeCapture={() => setBriefDirty(true)}>
         <CampaignBriefForm
           key={`${slug}-${state?.latestBrief?.revision ?? 0}`}
           slug={slug}
           initialBrief={seedBrief}
           currentRev={state?.latestBrief?.revision}
           busy={busy || isReadOnly}
-          onSave={async (b) => { await run(async () => { await saveCampaignBrief(slug, b, state?.latestBrief?.revision ?? null); }, "新版本 Brief 已不可变落盘！"); }}
+          onSave={async (b) => {
+            const result = await run(async () => { await saveCampaignBrief(slug, b, state?.latestBrief?.revision ?? null); }, "新版本 Brief 已不可变落盘！");
+            if (result.ok) setBriefDirty(false);
+          }}
         />
+        </div>
 
         {(ws.workflowStatus === "source_edited_unapproved" || ws.workflowStatus === "approval_missing") && (
           <div className="p-3 rounded-lg border border-[var(--studio-warn)] bg-[var(--studio-elevated)] text-xs flex items-center gap-2">
@@ -176,13 +202,17 @@ export const CampaignWorkspacePanel: React.FC = () => {
           </div>
         )}
 
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={independent} disabled={busy || isReadOnly} onChange={e => setIndependent(e.target.checked)} />
+          生成三案时另请模型匿名试读（增加一次文本评选，结论不明确最多再补问一次，可全部不推荐，不自动批准）
+        </label>
         <CampaignPitchBoard
           slug={slug}
           latestBriefRev={state?.latestBrief?.revision}
           pack={state?.latestPitches}
           approval={state?.currentApproval}
           busy={busy || isReadOnly}
-          onGenerate={() => run(async () => { await generateCampaignPitches(slug, state?.latestBrief?.revision ?? null); }, "已生成 3 份候选提案！")}
+          onGenerate={() => run(async () => { await generateCampaignPitches(slug, state?.latestBrief?.revision ?? null, independent); }, "已生成 3 份候选提案！")}
           onImportDraft={(payload) => run(async () => { await importWorkingDraftPitch({ slug, briefRev: state?.latestBrief?.revision ?? null, ...payload }); }, "已有选稿已导入为可编辑工作稿（未自动批准）！")}
           onUpdatePitch={(rev, pid, story, copy, guard) => run(async () => { await updateCampaignPitch({ slug, briefRev: rev, pitchId: pid, storyDraft: story, promoCopy: copy, ...guard }); }, "候选修订已保存（不会污染旧批准快照）！")}
           onApprove={handleApproveWithGuard}
@@ -270,5 +300,6 @@ export const CampaignWorkspacePanel: React.FC = () => {
         )}
       </div>
     </div>
+    </>
   );
 };

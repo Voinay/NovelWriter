@@ -39,6 +39,12 @@ pub struct WorkspaceDescriptor {
     pub missing_fields: Vec<String>,
     pub allowed_actions: Vec<String>,
     pub blocked_reasons: BTreeMap<String, String>,
+    #[serde(default)]
+    pub short_film_enabled: bool,
+    #[serde(default)]
+    pub has_short_film_draft: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_film_selected_id: Option<String>,
 }
 
 fn non_empty_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -181,11 +187,21 @@ pub fn describe_workspace(
         .is_some_and(|rel| proj_dir.join(rel).is_file())
         || approved_delivery_id.as_ref().is_some_and(|id| proj_dir.join("state").join("deliveries").join(id).join("approved_copy.md").is_file());
 
+    let sf_eligible = matches!(project_mode.as_str(), "ip_story" | "commercial_campaign")
+        && !metadata_conflict && !unknown_mode && delivery_kind != "copy_only";
+    let sf_dir = proj_dir.join("state").join("short_film");
+    let sf_manifest = sf_eligible.then(|| read_json_opt(&sf_dir.join("manifest.json"))).flatten();
+    let short_film_enabled = sf_manifest.as_ref().and_then(|m| m["enabled"].as_bool()).unwrap_or(false);
+    let sf_sel = short_film_enabled.then(|| read_json_opt(&sf_dir.join("selections/current.json"))).flatten();
+    let has_short_film_draft = short_film_enabled && sf_manifest.as_ref().and_then(|m| m["currentCommissionRev"].as_u64()).unwrap_or(0) > 0;
+    let short_film_selected_id = short_film_enabled.then(|| sf_sel.as_ref().filter(|s| s["revoked"] != true).and_then(|s| s["selectionId"].as_str()).map(String::from)).flatten();
     let only_bible_ip = meta_mode.is_none() && bible_mode.is_some_and(|m| m != "serial_novel");
     let is_ip_track = matches!(project_mode.as_str(), "ip_story" | "commercial_campaign");
-    let is_legacy_compat = is_ip_track && (current_brief_rev.is_none() || only_bible_ip);
+    let standalone_film = short_film_enabled && chapter_count == 0 && current_brief_rev.is_none()
+        && project_mode == "ip_story" && meta["short_film_enabled"] == true;
+    let is_legacy_compat = is_ip_track && (current_brief_rev.is_none() || only_bible_ip) && !standalone_film;
 
-    if is_ip_track {
+    if is_ip_track && !standalone_film {
         if only_bible_ip { missing_fields.push("project.json 缺少 project_mode（仅故事圣经标注为 IP 模式，需人工核对）".into()); }
         if current_brief_rev.is_none() { missing_fields.push("缺少版本化 Brief（state/brief/rev_0001.json）".into()); }
         if approval_missing_with_meta { missing_fields.push("缺少独立批准记录 state/pitches/approval_current.json（元数据存在旧批准残留）".into()); }
@@ -246,12 +262,25 @@ pub fn describe_workspace(
 
     if metadata_conflict {
         blocked_reasons.insert("write".into(), "project.json 与 story_bible.json 的模式或 IP 标识冲突，已禁止自动覆盖，请先人工核对".into());
+        blocked_reasons.insert("short_film".into(), "项目元数据冲突，已禁止启用短片方案".into());
     } else if unknown_mode {
         blocked_reasons.insert("write".into(), format!("当前版本不识别项目模式「{raw_mode}」，仅允许只读查看"));
+        blocked_reasons.insert("short_film".into(), "未知只读项目模式，禁止启用短片方案".into());
     } else if project_mode == "serial_novel" {
         allowed_actions.extend(["edit_chapters", "continue_serial", "polish_selection", "compile_drama", "audiobook", "export"].map(String::from));
+        blocked_reasons.insert("short_film".into(), "长篇连载项目（serial_novel）走原有连载路径，不支持直接启用短片方案".into());
     } else {
         allowed_actions.extend(["save_brief", "generate_pitches", "approve_pitch", "polish_selection"].map(String::from));
+        if delivery_kind == "copy_only" {
+            blocked_reasons.insert("short_film".into(), "纯文案项目（copy_only）不支持启用短片方案，请先另立短片目标".into());
+        } else if project_mode == "commercial_campaign" && current_brief_rev.is_none() {
+            blocked_reasons.insert("short_film".into(), "商业活动项目需先保存有效 Brief 后再启用短片方案".into());
+        } else {
+            allowed_actions.push("short_film_open".into());
+            if short_film_enabled {
+                allowed_actions.extend(["short_film_edit", "short_film_generate", "short_film_select"].map(String::from));
+            }
+        }
         if chapter_count > 0 && delivery_kind != "copy_only" {
             allowed_actions.push("edit_chapters".into());
         }
@@ -289,6 +318,7 @@ pub fn describe_workspace(
         ip_id, ip_name, co_ip_ids, current_brief_rev, approved_brief_rev, approved_pitch_id,
         approved_delivery_id, approval_stale, has_readable_script, is_legacy_compat,
         metadata_conflict, missing_fields, allowed_actions, blocked_reasons,
+        short_film_enabled, has_short_film_draft, short_film_selected_id,
     }
 }
 

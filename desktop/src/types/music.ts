@@ -114,3 +114,13 @@ export interface LyriaEnglishPack {
   referenceAudioAbsPath: string;
   fullCopyBundleEn: string;
 }
+
+/** 短稿声音意图。时间为预估秒数，本机音效只保留名称和来源证据。 */
+export interface StoryScore {
+  source_sha256: string;
+  idea: string;
+  seconds: number;
+  music: { title: string; track_id: string; start_sec: number; end_sec: number; quiet: [number, number][] } | null;
+  effects: { name: string; anchor: string; at_sec: number; foreground?: boolean }[];
+  missing: string[];
+}

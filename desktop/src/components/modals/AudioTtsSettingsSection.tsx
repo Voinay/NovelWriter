@@ -11,6 +11,7 @@ import {
   fetchAudiobookCatalog,
   saveAudioSettings,
 } from "../../services/audiobookService";
+import { HappyShrimpAccountCard } from "./HappyShrimpAccountCard";
 import { LocalBreezeSettingsCard } from "./LocalBreezeSettingsCard";
 import { MusicEngineSettingsSection } from "./MusicEngineSettingsSection";
 import { useStudioStore } from "../../store/useStudioStore";
@@ -226,6 +227,9 @@ export const AudioTtsSettingsSection: React.FC<AudioTtsSettingsSectionProps> = (
           </div>
         )}
       </div>
+
+      {/* HappyShrimp 官网账号音乐授权（非官方接入 · PKCE 回环） */}
+      <HappyShrimpAccountCard modalOpen={modalOpen} />
 
       {/* 配乐 / BGM 音乐生成引擎（云端自由新增 + 本地开源独立区） */}
       <MusicEngineSettingsSection modalOpen={modalOpen} />

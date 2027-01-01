@@ -102,3 +102,28 @@ export function regenerateBgmBed(params: {
 }) {
   return callIpc<ProjectDetail>("regenerate_bgm_bed_cmd", params);
 }
+
+export type MusicVersion = GeneratedMusicTrack & { active: boolean; pinned: boolean; missing: boolean };
+
+export function listMusicVersions(slug: string) {
+  return callIpc<MusicVersion[]>("list_music_versions_cmd", { slug });
+}
+
+export function chooseMusicVersion(slug: string, fileName: string, pin: boolean) {
+  return callIpc<null>("choose_music_version_cmd", { slug, fileName, pin });
+}
+
+/** 在已有短稿上追加声音方案，仅请求文字，不自动生曲。 */
+export function arrangeStorySound(slug: string) {
+  return callIpc<ProjectDetail>("arrange_story_sound_cmd", { slug });
+}
+
+/** 当前短稿的本地音频预演。后端复核来源、音乐版本和动作证据。 */
+export function previewStorySound(slug: string) {
+  return callIpc<{
+    wavBase64: string;
+    music: string | null;
+    sounds: string[];
+    notes: string[];
+  }>("preview_story_sound_cmd", { slug });
+}

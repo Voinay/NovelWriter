@@ -121,6 +121,10 @@ export interface IpProfile {
 }
 
 export interface LaunchIpStoryInput {
+  creativeMode?: "quick" | "standard" | "deep";
+  sound?: import("./campaign").SoundConstraint;
+  durationMode?: import("./cutLength").DurationMode;
+  adaptationGoal?: import("./adaptation").AdaptationGoal;
   slug: string;
   ipId: string;
   storyType: IpStoryType;

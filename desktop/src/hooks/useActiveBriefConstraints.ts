@@ -14,9 +14,10 @@ export function useActiveBriefConstraints(activeDetail: ProjectDetail | null) {
   const isIpTrack = ws?.projectMode === "ip_story" || ws?.projectMode === "commercial_campaign";
   const slug = activeDetail?.overview.slug;
   const rev = ws?.currentBriefRev;
+  const draftOnly = ws?.shortFilmEnabled && !rev && !activeDetail?.chapterIndex.length;
 
   useEffect(() => {
-    if (!slug || !isIpTrack) {
+    if (!slug || !isIpTrack || draftOnly) {
       setActiveBrief(null);
       return;
     }
@@ -25,7 +26,7 @@ export function useActiveBriefConstraints(activeDetail: ProjectDetail | null) {
       .then((res) => { if (!cancelled) setActiveBrief(res.data.latestBrief?.brief ?? null); })
       .catch(() => { if (!cancelled) setActiveBrief(null); });
     return () => { cancelled = true; };
-  }, [slug, rev, isIpTrack]);
+  }, [slug, rev, isIpTrack, draftOnly]);
 
   return {
     isIpTrack,

@@ -201,7 +201,7 @@ fn mixed_casting_preserves_original_world_and_catches_missing_media() {
 fn ip_draft_failure_recovery_allows_same_slug_retry_without_wiping_finished() {
     let ws = temp_ws("retry");
     let _ip = seed_two_member_ip(&ws);
-    let inp = LaunchIpStoryInput {
+    let inp = LaunchIpStoryInput { sound: None, creative_mode: None, duration_mode: None, adaptation_goal: None,
         slug: "ny_retry".into(),
         ip_id: "ip-crane".into(),
         story_type: "holiday_promo".into(),
@@ -260,7 +260,7 @@ fn holiday_no_dialogue_and_cobranded_campaign_end_to_end() {
             ..Default::default()
         }],
         sound: SoundConstraint { no_dialogue: true, no_character_voice: true, ..Default::default() },
-        duration_budget: DurationBudget { delivery_target_sec: 45, story_budget_sec: 30, target_story_chars: 500, delivery_kind: "short_story_and_copy".into(), aspect_ratios: vec!["16:9".into()] },
+        duration_budget: DurationBudget { duration_mode: None, delivery_target_sec: 45, story_budget_sec: 30, target_story_chars: 500, delivery_kind: "short_story_and_copy".into(), aspect_ratios: vec!["16:9".into()] },
         ..Default::default()
     };
     let rev1 = save_brief_revision(&ws, "ny_holiday", ny.clone(), None).unwrap();

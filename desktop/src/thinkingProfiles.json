@@ -1,0 +1,17 @@
+[
+  {"models":"gpt-6[.][123]-(sol|astra)","protocols":["openai_chat","openai_responses"],"levels":["low","medium","high","xhigh","max"]},
+  {"models":"gpt-6[.][01]-(luna|terra)","protocols":["openai_chat","openai_responses"],"levels":["off","low","medium","high","xhigh","max"]},
+  {"models":"gpt-5[.][245]","protocols":["openai_chat","openai_responses"],"levels":["off","low","medium","high","xhigh"]},
+  {"models":"gpt-5[.]1","protocols":["openai_chat","openai_responses"],"levels":["off","low","medium","high"]},
+  {"models":"gpt-5(-mini|-nano)?","protocols":["openai_chat","openai_responses"],"levels":["minimal","low","medium","high"]},
+  {"models":"o1|o3(-mini)?|o4-mini","protocols":["openai_chat","openai_responses"],"levels":["low","medium","high"]},
+  {"models":"deepseek-v4([.]1)?-(flash|pro)","protocols":["openai_chat","openai_responses"],"levels":["off","low","high","max"]},
+  {"models":"qwen4-max","protocols":["openai_chat","openai_responses"],"levels":["off","low","high","xhigh"]},
+  {"models":"gemini-4-(neon|hydrogen)","protocols":["gemini","openai_chat","openai_responses"],"levels":["low","medium","high","xhigh"]},
+  {"models":"gemini-(4-)?helium","protocols":["gemini","openai_chat","openai_responses"],"levels":["minimal","low","medium","high","xhigh"]},
+  {"models":"gemini-(3[.]1-pro|4-carbon|3[.]8-flash)","protocols":["gemini","openai_chat","openai_responses"],"levels":["low","medium","high"]},
+  {"models":"gemini-3-pro","protocols":["gemini","openai_chat","openai_responses"],"levels":["low","high"]},
+  {"models":"gemini-3([.][156])?-flash(-lite)?","protocols":["gemini","openai_chat","openai_responses"],"levels":["minimal","low","medium","high"]},
+  {"models":"claude-(opus|sonnet)-4-6","protocols":["anthropic"],"levels":["low","medium","high","max"]},
+  {"models":"claude-(opus|sonnet)-(4-[789]|5-[0-9])","protocols":["anthropic"],"levels":["low","medium","high","xhigh","max"]}
+]

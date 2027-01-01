@@ -186,4 +186,14 @@ impl<'a> Attempt<'a> {
 /// 在正式包原子写入后清除本集旧断点。即使清理失败，版本校验仍会拒绝复用。
 pub(in crate::drama) fn clear(dir: &Path, ep: u32) {
     let _ = std::fs::remove_file(path(dir, ep));
+    // 只清理由本轮重审取代、且与正式包记录逐字节匹配的待审稿。
+    let draft=dir.join(format!("ep{ep:03}_audit_pending_draft.json"));
+    let Ok(bytes)=std::fs::read_to_string(&draft) else{return};
+    let Some(pack)=read_json_opt(&dir.join("drama_pack.json")) else{return};
+    let hash=sha256_hex(&bytes);
+    if pack["episodes"].as_array().is_some_and(|a|a.iter().any(|e|
+        e["episode_num"]==ep && e["upstream_review"]["status"]=="verified" &&
+        e["upstream_review"]["draft_sha256"]==hash)){
+        let _=std::fs::remove_file(draft);
+    }
 }

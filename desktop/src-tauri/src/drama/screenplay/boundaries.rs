@@ -108,8 +108,11 @@ pub(super) fn relay_note(prev: &Value, next: &Value) -> Option<String> {
     })
 }
 
-/// 同一条提醒也供桌面审读，避免制作人只看到模型自评。全片参考时长不作为拍摄硬上限。
+/// 两条路径共用全片对时，只有结构化摄影表再检查任务间切点。
 pub(in crate::drama) fn review(ep: &Value, warnings: &mut Vec<String>) {
+    if let Some(note) = deviation(ep) {
+        warnings.push(note);
+    }
     if !super::is_supported_version(&ep["director_version"]) {
         return;
     }
@@ -127,16 +130,66 @@ pub(in crate::drama) fn review(ep: &Value, warnings: &mut Vec<String>) {
             cuts.join("、")
         ));
     }
-    if let Some(target) = ep["director_target_sec"].as_u64().filter(|n| *n > 0) {
-        let ms: u64 = tasks
-            .iter()
-            .flat_map(|t| t["camera_shots"].as_array().into_iter().flatten())
-            .filter_map(|s| s["duration_ms"].as_u64())
-            .sum();
-        if ms > target.saturating_mul(1000) {
-            warnings.push(format!("拍前对时 · 导演成片计划 {} 秒，超过参考 {target} 秒。先复核新增情节与重复过场，不截断连续动作或对白。",ms as f64/1000.));
-        }
-    }
+}
+
+/// 只有可执行的裁剪才扣除补时。含对白或保留全长的任务按实际请求时长计。
+pub(in crate::drama) fn planned_ms(ep: &Value) -> u64 {
+    ep["video_15s_blocks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(task_ms)
+        .fold(0, u64::saturating_add)
+}
+
+/// 单任务保留时长，供时间轴与整集复核共用。
+pub(in crate::drama) fn task_ms(task: &Value) -> u64 {
+    let requested = task["generation_duration_sec"]
+        .as_f64()
+        .or_else(|| task["duration_sec"].as_f64());
+    let shots = task["camera_shots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s["duration_ms"].as_u64())
+        .fold(0, u64::saturating_add);
+    let target = task["target_duration_sec"]
+        .as_f64()
+        .or_else(|| (shots > 0).then_some(shots as f64 / 1000.))
+        .or(requested)
+        .unwrap_or(0.);
+    let generation = requested.unwrap_or(target);
+    let trim = matches!(
+        task.pointer("/trim_hint/policy").and_then(Value::as_str),
+        Some("keep_head" | "keep_tail")
+    ) && !task["dialogue_lines"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty())
+        && !crate::drama::trim_policy::unsafe_trim(task);
+    let actual = if trim { target } else { target.max(generation) };
+    (actual * 1000.).round() as u64
+}
+
+/// 时长复核与桌面展示用同一个成片时钟。
+pub(in crate::drama) fn deviation(ep: &Value) -> Option<String> {
+    let target = ep["director_target_sec"].as_u64().filter(|n| *n > 0)?;
+    let ms = planned_ms(ep);
+    let goal = target.saturating_mul(1000);
+    let exact = ep["duration_exact"] == true;
+    if ms == goal || (ms < goal && !exact) { return None; }
+    let mode = if exact { "指定时长" } else if ep["duration_ceiling"] == true { "上限" } else { "参考" };
+    let (relation, hint) = if ms > goal {
+        ("超过", "先复核重复过场与信息，必要时回到剧本取舍，不截断动作或对白。")
+    } else {
+        ("短于", "可展开关键反应、必要步骤或结果，勿用静帧凑数。")
+    };
+    Some(format!("拍前对时 · 导演成片计划 {} 秒，{relation}{mode} {target} 秒，差 {} 秒。{hint}",
+        ms as f64 / 1000., ms.abs_diff(goal) as f64 / 1000.))
+}
+
+/// 精确要求双向核对，上限允许提前结束，旧参考值不影响质量评级。
+pub(in crate::drama) fn meets_duration(ep: &Value) -> bool {
+    (ep["duration_ceiling"] != true && ep["duration_exact"] != true) || deviation(ep).is_none()
 }
 
 #[cfg(test)]

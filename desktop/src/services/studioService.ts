@@ -81,6 +81,7 @@ export function importExternalNovel(params: {
   slug: string;
   seriesTitle: string;
   rawManuscript: string;
+  singleText?: boolean;
   profile: CreationProfile;
 }) {
   return callIpc<ProjectOverview>("import_external_novel_cmd", params);

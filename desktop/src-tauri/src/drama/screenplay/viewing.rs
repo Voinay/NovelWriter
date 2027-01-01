@@ -17,7 +17,8 @@ pub(super) fn brief(doc: &Value) -> Result<String, String> {
         for id in parents.into_iter().chain([n]) {
             let beat = &beats[id - 1];
             let cue = required(beat, "evidence")?;
-            let action = beat.get("evidence_line_id").is_none() && required(beat, "action")?.contains(cue);
+            let action =
+                beat.get("evidence_line_id").is_none() && required(beat, "action")?.contains(cue);
             let spoken = beat["lines"]
                 .as_array()
                 .into_iter()
@@ -102,4 +103,90 @@ impl Seen {
     pub(super) fn contains(&self, id: usize) -> bool {
         self.0.contains_key(&id)
     }
+}
+
+/// 仅定位连续独占同一动作拍的待审范围。不可将末镜当作已证实的 shows。
+pub(super) fn candidate(tasks: &[Value], b: &Value, n: usize) -> Option<Value> {
+    if b["action"] != b["evidence"]
+        || b["action"].as_str()?.trim().is_empty()
+        || b.get("source_claim").is_some()
+        || b.get("evidence_line_id").is_some()
+        || b["lines"].as_array().is_some_and(|v| !v.is_empty())
+        || b["evidence_sources"]
+            .as_array()
+            .is_some_and(|v| v.len() != 1 || v[0]["kind"] != "action")
+    {
+        return None;
+    }
+    let id = serde_json::json!(n);
+    let mut shots = Vec::new();
+    let mut last: Option<(usize, usize)> = None;
+    for (t, task) in tasks.iter().enumerate() {
+        for (i, s) in task["camera_shots"].as_array()?.iter().enumerate() {
+            if !s["beat_ids"].as_array()?.contains(&id) {
+                continue;
+            }
+            if let Some((g, j)) = last {
+                let joined = g + 1 == t
+                    && i == 0
+                    && j + 1 == tasks[g]["camera_shots"].as_array()?.len()
+                    && matches!(
+                        task["continuity_mode"].as_str(),
+                        Some("independent" | "continue_tail")
+                    )
+                    && task
+                        .get("narrative_time")
+                        .is_none_or(|time| time == "sequential")
+                    && tasks[g]
+                        .get("narrative_time")
+                        .is_none_or(|time| time == "sequential");
+                if !joined && (g != t || j + 1 != i) {
+                    return None;
+                }
+            }
+            last = Some((t, i));
+            if s["beat_ids"].as_array()?.len() != 1
+                || s.get("shows").is_some()
+                || s["voices"].as_array().is_some_and(|v| !v.is_empty())
+            {
+                return None;
+            }
+            shots.push(serde_json::json!([
+                t + 1,
+                i + 1,
+                s["frame"].as_str()?,
+                s["duration_ms"],
+                s["visible"]
+            ]));
+        }
+    }
+    let (t, end) = last?;
+    (shots.len()>1).then(||serde_json::json!({"beat_id":n,"task":t+1,"last":end+1,"shots":shots,"source":b["source"],"action":b["action"]}))
+}
+
+/// 区分完全缺标和明确倒序。跨镜候选只作为最晚可能完成的位置传给终审。
+pub(super) fn ranges(beats: &[Value], tasks: &[Value]) -> Result<Vec<Value>, String> {
+    let mut pending = vec![];
+    for (i, b) in beats.iter().enumerate() {
+        let n = i + 1;
+        if b.get("evidence").is_none()
+            || tasks
+                .iter()
+                .flat_map(|t| t["camera_shots"].as_array().into_iter().flatten())
+                .any(|s| {
+                    s["shows"]
+                        .as_array()
+                        .is_some_and(|a| a.contains(&serde_json::json!(n)))
+                })
+        {
+            continue;
+        }
+        let Some(item) = candidate(tasks, b, n) else {
+            return Err(format!(
+                "关键节拍 {n} 未指定证据落在哪个摄影镜头，请核对 shows"
+            ));
+        };
+        pending.push(item);
+    }
+    Ok(pending)
 }

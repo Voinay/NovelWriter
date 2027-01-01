@@ -52,6 +52,7 @@ async fn main() {
 
     let t1 = Instant::now();
     let cfg = ScriptCompileConfig {
+            adaptation_goal: None,
         screenplay_first: false,
         action_timing: false,
         screenplay_v2: false,
@@ -59,6 +60,8 @@ async fn main() {
         force_full_recompile: false,
         chapter_nums: vec![1],
         target_episode_sec: duration_sec,
+        duration_ceiling: false,
+        duration_exact: false,
         block_duration_sec: 15,
         aspect_ratio: "9:16".into(),
         max_line_chars: 18,

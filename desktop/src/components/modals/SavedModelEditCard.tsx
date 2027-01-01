@@ -2,6 +2,7 @@
  * SavedModelEditCard.tsx —— 已有模型的行内编辑卡片（支持同源测试连接、重新拉取模型列表并点选更换 Model ID）。
  */
 
+import { ThinkingPicker } from "./ThinkingPicker";
 import React, { useMemo, useState } from "react";
 
 import { CheckCircle2, RefreshCw, Save, Search, Wifi, X, XCircle } from "lucide-react";
@@ -159,16 +160,9 @@ export const SavedModelEditCard: React.FC<SavedModelEditCardProps> = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <label className="space-y-0.5">
-          <span className="text-[10.5px] text-[var(--studio-text-muted)]">默认思考模式</span>
-          <select
-            value={editModel.thinking}
-            onChange={(e) => setEditModel({ ...editModel, thinking: e.target.value as ThinkingMode })}
-            className="ui-select py-1 text-xs"
-          >
-            <option value="off">关闭思考</option>
-            <option value="auto">模型默认</option>
-            <option value="on">开启思考</option>
-          </select>
+          <span className="text-[10.5px] text-[var(--studio-text-muted)]">默认思考强度</span>
+          <ThinkingPicker<ThinkingMode> model={editModel.modelId} protocol={provider?.protocol}
+            value={editModel.thinking} update={thinking => setEditModel({ ...editModel, thinking })}/>
         </label>
         <label className="space-y-0.5">
           <span className="text-[10.5px] text-[var(--studio-text-muted)]">归属名称（同源共享）</span>

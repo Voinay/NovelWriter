@@ -138,6 +138,14 @@ pub struct MediaSource {
     digest: String,
 }
 impl MediaSource {
+    /// 只探测已通过项目范围与文件身份检查的本地音频，不接受来自前端的路径。
+    pub(super) fn audio_duration_ms(&self) -> AppResult<u64> {
+        let file = self.candidate.open()?;
+        let duration = crate::audiobook::tts_clients::probe_duration_ms(&self.candidate.path)?;
+        self.candidate.verify(&file.file.0)?;
+        Ok(duration)
+    }
+
     pub(super) fn plan(root: &Path, path: &Path, max: u64) -> AppResult<Option<Self>> {
         Candidate::inspect(root, path, max)?
             .map(|c| c.plan())

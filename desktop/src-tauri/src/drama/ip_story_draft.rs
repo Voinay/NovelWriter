@@ -146,9 +146,14 @@ pub(crate) fn prepare_ip_story_draft(
         return Err(AppError::invalid("请输入本条故事/短片的灵感或活动主题"));
     }
     let story_type = normalize_story_type(&input.story_type)?;
+    if story_type=="copy_only" {return Err(AppError::invalid("纯文案请从活动草稿创建，不生成正文章节"));}
     let projects_root = checked_projects_root(workspace_root)?;
-    let ips = list_ip_profiles(workspace_root)?;
-    let mut ip = super::actor_launch::collection::for_story(ips, &input.ip_id)?;
+    let mut ip = if input.creative_mode.is_some() && input.ip_id.is_empty() {
+        IpProfile { name: "独立短篇".into(), ..Default::default() }
+    } else {
+        let ips = list_ip_profiles(workspace_root)?;
+        super::actor_launch::collection::for_story(ips, &input.ip_id)?
+    };
     let missing_media = validate_ip_selection(
         &projects_root,
         &ip,
@@ -206,6 +211,12 @@ pub(crate) fn prepare_ip_story_draft(
 
     let lang = if input.content_language.trim().is_empty() { "zh-CN" } else { input.content_language.trim() };
     let profile = CreationProfile {
+        adaptation_goal: if input.creative_mode.is_some() {
+            Some(crate::novel::adaptation_goal::AdaptationGoal::for_short(input.adaptation_goal, story_type))
+        } else { input.adaptation_goal },
+        episode_length: (input.target_duration_sec > 0).then_some(crate::novel::cut_length::CutLength {
+            seconds: input.target_duration_sec, mode: input.duration_mode.unwrap_or_default(),
+        }),
         orientation: "ai_visual".into(),
         target_chapter_words: input.target_story_chars.clamp(450, 2000),
         content_language: lang.into(),

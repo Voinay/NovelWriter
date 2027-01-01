@@ -84,11 +84,19 @@ fn beat(path: &str) -> Option<usize> {
 pub(super) fn restore(doc: &Value, fault: &Fault, chapter: &str) -> Option<Value> {
     let mut edits = vec![];
     for path in &fault.allowed {
-        let old = doc.pointer(path)?.as_str()?;
+        let Some(old) = doc.pointer(path).and_then(Value::as_str) else {
+            continue;
+        };
         let value = if beat(path).is_some() {
-            restore_quote(chapter, old)?.to_owned()
+            let Some(v) = restore_quote(chapter, old) else {
+                continue;
+            };
+            v.to_owned()
         } else {
-            restore_body(old, fault.locks.get(path)?)?
+            let Some(v) = fault.locks.get(path).and_then(|l| restore_body(old, l)) else {
+                continue;
+            };
+            v
         };
         edits.push(json!({"path":path,"value":value}));
     }
@@ -143,6 +151,37 @@ pub(super) fn request(
     note: &str,
     attempt: u8,
 ) -> (&'static str, String) {
+    if let Some(batch) = &fault.batch { return batch.request(sys, user, note); }
+    if let Some(request) = super::missing::request(doc, fault, chapter, note) { return request; }
+    if !fault.ops.is_empty()
+        && fault.ops.len() == fault.allowed.len()
+        && fault
+            .ops
+            .values()
+            .all(|op| matches!(op, verdict::Operation::Bind { .. }))
+    {
+        // 绑定复核只需当前实际正文和定义。不能将无关任务或整套资产卡带进来。
+        return (
+            LOCAL,
+            json!({"校验错误":fault.reason,"允许路径":fault.allowed,"上次修订反馈":note,
+            "操作":"按任务返回标签到原词的映射，不改写镜头。无法确认返回空 edits。"})
+            .to_string(),
+        );
+    }
+    if !fault.ops.is_empty()
+        && fault.ops.len() == fault.allowed.len()
+        && fault
+            .ops
+            .values()
+            .all(|op| matches!(op, verdict::Operation::Clock { .. }))
+    {
+        return (
+            LOCAL,
+            json!({"校验错误":fault.reason,"允许路径":fault.allowed,"上次修订反馈":note,
+            "原任务":sys,"原输入":user,"当前稿":doc})
+            .to_string(),
+        );
+    }
     let full = json!({"原任务":sys,"原输入":user,"本集原文":chapter,
         "当前稿":doc,"校验错误":fault.reason,"允许路径":fault.allowed,"上次修订反馈":note})
     .to_string();

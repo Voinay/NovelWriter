@@ -25,6 +25,16 @@ impl Drop for RootChange {
     }
 }
 
+/// 读取当前工作区根版本（供异步模型命令在落盘前核验目录未切换）。
+pub(super) fn current_root_revision() -> usize {
+    ROOT_REVISION.load(Ordering::Acquire)
+}
+
+/// 核验工作区根版本未发生切换。
+pub(super) fn validate_root_revision(expected: usize) -> AppResult<()> {
+    validate_revision(expected)
+}
+
 fn validate_revision(expected: usize) -> AppResult<()> {
     if expected != ROOT_REVISION.load(Ordering::Acquire) {
         return Err(AppError::io("项目目录发生切换，请确认当前作品后重试"));

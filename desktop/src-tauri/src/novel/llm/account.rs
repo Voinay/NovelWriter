@@ -1,8 +1,6 @@
 //! 账号模式在解析任何主备网关之前分流。只有未选择账号时才返回 None。
 
-use super::{
-    extract_json_payload, json, AppError, AppResult, Instant, JsonPolicy, LLMClient, Value,
-};
+use super::{json, AppError, AppResult, Instant, JsonPolicy, LLMClient, Value};
 use crate::accounts::Choice;
 use crate::novel::json_parser::strip_thinking;
 
@@ -76,7 +74,8 @@ pub(super) fn parse_object(raw: &str, policy: &JsonPolicy) -> AppResult<Value> {
             "导演仅返回字段名或空表，缺少实际分镜，未自动换模",
         ));
     }
-    let mut value = extract_json_payload(raw)
+    let mut value = policy
+        .payload(raw)
         .map_err(|_| AppError::llm("账号模型未返回完整的 JSON 对象，请重试或切换模型。"))?;
     policy
         .validate(&mut value, raw)

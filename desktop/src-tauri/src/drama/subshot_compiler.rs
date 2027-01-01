@@ -125,6 +125,7 @@ pub(super) async fn compile_episode_shots_in_batches(
             spec.display_name
         ) };
 
+        let discovery = super::screenplay::briefing::discovery::translate(ep, &mut batch_items);
         let cast_hint = super::visual_review::cast_hint(&batch_items, styled_assets);
         let spatial = super::staging::visual::blocking_brief(director_plan, &batch_items);
         let user = format!(
@@ -134,7 +135,7 @@ pub(super) async fn compile_episode_shots_in_batches(
             serde_json::to_string(&batch_items).unwrap_or_default()
         );
 
-        let sys = sys + super::screenplay::native::instructions(ep,false);
+        let sys = sys + super::screenplay::native::instructions(ep,false) + discovery;
         let sys = format!("{sys}\n每任务交付预算 {} 字符（含声音、引用、切点模板），勿复读造型及状态说明，保留关键表演、因果、声画与段尾。",spec.max_prompt_chars);
         let checker: fn(&mut Value) -> Result<(), String> = if is_v2 && repairs.enabled() {
             super::screenplay::repair::translation_input

@@ -42,10 +42,10 @@ export function uploadCampaignAsset(params: {
   return callIpc<CampaignAssetRef>("save_campaign_asset_cmd", params);
 }
 
-export function generateCampaignPitches(slug: string, briefRev?: number | null) {
+export function generateCampaignPitches(slug: string, briefRev?: number | null, independent = false) {
   return callIpc<PitchPack>("generate_campaign_pitches_cmd", {
     slug,
-    briefRev: briefRev ?? null,
+    briefRev: briefRev ?? null, independent,
   });
 }
 

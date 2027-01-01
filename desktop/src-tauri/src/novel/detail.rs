@@ -69,6 +69,9 @@ pub struct ProjectDetail {
     pub workspace: WorkspaceDescriptor,
     pub creation_profile: CreationProfile,
     pub story_bible: Value,
+    /// 仅短作品显示匿名比选时的工作稿，永不回填设定或正文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_read: Option<Value>,
     pub greenlight_card: Option<Value>,
     pub greenlight_session: Option<Value>,
     pub draft_session: Option<String>,
@@ -318,6 +321,7 @@ pub fn get_project_detail(workspace_root: &Path, slug: &str) -> AppResult<Projec
         overview,
         workspace,
         creation_profile,
+        short_read: super::story_room::selected_snapshot(&proj_dir, &story_bible),
         story_bible,
         greenlight_card,
         greenlight_session,

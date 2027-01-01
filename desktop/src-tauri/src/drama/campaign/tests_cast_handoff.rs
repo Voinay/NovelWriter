@@ -101,7 +101,7 @@ fn fixed_cast_handoff_populates_directory_and_fitting_idempotently_and_separates
             },
         ],
         sound: SoundConstraint { no_dialogue: true, no_narration: true, ..Default::default() },
-        duration_budget: DurationBudget {
+        duration_budget: DurationBudget { duration_mode: Some(crate::novel::cut_length::DurationMode::Exact),
             delivery_target_sec: 45,
             story_budget_sec: 30,
             target_story_chars: 500,
@@ -142,6 +142,10 @@ fn fixed_cast_handoff_populates_directory_and_fitting_idempotently_and_separates
 
     let proj = ws.join("projects/drum_festival");
     let bible = read_json_opt(&proj.join("story_bible.json")).unwrap();
+    let meta = read_json_opt(&proj.join("project.json")).unwrap();
+    assert_eq!(meta["creation_profile"]["episodeLength"], serde_json::json!({"mode":"ceiling","seconds":30}));
+    assert_eq!(bible["target_duration_sec"], 45);
+    assert!(!bible["creative_intent"].as_str().unwrap().contains("时长预算"));
     let summary = bible["chapter_outline"][0]["summary"].as_str().unwrap_or("");
     assert!(!summary.contains("历史试读卡") && summary.contains("青纸鹤展开翅膀"));
 

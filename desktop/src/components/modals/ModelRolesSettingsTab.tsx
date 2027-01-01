@@ -2,6 +2,7 @@
  * ModelRolesSettingsTab.tsx —— 按职能配置五大写作与审计模型（支持 4 种原生接口协议与思考模式开关）。
  */
 
+import { ThinkingPicker } from "./ThinkingPicker";
 import React, { useState } from "react";
 
 import { CheckCircle2, ChevronDown, ChevronRight, Save } from "lucide-react";
@@ -68,12 +69,6 @@ const PROTOCOL_OPTIONS: Array<{ value: ApiProtocol; label: string }> = [
   { value: "openai_responses", label: "OpenAI Responses (/responses)" },
   { value: "anthropic", label: "Anthropic (/messages)" },
   { value: "gemini", label: "Gemini 原生 (:generateContent)" },
-];
-
-const THINKING_OPTIONS: Array<{ value: ThinkingMode; label: string }> = [
-  { value: "off", label: "关闭思考（默认）" },
-  { value: "auto", label: "模型默认" },
-  { value: "on", label: "开启思考" },
 ];
 
 interface ModelRolesSettingsTabProps {
@@ -217,18 +212,9 @@ export const ModelRolesSettingsTab: React.FC<ModelRolesSettingsTabProps> = ({
               </div>
 
               <div className="sm:col-span-3">
-                <label className="block text-[11px] font-medium mb-1">思考模式</label>
-                <select
-                  value={draft.thinking}
-                  onChange={(e) => onUpdateRole(card.id, { thinking: e.target.value as ThinkingMode })}
-                  className="ui-select text-xs py-1"
-                >
-                  {THINKING_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-[11px] font-medium mb-1">思考强度</label>
+                <ThinkingPicker<ThinkingMode> protocol={draft.protocol} model={draft.model || effModel}
+                  value={draft.thinking} update={thinking => onUpdateRole(card.id, { thinking })}/>
               </div>
             </div>
 

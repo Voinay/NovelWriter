@@ -42,6 +42,7 @@ pub(super) async fn audit_and_polish_episode(
     aspect_ratio: &str,
     no_sub_no_bgm_lock: bool,
     prompt_load_report: Option<&Value>,
+    review_goal: &str,
 ) -> AppResult<()> {
     let blocks = match ep.get("video_15s_blocks").and_then(Value::as_array) {
         Some(arr) if !arr.is_empty() => arr.clone(),
@@ -125,13 +126,18 @@ pub(super) async fn audit_and_polish_episode(
     let mut scene_brief = super::scene_state_guard::build_scene_state_temporal_brief(ep, styled_assets, Some(drama_dir));
     scene_brief.extend(super::reference_review::missing_states(ep, drama_dir));
     let scene_sec = if scene_brief.is_empty() { String::new() } else { format!("\n\n【场景时序状态冲突与替换建议】：\n{}", serde_json::to_string(&scene_brief).unwrap_or_default()) };
-    let excerpts = crate::drama::source_evidence::excerpts(chapter_text, chapter_appearance, bible);
+    let mut excerpts = super::source_evidence::excerpts(chapter_text, chapter_appearance, bible);
+    if !review_goal.is_empty() && !director {
+        super::source_evidence::include_source(&mut excerpts, chapter_text);
+    }
+    let shot_checks = super::shot_review::brief(ep, chapter_text, styled_assets);
     let gaps = super::screenplay::causality::gaps(ep, chapter_text);
     let nearby = super::screenplay::source_context(ep, chapter_text)
         + &super::screenplay::causality::brief(&gaps)
-        + &super::screenplay::causality::sequence::brief(ep);
+        + &super::screenplay::causality::sequence::brief(ep)
+        + &super::screenplay::briefing::discovery::review(ep);
     let evidence = if excerpts.is_empty() { String::new() } else {
-        format!("【原文摘录，仅作核对，id 是摘录号】\n{}\n", json!(excerpts))
+        format!("【原文摘录，仅作核对，id 是摘录号。节选未提及不等于原作否定】\n{}\n", json!(excerpts))
     };
     let viewer=super::screenplay::audience_pass(ep,&mut compact_blocks);
     let pre_diag = if director { super::screenplay::patch_format::pre_critic_diagnostics(ep) } else { Vec::new() };
@@ -141,14 +147,21 @@ pub(super) async fn audit_and_polish_episode(
         format!("\n\n【程序预检待修项（仅列出具体镜号与命中原句，未消除前整集不得放行）】：\n{}", pre_diag.join("\n"))
     };
     let user = format!(
-        "{viewer}{nearby}{evidence}{spatial}{visual_direction}\n【角色性别年龄与服装核对表】：\n{}\n\n【本集灯光色温圣经】：\n{}{load_sec}{scene_sec}{binding_gaps}{pre_diag_sec}\n\n【待终审 EP{ep_num:03} 分镜块（共 {} 块）】：\n{}",
+        "{viewer}{nearby}{evidence}{shot_checks}{spatial}{visual_direction}\n【角色性别年龄与服装核对表】：\n{}\n\n【本集灯光色温圣经】：\n{}{load_sec}{scene_sec}{binding_gaps}{pre_diag_sec}\n\n【待终审 EP{ep_num:03} 分镜块（共 {} 块）】：\n{}",
         serde_json::to_string(&char_brief).unwrap_or_default(),
         serde_json::to_string(&lighting_bible).unwrap_or_default(),
         compact_blocks.len(),
         serde_json::to_string(&compact_blocks).unwrap_or_default()
     );
 
-    let sys = sys + super::screenplay::native::instructions(ep,true);
+    let mut sys = sys + super::screenplay::native::instructions(ep,true) + review_goal;
+    if let Some(issue)=super::screenplay::boundaries::deviation(ep) {
+        sys.push_str(&format!("\n{issue}只指出哪里可以取舍，勿越权修改时钟。"));
+    }
+    if director && (ep["duration_ceiling"] == true || ep["duration_exact"] == true) {
+        let ms=super::screenplay::boundaries::planned_ms(ep);
+        sys.push_str(&format!("\n全片入片计划 {ms} 毫秒，已按有效裁剪和原声补尾核算。总时长达标由程序判断，不把请求素材相加。节奏取舍写 advisories。仍须报告实际导致对白截断、表演无法完成或因果缺失的 director_conflicts。"));
+    }
     let sys = if director {format!("{sys}\n单任务最终提示词含绑定与时间码合计不超过 {} 字符，先删重复外观与说明，保全动作、关系、声音和结束状态。",spec.max_prompt_chars)} else {sys};
     let mut res = repairs.draft(client, &format!("drama_critic_ep{ep_num:02}"), &sys, &user, chapter_text,
         super::critic_output::MAX_TOKENS, crate::novel::llm::JsonPolicy::Standard,

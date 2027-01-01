@@ -51,7 +51,9 @@ pub(in crate::drama) fn input_key(
     root: &std::path::Path,
     drama_dir: &std::path::Path,
 ) -> String {
-    if !cfg.screenplay_first {
+    // Preserve the historical key for untouched novels. Targeted adaptations must
+    // include source, rule text, model settings and assets even on the planner-first path.
+    if !cfg.screenplay_first && cfg.target_episode_sec==0 && !cfg.adaptation_goal.is_some_and(|g| g != crate::novel::adaptation_goal::AdaptationGoal::Original) {
         return if acting.is_empty() { String::new() } else { sha256_hex(acting) };
     }
     let models: Vec<_> = crate::security::config::resolve_slot_chain(root, "reasoning")
@@ -83,7 +85,10 @@ pub(in crate::drama) fn input_key(
         .collect();
     let ver = super::target_version(cfg);
     // 只纳入实际给编导的表演提示。无选角时沿用原指纹，艺名变化也不影响既有作品。
-    let mut parts = vec![json!(ver), json!(if ver == VERSION_V2 { "direction-20" } else { "direction-19" }), config, json!(models), json!(text), json!(data), json!(locked)];
+    let mut inputs = json!(data);
+    if !cfg.screenplay_first { strip_volatile_timestamps(&mut inputs); }
+    let mut parts = vec![json!(ver), json!(if ver == VERSION_V2 { "direction-28" } else if cfg.screenplay_first { "direction-25" } else { "direction-24" }), config, json!(models), json!(text), inputs, json!(locked)];
+    if cfg.target_episode_sec > 0 { parts.push(json!([cfg.writer_timing(), cfg.director_timing()])); }
     if !acting.is_empty() {
         parts.push(json!(acting));
     }
@@ -142,21 +147,21 @@ pub(in crate::drama) fn stage_keys(
         .collect();
     let screenplay_key = sha256_hex(
         &json!([
-            ver, "r42-ev1", chapter_text, acting, neighbor_hint, writer_directives, &clean_data, &models,
-            cfg.max_line_chars, cfg.target_episode_sec, cfg.no_sub_no_bgm_lock
+            ver, if ver == VERSION_V2 { "pacing-4" } else { "pacing-3" }, chapter_text, acting, neighbor_hint, writer_directives, &clean_data, &models,
+            cfg.max_line_chars, cfg.writer_timing(), cfg.no_sub_no_bgm_lock
         ])
         .to_string(),
     );
     let direction_key = sha256_hex(
         &json!([
-            &screenplay_key, if ver == VERSION_V2 {format!("sequence-1:{director_skills}")} else {director_skills.to_owned()}, music_brief, &locked_scenes,
+            &screenplay_key, if cfg.target_episode_sec > 0 { cfg.director_timing() } else { "staging-2".into() }, director_skills, music_brief, &locked_scenes,
             cfg.aspect_ratio, cfg.block_duration_sec, cfg.action_timing
         ])
         .to_string(),
     );
     let render_prompt_key = sha256_hex(
         &json!([
-            &direction_key, if ver == VERSION_V2 { "sequence-1" } else { "r42-cut4" }, translator_skills, cfg.target_video_model, cfg.dialogue_mode, cfg.silence_lock
+            &direction_key, if ver == VERSION_V2 { "sequence-4" } else { "r42-cut5" }, translator_skills, cfg.target_video_model, cfg.dialogue_mode, cfg.silence_lock
         ])
         .to_string(),
     );

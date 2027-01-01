@@ -321,3 +321,19 @@ pub fn save_campaign_asset(
         project_only: true,
     })
 }
+
+impl super::DurationBudget {
+    /// 仅把编剧负责的主体预算传给分镜，不要求故事单独填满含其它交付内容的成片。
+    pub(super) fn script_length(&self) -> Option<crate::novel::cut_length::CutLength> {
+        use crate::novel::cut_length::{CutLength, DurationMode};
+        if self.delivery_kind == "copy_only" { return None; }
+        let story = self.story_budget_sec;
+        let seconds = if story > 0 {story} else {self.delivery_target_sec};
+        let mode = if story > 0 && story != self.delivery_target_sec {
+            DurationMode::Ceiling
+        } else {
+            self.duration_mode.unwrap_or_default()
+        };
+        (seconds > 0).then_some(CutLength {seconds, mode})
+    }
+}

@@ -109,6 +109,7 @@ fn persist_batch_locked(
     brief_rec: &BriefRevisionRecord,
     mut candidates: Vec<PitchCandidate>,
     model_label: &str,
+    independent_read: Option<String>,
 ) -> AppResult<PitchPack> {
     let mut blind_labels = BTreeMap::new();
     let labels = ["甲", "乙", "丙"];
@@ -127,7 +128,7 @@ fn persist_batch_locked(
         brief_hash: brief_rec.brief_hash.clone(),
         generated_at: utc_now_iso(),
         model_label: model_label.to_string(),
-        blind_labels,
+        blind_labels, independent_read,
         candidates,
     };
     let dir = proj_dir.join("state").join("pitches");
@@ -157,7 +158,7 @@ pub fn store_pitch_pack_for_brief(
     if candidates.len() != 3 {
         return Err(AppError::invalid("提案包必须包含 3 份独立候选"));
     }
-    with_project_lock(proj_dir, || persist_batch_locked(proj_dir, brief_rec, candidates, model_label))
+    with_project_lock(proj_dir, || persist_batch_locked(proj_dir, brief_rec, candidates, model_label,None))
 }
 
 /// 零费用沿用已有选稿/历史试读卡作为可编辑工作稿（无需重抽三案，不自动批准、不授予任何授权）。
@@ -206,12 +207,12 @@ pub fn seed_working_draft_pitch(
             creative_changes: vec!["沿用现有选稿作为可编辑工作稿，尚未批准".into()],
             risk_notes: vec![],
             required_refs: vec![],
-            estimated_sec: if estimated_sec > 0 { estimated_sec } else { brief_rec.brief.duration_budget.story_budget_sec },
+            estimated_sec,
             story_draft,
             promo_copy,
             ..Default::default()
         };
-        persist_batch_locked(&proj_dir, &brief_rec, vec![cand], "imported_working_draft")
+        persist_batch_locked(&proj_dir, &brief_rec, vec![cand], "imported_working_draft",None)
     })
 }
 
@@ -222,6 +223,13 @@ pub async fn generate_campaign_pitches(
     slug: &str,
     brief_rev: Option<u32>,
 ) -> AppResult<PitchPack> {
+    generate_with_reader(app,workspace_root,slug,brief_rev,false).await
+}
+
+/// 由制片人单次启用独立读稿。只比较正文或文案，不能替用户选择批准。
+pub async fn generate_with_reader(
+    app:Option<&AppHandle>,workspace_root:&Path,slug:&str,brief_rev:Option<u32>,independent:bool,
+)->AppResult<PitchPack>{
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
     let meta = read_json_object_strict(&proj_dir.join("project.json"), "project.json")?.unwrap_or_else(|| json!({}));
     let bible = read_json_object_strict(&proj_dir.join("story_bible.json"), "story_bible.json")?.unwrap_or_else(|| json!({}));
@@ -240,18 +248,48 @@ pub async fn generate_campaign_pitches(
     let b = &brief_rec.brief;
     let lang = if b.identity.content_language.is_empty() { "zh-CN" } else { &b.identity.content_language };
     let sys = format!(
-        "你是资深 IP 创意总监与商业编剧（目标语种：{lang}）。\n\
+        "你为这份委托创作三种不同的短作品方案（目标语种：{lang}）。\n\
 请严格围绕给定 Brief 一次输出 3 份**共享全部硬事实与禁令、但在创作切入点上明显拉开差异**的候选提案，严禁把未授权品牌或竞品混入。\n\
 若要求无对白，正文不得出现角色出声台词，但除非勾选无音效，仍允许自然环境声与器物声（如摇铃声、风声）；若要求无角色发声，避免笑声/鸣叫；若为 copy_only，重点输出可直接发布的宣发文案。\n\
 严格输出单个 JSON Object：\n\
 {{\"candidates\": [{{\"pitchId\": \"pitch-1\", \"angle\": \"切入点\", \"workingTitle\": \"标题\", \"recommended\": bool, \"preservedFacts\": [str], \"creativeChanges\": [str], \"riskNotes\": [str], \"requiredRefs\": [str], \"estimatedSec\": int, \"storyDraft\": str, \"promoCopy\": str}}]}}"
     );
+    use crate::novel::adaptation_goal::AdaptationGoal;
+    let goal = AdaptationGoal::for_project(b.adaptation_goal, &b.identity.story_type);
+    let sys = if goal == Some(AdaptationGoal::Ad) && b.duration_budget.delivery_kind != "copy_only" {
+        use crate::novel::adaptation_goal::{PRODUCT_REVIEW, PRODUCT_STORY};
+        format!("{sys}\n{PRODUCT_STORY}\n{PRODUCT_REVIEW}")
+    } else { sys };
+    let sys = format!("{sys}\n先按需求选写法。三案尝试改变受众首先知道什么、谁在看或如何呈现，避免只替换人名和场地。资料与用户指定的表达优先。以下技巧可不用，选贴合的就好。\n{}",crate::novel::story_room::menu(goal));
+    let sys=if independent {format!("{sys}\n不自荐，各案 recommended 为 false。")}else{sys};
     let sanitized = build_sanitized_creative_prompt(workspace_root, &brief_rec.brief);
     let user = serde_json::to_string_pretty(&sanitized).unwrap_or_default();
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, slug, "campaign_pitch", 55);
     let raw = client.call_json("reasoning", &format!("campaign_pitch_r{}", brief_rec.revision), &sys, &user, Some(5500)).await?;
-    let candidates = parse_and_validate_pitches(&raw, &brief_rec.brief)?;
-    let pack = store_pitch_pack_for_brief(&proj_dir, &brief_rec, candidates, "reasoning")?;
+    let mut candidates = parse_and_validate_pitches(&raw, &brief_rec.brief)?;
+    let note=if independent {
+        emit_progress(app, slug, "campaign_pitch", "正在匿名试读三案，保留全部候选…", 78);
+        let pages:Vec<_>=candidates.iter().map(|c|match b.duration_budget.delivery_kind.as_str(){
+            "copy_only"=>c.promo_copy.clone(),
+            _=>format!("{}\n{}",c.story_draft,c.promo_copy)
+        }).collect();
+        let texts:Vec<_>=pages.iter().map(String::as_str).collect();
+        for c in &mut candidates {c.recommended=false;}
+        let result=crate::novel::story_room::choose(&client,"campaign_blind_read",&user,&texts,false).await;
+        Some(match result {
+            Ok(vote) if vote.tied=>"试读未分出优先次序，三案均保留。".into(),
+            Ok(vote)=>match vote.pick {
+                Some(i) if check_pitch_against_brief(&candidates[i],b).0.is_empty()=>{
+                    candidates[i].recommended=true;
+                    format!("建议读《{}》。{}",candidates[i].working_title,vote.reason)
+                }
+                Some(_)=>"试读偏好的候选仍有阻断项，不予推荐。".into(),
+                None=>format!("三案均未获推荐。{}",vote.reason)
+            },
+            Err(_)=>"独立试读未完成，请核对请求记录。保留三案，未自动推荐。".into()
+        })
+    }else{None};
+    let pack=with_project_lock(&proj_dir,||persist_batch_locked(&proj_dir,&brief_rec,candidates,"reasoning",note))?;
     emit_progress(app, slug, "idle", "3 份候选提案已就绪，请对照差异与风险后拍板！", 100);
     Ok(pack)
 }
@@ -286,6 +324,7 @@ pub fn update_pitch_draft(
         item.content_sha256 = pitch_content_sha256(item);
         let (hard, warn) = check_pitch_against_brief(item, &brief_rec.brief);
         item.check_findings = hard.into_iter().map(|h| format!("[阻断] {h}")).chain(warn).collect();
+        if pack.independent_read.take().is_some() { for c in &mut pack.candidates {c.recommended=false;} }
         atomic_write_json(
             &proj_dir.join("state").join("pitches").join(format!("rev_{brief_rev:04}.json")),
             &serde_json::to_value(&pack).unwrap(),

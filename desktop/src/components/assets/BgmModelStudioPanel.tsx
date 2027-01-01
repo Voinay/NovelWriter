@@ -14,6 +14,8 @@ import {
   resolveDirectRoutes,
 } from "./bgmModelRouting";
 import { BgmWebCopyUploadSection } from "./BgmWebCopyUploadSection";
+import { useLatestRead } from "../../lib/useLatestRead";
+import { HappyShrimpMusicPanel } from "./HappyShrimpMusicPanel";
 
 import {
   buildLyriaEnglishPack,
@@ -162,7 +164,7 @@ export const BgmModelStudioPanel: React.FC<BgmModelStudioPanelProps> = ({
       });
       if (data.audioDataUrl) setAudioUrl(data.audioDataUrl);
       onGenerated(data);
-      pushToast("success", `已将「${file.name}」绑回本曲目！`);
+      pushToast("success", `已将「${file.name}」保存到版本列表`);
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {
@@ -170,12 +172,13 @@ export const BgmModelStudioPanel: React.FC<BgmModelStudioPanelProps> = ({
     }
   };
 
+  const beginRead = useLatestRead(JSON.stringify([slug, trackId, existingTrack?.fileName]));
   const handleLoadAudio = async () => {
+    const current = beginRead();
     if (!existingTrack) return;
     try {
       const { data } = await readProjectMusicAudio(slug, existingTrack.fileName);
-      setAudioUrl(data);
-      onGenerated({ ...existingTrack, audioDataUrl: data });
+      if (current()) setAudioUrl(data);
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     }
@@ -211,29 +214,41 @@ export const BgmModelStudioPanel: React.FC<BgmModelStudioPanelProps> = ({
           ))}
         </div>
 
-        <div className="ui-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={mode === "direct"} onClick={() => setMode("direct")} className="ui-tab text-xs py-1 px-2.5">
-            <Zap className="w-3 h-3 inline mr-1" />
-            <span>直接生成</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "web"}
-            onClick={() => {
-              setMode("web");
-              if (family === "lyria" && !lyriaPack && !lyriaLoading) void handleTranslateLyria();
-            }}
-            className="ui-tab text-xs py-1 px-2.5"
-          >
-            <Globe className="w-3 h-3 inline mr-1" />
-            <span>网页复制 + 上传</span>
-          </button>
-        </div>
+        {family !== "happyshrimp" && (
+          <div className="ui-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={mode === "direct"} onClick={() => setMode("direct")} className="ui-tab text-xs py-1 px-2.5">
+              <Zap className="w-3 h-3 inline mr-1" />
+              <span>直接生成</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "web"}
+              onClick={() => {
+                setMode("web");
+                if (family === "lyria" && !lyriaPack && !lyriaLoading) void handleTranslateLyria();
+              }}
+              className="ui-tab text-xs py-1 px-2.5"
+            >
+              <Globe className="w-3 h-3 inline mr-1" />
+              <span>网页复制 + 上传</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* 路径 A：直接生成（API / 中转 / 本地部署） */}
-      {mode === "direct" ? (
+      {/* 路径 0：HappyShrimp 官网账号直连（登录 → 报价 → 确认 → 生成 → 轮询 → 下载） */}
+      {family === "happyshrimp" ? (
+        <HappyShrimpMusicPanel
+          slug={slug}
+          trackId={trackId}
+          intent={intent}
+          onGenerated={(track) => {
+            if (track.audioDataUrl) setAudioUrl(track.audioDataUrl);
+            onGenerated(track);
+          }}
+        />
+      ) : mode === "direct" ? (
         <div className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-elevated)] p-3.5 space-y-3">
           <p className="m-0 text-[11px] text-[var(--studio-text-muted)]">{familyMeta.directHint}</p>
 
@@ -300,7 +315,7 @@ export const BgmModelStudioPanel: React.FC<BgmModelStudioPanelProps> = ({
         <div className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-surface)] p-2.5 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] text-[var(--studio-text-secondary)] truncate">
-              当前音频：<strong>{existingTrack.fileName}</strong>
+              试听版本（交付选择见版本列表）：<strong>{existingTrack.fileName}</strong>
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               {!audioUrl && (

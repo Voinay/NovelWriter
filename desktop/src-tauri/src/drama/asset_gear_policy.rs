@@ -7,6 +7,8 @@
 //!    （歧义或未解析一律告警、绝不猜测），检查内部矛盾，并真实调用 `active_gear_prop_ids` 核验
 //!    `referenced_assets` 引用完整性。
 
+mod custody;
+mod concealed;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
@@ -36,7 +38,7 @@ pub fn normalize_gear_states(raw: &Value) -> Vec<Value> {
         .filter_map(|item| {
             let obj = item.as_object()?;
             let mut out = Map::new();
-            for k in ["prop_id", "name", "owner", "holder", "attachment", "visibility", "exit_visibility", "usage_state", "physical_state", "condition", "transferred_to"] {
+            for k in ["prop_id", "instance_id", "entry_holder", "exit_holder", "exit_physical_state", "name", "owner", "holder", "attachment", "visibility", "exit_visibility", "usage_state", "physical_state", "condition", "transferred_to"] {
                 if let Some(s) = obj.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
                     out.insert(k.to_string(), json!(s));
                 }
@@ -86,7 +88,7 @@ pub(super) fn relay_gear_states(block: &Value) -> Vec<Value> {
             Some(_) => return true,
             None => {}
         }
-        let Some(holder) = item["holder"].as_str() else { return true };
+        let Some(holder) = item["exit_holder"].as_str().or_else(|| item["holder"].as_str()) else { return true };
         let usage = item["usage_state"].as_str().unwrap_or("").trim_end_matches('。');
         !["撤离", "离场", "出画"].iter().any(|verb| {
             let end = format!("{holder}{verb}");
@@ -95,7 +97,7 @@ pub(super) fn relay_gear_states(block: &Value) -> Vec<Value> {
                 && exits.into_iter().flatten().filter_map(Value::as_str)
                     .any(|s| s.trim_end_matches('。') == end)
         })
-    }).collect()
+    }).map(custody::relay).collect()
 }
 
 /// 提取活跃装备状态中的规范 `prop-XXX` ID 列表。
@@ -134,6 +136,21 @@ fn resolve_prop_registry_id(key: &str, props: &[Value]) -> Result<String, &'stat
     }
 }
 
+/// 在转写之前解析唯一的登记名称。只变更资产键，不合并实例，不猜测变体。
+pub(super) fn bind_assets(ep: &mut Value, styled: &Value) {
+    let Some(props) = styled["prop_sheets"].as_array() else {return};
+    let groups = if ep["block_blueprints"].is_array() {"block_blueprints"} else {"video_15s_blocks"};
+    for block in ep.get_mut(groups).and_then(Value::as_array_mut).into_iter().flatten() {
+        for gear in block.get_mut("gear_states").and_then(Value::as_array_mut).into_iter().flatten() {
+            let Some(key) = gear["prop_id"].as_str().filter(|s| !s.trim().is_empty()).or_else(||gear["name"].as_str()) else {continue};
+            if let Ok(id) = resolve_prop_registry_id(key, props) {
+                if gear["name"].is_null() && key != id {gear["name"] = json!(key);}
+                gear["prop_id"] = json!(id);
+            }
+        }
+    }
+}
+
 /// 解析单镜装备的规范 `prop_id`（仅唯一精确匹配）、检查内部状态矛盾并核验 `referenced_assets` 绑定。
 pub fn resolve_and_validate_block_gear(blk: &mut Value, styled_assets: &Value) -> Vec<Value> {
     let Some(raw_g) = blk.get("gear_states").cloned() else { return Vec::new(); };
@@ -142,7 +159,6 @@ pub fn resolve_and_validate_block_gear(blk: &mut Value, styled_assets: &Value) -
 
     let props = styled_assets.get("prop_sheets").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
     let label = blk.get("row_id").and_then(Value::as_str).unwrap_or("block").to_string();
-    let detached_terms = ["脱手", "脱落", "松脱", "下落", "坠落", "掉下", "dropped", "detached", "falling"];
     let mut issues: Vec<Value> = Vec::new();
 
     for (idx, item) in normalized.iter_mut().enumerate() {
@@ -167,16 +183,15 @@ pub fn resolve_and_validate_block_gear(blk: &mut Value, styled_assets: &Value) -
                 "message":format!("{label} 第 {} 条在画装备缺少 prop_id 或 name，无法核验参考图",idx+1)}));
         }
         // 检查内部矛盾：有明确持有人却同时标为脱手/下落/坠落，或数量为 0 却标可见
-        let holder = item.get("holder").and_then(Value::as_str).unwrap_or("").trim();
-        let state_blob = format!(
+        let holder = item.get("exit_holder").or_else(|| item.get("holder")).and_then(Value::as_str).unwrap_or("").trim();
+        let state_blob = item["exit_physical_state"].as_str().map(String::from).unwrap_or_else(|| format!(
             "{} {} {}",
             item.get("attachment").and_then(Value::as_str).unwrap_or(""),
             item.get("usage_state").and_then(Value::as_str).unwrap_or(""),
             item.get("physical_state").and_then(Value::as_str).unwrap_or("")
-        );
-        let low_state = state_blob.to_ascii_lowercase();
+        ));
         // 悬空仅描述相对位置，持有物也可离地。明确脱手或下落仍与持有人冲突。
-        if !holder.is_empty() && detached_terms.iter().any(|t| low_state.contains(t)) {
+        if custody::contradicts(item) {
             let pid = item.get("prop_id").or_else(|| item.get("name")).and_then(Value::as_str).unwrap_or("prop");
             issues.push(json!({
                 "kind": "gear_state_contradiction", "block_key": label, "prop_id": pid,
@@ -205,7 +220,7 @@ pub fn resolve_and_validate_block_gear(blk: &mut Value, styled_assets: &Value) -
         }).collect();
 
     for pid in active_ids {
-        if !ref_ids.contains(&pid) {
+        if !ref_ids.contains(&pid) && !concealed::off_camera(blk, props, &pid) {
             issues.push(json!({
                 "kind": "missing_active_gear_ref", "block_key": label, "prop_id": pid,
                 "message": format!("{label} 活跃装备 {pid} 未绑定到 referenced_assets"),

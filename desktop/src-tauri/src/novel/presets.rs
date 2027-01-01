@@ -35,6 +35,12 @@ pub struct GenrePreset {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CreationProfile {
+    /// 仅供转制使用，普通小说可不填。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub episode_length: Option<super::cut_length::CutLength>,
+    /// User-selected adaptation. Absent for legacy projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptation_goal: Option<crate::novel::adaptation_goal::AdaptationGoal>,
     /// 题材标识（如 `"urban_light_fantasy"` / `"auto"` / `"custom"`）。
     pub genre_id: String,
     /// 题材显示名称或用户自定义题材描述。
@@ -82,7 +88,7 @@ impl Default for CreationProfile {
             content_language: "zh-CN".into(),
             planned_total_chapters: 0,
             ending_mode: String::new(),
-            director_plan: None,
+            director_plan: None, adaptation_goal: None, episode_length: None,
         }
     }
 }
@@ -266,7 +272,14 @@ pub fn import_external_novel(
     raw_manuscript: &str,
     profile: CreationProfile,
 ) -> AppResult<ProjectOverview> {
+    import_text(workspace_root, slug, series_title, raw_manuscript, profile, false)
+}
+/// A standalone text is one unit even if it contains headings such as "Chapter 2".
+pub fn import_text(workspace_root: &std::path::Path, slug: &str, series_title: &str, raw_manuscript: &str,
+    profile: CreationProfile, single: bool) -> AppResult<ProjectOverview> {
     let check_dir = resolve_project_dir(workspace_root, slug, false)?;
+    if single && check_dir.exists() { return Err(AppError::exists("独立稿请使用新的项目标识，已保留原项目")); }
+    if raw_manuscript.trim().is_empty() { return Err(AppError::invalid("原稿不能为空")); }
     if check_dir.join("chapters").join("ch_001.md").is_file() {
         return Err(AppError::exists("该项目标识已存在正文，请更换一个新的项目英文标识"));
     }
@@ -278,12 +291,12 @@ pub fn import_external_novel(
 
     let mut chapters: Vec<(String, String)> = Vec::new();
     let matches: Vec<_> = split_re.find_iter(raw_manuscript).collect();
-    if matches.is_empty() {
+    if single || matches.is_empty() {
         let body = raw_manuscript.trim();
         if body.is_empty() {
             return Err(AppError::invalid("导入的小说文本不能为空"));
         }
-        chapters.push(("开篇".to_string(), body.to_string()));
+        chapters.push((if single { series_title.trim() } else { "开篇" }.to_string(), body.to_string()));
     } else {
         for (idx, m) in matches.iter().enumerate() {
             let title_line = m.as_str().trim().trim_start_matches('#').trim().to_string();

@@ -230,3 +230,44 @@ pub async fn regenerate_bgm_bed_cmd(
         regenerate_bgm_bed(&state.root(), &slug, &direction_id, bed_index, &user_note).await,
     ))
 }
+
+/// 查看所有曲轨的历史版本和当前交付选择。
+#[tauri::command]
+pub async fn list_music_versions_cmd(window: WebviewWindow, slug: String)
+    -> IpcResponse<Vec<crate::drama::music_versions::Version>> {
+    super::file_worker::READ.command(window, move |root, _| {
+        let proj = crate::security::path_policy::resolve_project_dir(root, &slug, true)?;
+        crate::drama::music_versions::versions(&proj)
+    }).await
+}
+
+/// 明确选择或取消该轨交付版本。
+#[tauri::command]
+pub async fn choose_music_version_cmd(window: WebviewWindow, slug: String, file_name: String, pin: bool)
+    -> IpcResponse<()> {
+    super::file_worker::project_write(window, move |root, _| {
+        crate::drama::music_versions::choose(root, &slug, &file_name, pin)
+    }).await
+}
+
+/// 为已有短稿添加一份器乐与本地音效设计。只调用文字模型，生成音频另外操作。
+#[tauri::command]
+pub async fn arrange_story_sound_cmd(
+    window: WebviewWindow, state: State<'_, StudioAppState>, slug: String,
+) -> Result<IpcResponse<ProjectDetail>, String> {
+    if let Err(err) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(err));
+    }
+    Ok(IpcResponse::from_result(
+        crate::drama::story_score::arrange_story(&state.root(), &slug).await,
+    ))
+}
+
+/// 在本机按已保存声音设计预演，无模型请求，不创建歌曲版本。
+#[tauri::command]
+pub async fn preview_story_sound_cmd(window: WebviewWindow, slug: String)
+    -> IpcResponse<crate::files::post::SoundPreview> {
+    super::file_worker::READ.command(window, move |root, _| {
+        crate::files::post::preview_story_sound(root, &slug)
+    }).await
+}

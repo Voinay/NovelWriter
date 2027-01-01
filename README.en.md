@@ -147,6 +147,15 @@ Open model settings in the top right to configure writing, voice and music provi
 
 Disconnecting affects only NovelWriter. Disconnection, expired authorization and quota errors never trigger an automatic API key fallback. Choose **切回 API 配置** to resume your previous API role assignments.
 
+#### Generate Music with Your HappyShrimp Website Account (Unofficial Integration)
+
+> **Unofficial client disclaimer**: NovelWriter Studio's HappyShrimp integration is an **unofficial client** that uses the same system-browser PKCE loopback authorization flow (`http://127.0.0.1:<port>/callback`) as the official HappyShrimp CLI 0.1.0. It **may break if HappyShrimp updates its website or gateway protocol**. Please comply with the HappyShrimp Terms of Service.
+
+1. Open **Settings → Audio TTS & QA → HappyShrimp Account**, or open the track studio modal under **④ Assets → Music → HappyShrimp**, choose `happyshrimp.cn` (CN) or `happyshrimp.ai` (Global), and click **登录 HappyShrimp**.
+2. Sign in with **your own HappyShrimp website account** in the system browser to use **your own membership quota and credits** (no local HappyShrimp CLI installation required, no DashScope API key, no embedded shared accounts or CLI binaries).
+3. Access and refresh tokens are stored exclusively in OS secure storage (macOS Keychain / Windows DPAPI / Linux Secret Service), never logged or committed to Git, and cleared on sign-out. Because callbacks are restricted to `127.0.0.1/localhost`, this flow works in the native desktop app and not in pure hosted web apps.
+4. Every generation requires a free quote preview and explicit user confirmation with a client-side `maxCredits` cap and no silent create retries. Completed MP3/WAV tracks download directly into the project's `drama/music/` directory.
+
 ### Option C: Run the Python CLI (`nw`)
 
 Requirements: **Python 3.11+**, [`uv`](https://docs.astral.sh/uv/), and `ffmpeg` (for `nw audiobook`).

@@ -2,6 +2,7 @@
  * WizardModelPicker.tsx —— 向导步骤 6～8：拉取结果多选（标记已添加防重）/ 手填 Model ID → 逐个设参数 → 预览汇总。
  */
 
+import { ThinkingPicker } from "./ThinkingPicker";
 import React, { useMemo, useState } from "react";
 
 import { Plus, Search, Trash2 } from "lucide-react";
@@ -193,15 +194,8 @@ export const WizardModelPicker: React.FC<WizardModelPickerProps> = ({
                     placeholder="Temp（0~2 默认）"
                     className="ui-input py-1 text-[11px]"
                   />
-                  <select
-                    value={d.thinking}
-                    onChange={(e) => onUpdateDraft(d.modelId, { thinking: e.target.value as ThinkingMode })}
-                    className="ui-select py-1 text-[11px]"
-                  >
-                    <option value="off">思考：关闭</option>
-                    <option value="auto">思考：模型默认</option>
-                    <option value="on">思考：开启</option>
-                  </select>
+                  <ThinkingPicker<ThinkingMode> model={d.modelId} protocol={protocol} value={d.thinking}
+                    update={thinking => onUpdateDraft(d.modelId, { thinking })}/>
                 </div>
               </div>
             ))}

@@ -33,6 +33,24 @@ pub(super) fn normalize(b: &mut Value, chapter: &str, id: usize) -> Result<(), S
         }
         fields.insert("setup_beat".into(), other);
     }
+    // 仅在输入边界解码明确的 beatN 标识，范围、自引、重复仍由 setups 严查。
+    if let Some(raw) = fields.get_mut("setup_beat") {
+        let parse = |val: &mut Value| {
+            if let Some(n) = val
+                .as_str()
+                .and_then(|s| s.strip_prefix("beat"))
+                .filter(|s| s.bytes().all(|b| b.is_ascii_digit()) && !s.starts_with('0'))
+                .and_then(|s| s.parse::<u64>().ok())
+            {
+                *val = json!(n);
+            }
+        };
+        if let Some(list) = raw.as_array_mut() {
+            list.iter_mut().for_each(parse)
+        } else {
+            parse(raw)
+        }
+    }
     let err = |why: &str| format!("节拍 {id} 的 source_conflict {why}");
     let Some(raw) = b.get("source_conflict") else {
         if b.get("conflict_source").is_some() || b.get("conflict_source_utf16").is_some() {

@@ -46,8 +46,8 @@ pub fn build_dialect_prompt_directive(
 }
 
 /// 导演版在展开前交付声音槽位，镜数、切点与台词已锁，不重复套上自由分镜的时长和对白建议。
-pub(super) fn locked_h3(spec: VideoModelSpec, seconds:u32, aspect:&str, lock:bool) -> String {
-    directive(spec, seconds, aspect, lock, "audio_video_sync", true)
+pub(super) fn locked_h3(spec: VideoModelSpec, seconds:u32, aspect:&str, lock:bool, mode:&str) -> String {
+    directive(spec, seconds, aspect, lock, mode, true)
 }
 
 fn directive(spec:VideoModelSpec, blk_sec:u32, aspect_ratio:&str, no_sub_no_bgm_lock:bool, dialogue_mode:&str, locked:bool) -> String {
@@ -58,17 +58,19 @@ fn directive(spec:VideoModelSpec, blk_sec:u32, aspect_ratio:&str, no_sub_no_bgm_
     let common = if locked {
         format!("画幅 {aspect_ratio}。人物图保留身份，动作按导演表演。场景参考随视角重构，接力图仅约束起始连续性。")
     } else { build_common_cinema_rules(aspect_ratio) };
-    let silent = dialogue_mode == "silent_post_dub";
+    let silent = matches!(dialogue_mode, "silent_post_dub" | "silent_story");
 
     let dialect_body = match spec.id {
         "minimax_h3" => {
             let music_line = if no_sub_no_bgm_lock { "non_diegetic_music: N/A" } else { "non_diegetic_music: subtle restrained underscore ducked under dialogue" };
-            let dlg_rule = if locked {
+            let dlg_rule = if dialogue_mode == "silent_story" {
+                "Action and location sound only. No speech, voice slots or spoken tags."
+            } else if locked {
                 "Use each assigned voice slot in its shot. Performance cues follow the selected viewpoint. A shot without slots carries only action and location sound."
             } else if silent {
                 "Pure visual performance only (no `<d>` spoken tags); describe breathing, lip/expression cues and physical contact sounds."
             } else {
-                "Spoken lines MUST keep verbatim Chinese inside `<d>[Chinese] 逐字台词</d>` introduced by fixed speaker tags `(S1)`/`(S2)`, e.g. `<Subject 1> (S1), speaking clearly with synced lips: <d>[Chinese] 余额四十七块八。</d>`; silent co-frame humans add `lips remain closed`; object speakers write `retains inanimate object form with no mouth, resonant vibration emits voice: <d>[Chinese] ... </d>` (never put `@drama` inside `<d>`)."
+                "For supplied dialogue only, keep each original line verbatim in <d>[Chinese] 逐字台词</d> (use the actual language label) with a stable speaker tag (S1), (S2). Sync only clearly visible speaking lips. For an unseen mouth keep the voice over the chosen view. Never add a face to justify speech. Object speakers retain their form. Keep asset tags outside dialogue."
             };
             format!(
                 "★ MiniMax H3 多参考六段。说明和画面用自然英文，资产标签与实际说话原文保留。各段独立起行。\n\
@@ -154,13 +156,33 @@ pub async fn adapt_episode_prompt_dialects(
 ) -> AppResult<ProjectDetail> {
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
     let pack_path = proj_dir.join("drama").join("drama_pack.json");
-    let mut pack = read_json_opt(&pack_path).ok_or_else(|| AppError::not_found("找不到 drama_pack.json，请先编译剧本与分镜"))?;
+    let pack = read_json_opt(&pack_path).ok_or_else(|| AppError::not_found("找不到 drama_pack.json，请先编译剧本与分镜"))?;
     let original_pack = pack.clone();
     let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
     let styled = normalize_styled_assets(read_json_opt(&proj_dir.join("drama").join("styled_assets.json")), &bible, None);
     let mut voice_cast = normalize_voice_cast(read_json_opt(&proj_dir.join("drama").join("voice_casting.json")), &bible, Some(&styled));
     hydrate_voice_cast_from_disk(&proj_dir, &mut voice_cast);
-    let music_doc = read_json_opt(&proj_dir.join("drama").join("music_pack.json"));
+    let music_doc = crate::drama::story_score::for_use(&proj_dir);
+    let Some(normalized) = adapt_snapshot(app, workspace_root, slug, episode_num, target_dialects, force_all,
+        pack, &styled, &voice_cast, music_doc.as_ref()).await? else {
+        return get_project_detail(workspace_root, slug);
+    };
+    if read_json_opt(&pack_path).as_ref() != Some(&original_pack) {
+        return Err(AppError::invalid("适配过程中分镜已变化，请重新打开核对。未覆盖现稿。"));
+    }
+    atomic_write_json(&pack_path, &normalized)?;
+    emit_progress(app, slug, "idle", &format!("EP{episode_num:03} 指定视频模型提示词已生成"), 100);
+    get_project_detail(workspace_root, slug)
+}
+
+/// 对快照做同一套方言转写。调用方负责校验来源与发布，短片绝不借写小说的分镜文件。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn adapt_snapshot(
+    app: Option<&AppHandle>, workspace_root: &Path, slug: &str, episode_num: u32,
+    target_dialects: Option<Vec<String>>, force_all: bool, mut pack: Value,
+    styled: &Value, voice_cast: &Value, music_doc: Option<&Value>,
+) -> AppResult<Option<Value>> {
+    let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
     let obj_speakers: Vec<String> = styled.get("character_sheets").and_then(Value::as_array)
         .map(|a| a.iter().filter(|c| c.get("is_object_speaker").and_then(Value::as_bool) == Some(true)).filter_map(|c| c.get("name").and_then(Value::as_str).map(String::from)).collect()).unwrap_or_default();
 
@@ -175,7 +197,7 @@ pub async fn adapt_episode_prompt_dialects(
 
     let wanted: Vec<String> = target_dialects.filter(|v| !v.is_empty()).unwrap_or_else(|| ALL_VIDEO_DIALECTS.iter().map(|s| s.to_string()).collect());
     let aspect_ratio = ep_snapshot.get("aspect_ratio").and_then(Value::as_str).unwrap_or("9:16");
-    let dialogue_mode = ep_snapshot.get("dialogue_mode").and_then(Value::as_str).unwrap_or("audio_video_sync");
+    let dialogue_mode = if ep_snapshot["adaptation_goal"]=="silent" {"silent_story"} else { ep_snapshot.get("dialogue_mode").and_then(Value::as_str).unwrap_or("audio_video_sync") };
     let no_bgm = pack.pointer("/compile_config/noSubNoBgmLock").and_then(Value::as_bool)
         .or_else(|| blocks_snap.first()?.get("no_sub_no_bgm_lock")?.as_bool()).unwrap_or(true);
     let locked = super::screenplay::is_supported_version(&ep_snapshot["director_version"]);
@@ -199,13 +221,14 @@ pub async fn adapt_episode_prompt_dialects(
     }
     if targets.is_empty() {
         emit_progress(app, slug, "idle", "保留已锁导演主稿与现有提示词，无需调用模型", 100);
-        return get_project_detail(workspace_root, slug);
+        return Ok(None);
     }
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, slug, "drama_shotlist", 60);
 
     let mut generated_map: Vec<(String, HashMap<usize, String>)> = Vec::new();
     for (di, (raw_id, indices)) in targets.iter().enumerate() {
-        let compact_blocks: Vec<Value> = indices.iter().map(|&i| super::director_payload::translation(&blocks_snap, i)).collect();
+        let mut compact_blocks: Vec<Value> = indices.iter().map(|&i| super::director_payload::translation(&blocks_snap, i)).collect();
+        let discovery = super::screenplay::briefing::discovery::translate(&ep_snapshot, &mut compact_blocks);
         let spec = resolve_video_model_spec(raw_id);
         let pct = 15 + (((di + 1) * 75) / targets.len()) as u8;
         emit_progress(app, slug, "drama_shotlist", &format!("正在为 EP{episode_num:03} 生成 {} 专属提示词 ({}/{})...", spec.display_name, di + 1, targets.len()), pct);
@@ -216,7 +239,7 @@ pub async fn adapt_episode_prompt_dialects(
 【绝对硬约束】：\n\
 1. 严格保留全部 {n} 个块的顺序、剧情事实、逐字台词（`dialogue_lines` 一字不删改）以及每个块 `referenced_assets` 中的全部 `@drama{{...}}` 视觉与音色标签；\n\
 2. 严禁删减或替换已给定的 `@drama{{...}}` ID（含 `scene-001__state-01`、`#voice/clip-...` 等），且严禁将 `@drama{{...}}` 塞入台词引号内；\n\
-3. source_prompt 是已定稿的文字依据。逐镜对照 camera_shots，保留原对白分段、画内外、表演与顺序。声音槽位与原模型标签转为目标语言表达，导演内部字段不出现在成稿。按下方目标模型规范重写每个块的 `prompt`：\n{directive}{obj_note}\n\
+3. source_prompt 是已定稿的文字依据。逐镜对照 camera_shots，保留原对白分段、画内外、表演与顺序。声音槽位与原模型标签转为目标语言表达，导演内部字段不出现在成稿。按下方目标模型规范重写每个块的 `prompt`：\n{directive}{obj_note}{discovery}\n\
 逐项沿用原 block_index，允许不连续。严格输出单个 JSON Object：`{{\"blocks\": [{{\"block_index\": 1, \"prompt\": str}}]}}`，数组长度必须精确等于 {n}。",
             n = compact_blocks.len(), name = spec.display_name
         );
@@ -225,6 +248,9 @@ pub async fn adapt_episode_prompt_dialects(
             &sys, &user, 16384, super::output_rows::prompts).await?;
         let prompts: Vec<_> = super::output_rows::ordered(&res, &compact_blocks, spec.id == "minimax_h3", 1)
             .map_err(AppError::llm)?.into_iter().map(|(_,p)| sanitize_dialect_prompt(p,spec)).collect();
+        if dialogue_mode=="silent_story" && spec.id=="minimax_h3" && prompts.iter().any(|p|super::h3_sections::has_spoken_line(p)){
+            return Err(AppError::llm("无对白项目的 H3 转写包含发声台词，已保留原稿"));
+        }
         generated_map.push((spec.id.to_string(), indices.iter().copied().zip(prompts).collect()));
     }
 
@@ -247,7 +273,7 @@ pub async fn adapt_episode_prompt_dialects(
                         let spec = resolve_video_model_spec(did);
                         let mut tmp = blk.clone();
                         tmp["prompt"] = json!(prompt);
-                        bind_block_voice_tokens(&mut tmp, &voice_cast, spec);
+                        bind_block_voice_tokens(&mut tmp, voice_cast, spec);
                         enforce_video_block_limits(&mut tmp, spec);
                         strip_object_speaker_mouths(&mut tmp, &obj_speakers);
                         let clean_p = tmp.get("prompt").and_then(Value::as_str).unwrap_or("").to_string();
@@ -271,7 +297,7 @@ pub async fn adapt_episode_prompt_dialects(
             if locked {
                 super::screenplay::refresh_variants(ep, &ep_snapshot);
             } else {
-                sync_episode_derived_fields(ep, &styled, &voice_cast, music_doc.as_ref());
+                sync_episode_derived_fields(ep, styled, voice_cast, music_doc);
             }
         }
     }
@@ -279,10 +305,5 @@ pub async fn adapt_episode_prompt_dialects(
     let normalized = if locked { pack } else {
         normalize_drama_pack(Some(pack)).ok_or_else(|| AppError::invalid("分镜包格式有误，已保留原稿"))?
     };
-    if read_json_opt(&pack_path).as_ref() != Some(&original_pack) {
-        return Err(AppError::invalid("适配过程中分镜已变化，请重新打开核对。未覆盖现稿。"));
-    }
-    atomic_write_json(&pack_path, &normalized)?;
-    emit_progress(app, slug, "idle", &format!("EP{episode_num:03} 指定视频模型提示词已生成"), 100);
-    get_project_detail(workspace_root, slug)
+    Ok(Some(normalized))
 }

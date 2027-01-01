@@ -20,19 +20,20 @@ pub(crate) async fn recompile_with(
     config: Option<ScriptCompileConfig>,
     resume: Option<Resume>,
 ) -> AppResult<ProjectDetail> {
-    let cfg = config.unwrap_or_default();
-    if resume.is_some() && !cfg.screenplay_first {
+    if resume.is_some() && !config.as_ref().is_some_and(|c| c.screenplay_first) {
         return Err(AppError::invalid("仅剧本先行可从导演阶段继续"));
     }
-    crate::drama::screenplay::validate_config(&cfg)?;
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
     let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
     let profile = load_creation_profile(&proj_dir, &bible);
+    let mut cfg = ScriptCompileConfig::resolve(config, &proj_dir, &profile);
+    crate::drama::screenplay::validate_config(&cfg)?;
+    cfg.adaptation_goal = cfg.adaptation_goal.or(profile.adaptation_goal);
     let directives = build_role_directive_bundle(workspace_root, &proj_dir, &profile, &cfg);
     let directives_fp = format!(
         "{}\n{}\n{}",
         directives.writer_directives, directives.director_skills, directives.translator_skills
-    );
+    ) + &directives.review;
     let styled = normalize_styled_assets(
         read_json_opt(&proj_dir.join("drama").join("styled_assets.json")),
         &bible,
@@ -79,9 +80,7 @@ pub(crate) async fn recompile_with(
     } else {
         json!({"schema_version":"nw-drama-pack/2.0","episodes":[]})
     };
-    let expected = resume
-        .as_ref()
-        .map(|_| exists.then(|| sha256_hex(&pack.to_string())));
+    let expected = (resume.is_some() || cfg.screenplay_v2).then(|| exists.then(|| sha256_hex(&pack.to_string())));
     let existing_eps = pack
         .get("episodes")
         .and_then(Value::as_array)
@@ -89,8 +88,8 @@ pub(crate) async fn recompile_with(
         .unwrap_or(&[]);
     let neighbor_hint =
         crate::drama::episode_context::resolve_parent_context(&proj_dir, episode_num, &[], existing_eps);
-    let music_doc = read_json_opt(&proj_dir.join("drama").join("music_pack.json"));
-    let music_brief = build_music_library_brief(music_doc.as_ref());
+    let music_doc = crate::drama::story_score::for_use(&proj_dir);
+    let music_brief = crate::drama::story_score::brief(music_doc.as_ref());
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(
         app,
         slug,
@@ -145,18 +144,6 @@ pub(crate) async fn recompile_with(
         prev_for_ep,
     )
     .await?;
-    if let Some(before) = expected {
-        if pack_path
-            .try_exists()
-            .map_err(|e| AppError::io(e.to_string()))?
-            != before.is_some()
-            || read_json_opt(&pack_path).map(|v| sha256_hex(&v.to_string())) != before
-        {
-            return Err(AppError::invalid(
-                "续跑期间分集包已变更，保留当前版本，未覆盖",
-            ));
-        }
-    }
     sync_episode_derived_fields(&mut new_ep, &styled, &voice_cast, music_doc.as_ref());
     screenplay::stamp(&mut new_ep, key);
     pack["compile_config"] = json!(screenplay::stage_reuse::persisted_compile_config(&cfg));
@@ -172,6 +159,7 @@ pub(crate) async fn recompile_with(
         }
     }
     let normalized = normalize_drama_pack(Some(pack)).unwrap_or_else(|| json!({}));
+    check_pack(&pack_path,&expected)?;
     atomic_write_json(&pack_path, &normalized)?;
     screenplay::pending::clear(&proj_dir.join("drama"), episode_num);
     emit_progress(app, slug, "idle", "单集重编完成！", 100);

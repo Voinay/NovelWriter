@@ -46,7 +46,7 @@ fn bad_quote_limits_scope_and_rechecks_source() {
     let beat = json!({"scene":"屋里","action":"关窗","source":"她关了窗。","audience":"不留风","lines":[]});
     let mut doc = json!({"beats":[beat,beat]});
     doc["beats"][1]["source"] = json!("转身离开。");
-    let fault = writer(&doc, text, 18).unwrap();
+    let fault = writer(&doc, text, 18, &ScriptCompileConfig::default()).unwrap();
     assert_eq!(fault.allowed, BTreeSet::from(["/beats/0/source".into()]));
     for (s, valid) in [("虚构。", false), ("她关了窗，", true)] {
         let next = merge(
@@ -55,7 +55,7 @@ fn bad_quote_limits_scope_and_rechecks_source() {
             &fault,
         )
         .unwrap();
-        assert_eq!(writer(&next, text, 18).is_none(), valid);
+        assert_eq!(writer(&next, text, 18, &ScriptCompileConfig::default()).is_none(), valid);
     }
 }
 

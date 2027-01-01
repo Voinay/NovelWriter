@@ -39,7 +39,11 @@ pub(super) fn publish(root: &Path, slug: &str, digest: &str, plan: Option<Plan>)
         digest: digest.into(),
         plan,
         stop: Arc::new(AtomicBool::new(false)),
-        status: Status { running: false, message: "尚未连接".into(), finished: false },
+        status: Status {
+            running: false,
+            message: "尚未连接".into(),
+            finished: false,
+        },
     });
 }
 
@@ -57,7 +61,9 @@ fn run(mut client: bridge::Client, plan: Plan, stop: Arc<AtomicBool>, changed: i
         };
         {
             let mut state = LATEST.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(job) = state.as_mut().filter(|j| Arc::ptr_eq(&j.stop, &stop)) else { return };
+            let Some(job) = state.as_mut().filter(|j| Arc::ptr_eq(&j.stop, &stop)) else {
+                return;
+            };
             let status = &mut job.status;
             match result {
                 Ok((done, msg)) => {
@@ -95,6 +101,14 @@ pub(crate) fn control(
         "connect" if !ticket.status.running && !ticket.status.finished => {
             let client = bridge::Client::pair()?;
             let plan = ticket.plan.clone();
+            let base = root.to_owned();
+            let scope = plan.film.as_ref().map(|f| f.input.clone());
+            let changed = move || {
+                changed()
+                    || scope
+                        .as_ref()
+                        .is_some_and(|input| !crate::files::film_delivery::current(&base, input))
+            };
             let stop = Arc::new(AtomicBool::new(false));
             ticket.stop = stop.clone();
             std::thread::Builder::new()

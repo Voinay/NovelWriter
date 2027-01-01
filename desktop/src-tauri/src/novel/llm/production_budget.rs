@@ -26,7 +26,7 @@ pub(super) fn stage_limit(
         return default;
     }
     // Flash 的推理与正文共用输出额度。只在实际开启思考的制片工序放宽。
-    let flash = flash_v41(&spec.model) && matches!(spec.thinking.as_str(), "on" | "auto");
+    let flash = flash_v41(&spec.model) && (matches!(spec.thinking.as_str(), "on" | "auto") || crate::security::thinking::explicit(&spec.thinking));
     let batch = step
         .strip_prefix("drama_ep")
         .and_then(|tail| tail.split_once("_shots_b"))
@@ -46,6 +46,7 @@ pub(super) fn stage_limit(
         _ => return default,
     };
     match spec.thinking.as_str() {
+        level if crate::security::thinking::explicit(level) => default.map(|n| n.max(limit)),
         "off" => default.map(|n| n.max(16_384)),
         "on" | "auto" => {
             spec.thinking = "production_high".into();
@@ -174,5 +175,17 @@ mod tests {
             stage_limit(&director, "drama_ep01", &mut spec, Some(16384)),
             Some(16384)
         );
+    }
+
+    #[test]
+    fn fixed_effort_keeps_stage_headroom_without_promotion() {
+        for level in ["low", "high", "max"] {
+            let mut spec = endpoint();
+            spec.thinking = level.into();
+            assert!(!super::super::director_budget::prefer_output(&mut spec));
+            let n = stage_limit(&JsonPolicy::Standard, "drama_critic_ep01", &mut spec, Some(9000));
+            assert_eq!(n, Some(131072));
+            assert_eq!(spec.thinking, level);
+        }
     }
 }

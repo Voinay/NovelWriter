@@ -3,14 +3,14 @@ use super::*;
 use super::{bridge::Host, session::Session, timeline::Probes};
 use std::collections::HashMap;
 
-fn example() -> Plan {
+pub(super) fn example() -> Plan {
     let ep = json!({"episodes":[{"episode_num":2,"video_15s_blocks":[
         {"duration_sec":12,"dialogue_lines":[{"line":"开门。"}]},
         {"duration_sec":2,"continuity_mode":"continue_tail"}]}]});
     let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir_all(root.join("sfx_library")).unwrap();
     let plan = prepare(
-        &root,
+        &root, &root,
         &ep,
         &AiCanvasExportOptions { post_mode: Mode::Effects, post_episode: 2, ..Default::default() },
     )
@@ -39,7 +39,7 @@ impl Fake {
         let anchor = &p.shots[0].id;
         Self {
             editor: json!({"editorId":format!("canvas::{anchor}"),"name":p.name(),"anchorNodeId":anchor,
-            "version":"first","tracks":p.empty(),"output":initial_output()}),
+            "version":"first","tracks":p.empty(),"output":p.output()}),
             ctx: json!({"kind":"canvas","projectId":"project","episodeId":"ep2","canvasId":"canvas","runtimeEpoch":"test"}),
             n: 0,
             writes: 0,
@@ -156,7 +156,7 @@ fn edit_switch_cancel_and_lost_ack_never_overwrite() {
 
 #[test]
 fn disabled_and_missing_media_fail_closed() {
-    assert!(prepare(Path::new("."), &Value::Null, &Default::default()).unwrap().is_none());
+    assert!(prepare(Path::new("."), Path::new("."), &Value::Null, &Default::default()).unwrap().is_none());
     assert!(example().assemble(&Probes::new()).is_err());
     assert!(bridge::Client::parse(b"{}").is_err());
 }
@@ -249,7 +249,7 @@ fn routes_unrelated_scenes_and_respects_silence() {
         "video_15s_blocks":[{"duration_sec":8,"camera_shots":[
             {"frame":"没有敲门。","start_ms":0,"duration_ms":3000},
             {"frame":"1.5秒敲木门，不再推近。","start_ms":3000,"duration_ms":5000}]}]}]});
-    let p = prepare(&root, &ep, &AiCanvasExportOptions { post_mode: Mode::Director, ..Default::default() })
+    let p = prepare(&root, &root, &ep, &AiCanvasExportOptions { post_mode: Mode::Director, ..Default::default() })
         .unwrap()
         .unwrap();
     assert!(p.plan.music.is_none());
@@ -288,4 +288,54 @@ fn loopback_is_scoped_and_cannot_invoke_generation() {
     assert_eq!(reply["windows"], json!([]));
     assert_eq!(ctx["kind"], "canvas");
     worker.join().unwrap();
+}
+
+/// 本地虚拟素材仅带元数据。覆盖等待、手改保护、回填及禁止自动合成。
+pub(in crate::files) fn exercise_film(prepared: &Prepared) -> Value {
+    let plan = &prepared.plan;
+    let mut h = Fake::new(plan);
+    let mut session = Session::default();
+    let output = plan.output();
+    for s in &plan.shots {
+        h.probes.insert(s.id.clone(), json!({"nodeId":s.id,"duration":s.requested,
+            "width":output["width"],"height":output["height"],"audioCodec":"aac","decodable":true}));
+    }
+    assert!(!session.step(&mut h,plan,||false).unwrap().0);
+    assert_eq!(h.writes,0);
+    // 不允许在版本令牌相同但内容已经改变的情况下接手时间线。
+    h.editor["tracks"][0]["hidden"]=json!(true);
+    assert!(session.step(&mut h,plan,||false).is_err());
+    assert_eq!(h.writes,0);
+    h.editor["tracks"]=plan.empty();
+    h.n=plan.shots.len();
+    let mut fresh=Session::default();
+    assert!(fresh.step(&mut h,plan,||false).unwrap().0);
+    assert_eq!((h.writes,h.submits),(1,0));
+    let clips=h.editor["tracks"][0]["clips"].as_array().unwrap();
+    let mut cursor=0.0f64;
+    for c in clips {
+        let at=c["timelineStart"].as_f64().unwrap();
+        assert!((at-cursor).abs()<0.0001);
+        cursor+=c["sourceOut"].as_f64().unwrap()-c["sourceIn"].as_f64().unwrap();
+    }
+    assert!((cursor-plan.summary.seconds).abs()<=0.5/24.+1e-8);
+    h.editor
+}
+
+/// 模拟已有本地配乐和拟音的探测数据，不合成或打开任何媒体。
+pub(in crate::files) fn film_with_sound(prepared: &Prepared) -> Value {
+    let mut p = prepared.plan.clone();
+    let mut probes = Probes::new();
+    for s in &p.shots {
+        probes.insert(s.id.clone(), json!({"duration":s.requested,"decodable":true,
+            "width":768,"height":1344,"audioCodec":"aac"}));
+    }
+    p.music = Some(("score".into(), "配乐".into()));
+    p.cues.push(Cue {
+        id: "tick".into(), name: "钟表".into(), at: 1.5, length: 0.5, ambience: false,
+        detail: false, offset: 0.1, after_action: false, tail: None,
+    });
+    probes.insert("score".into(), json!({"duration":7,"audioCodec":"aac"}));
+    probes.insert("tick".into(), json!({"duration":1,"audioCodec":"aac"}));
+    p.assemble(&probes).unwrap()
 }

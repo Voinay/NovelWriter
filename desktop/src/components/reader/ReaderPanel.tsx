@@ -6,12 +6,15 @@
  * - `↑` / `↓`：平滑上下滚动小说正文。
  */
 
+import { ShortReadNote } from "./ShortReadNote";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { AuditRail } from "./AuditRail";
 import { CampaignWorkspacePanel } from "../campaign/CampaignWorkspacePanel";
+import { ShortFilmPanel } from "../shortFilm/ShortFilmPanel";
+import { confirmLeaveUnsaved } from "../../store/unsavedGuard";
 import { ChapterEditorBox } from "./ChapterEditorBox";
 import { ChapterOutlineRail } from "./ChapterOutlineRail";
 import { ChapterSynopsisBanner } from "./ChapterSynopsisBanner";
@@ -90,10 +93,7 @@ export const ReaderPanel: React.FC = () => {
   );
 
   useReaderArrowKeys({
-    disabled:
-      directoryModalOpen ||
-      bibleDrawerOpen ||
-      settingsModalOpen ||
+    disabled: directoryModalOpen || campaignView || bibleDrawerOpen || settingsModalOpen ||
       forkModalOpen ||
       editing ||
       showRewrite ||
@@ -105,15 +105,16 @@ export const ReaderPanel: React.FC = () => {
   });
 
   if (activeDetail && isIpTrack && (chapterIndex.length === 0 || campaignView)) {
+    if (!chapterIndex.length && activeDetail.workspace?.shortFilmEnabled && !hasVersionedBrief)
+      return <ShortFilmPanel key={activeDetail.overview.slug} slug={activeDetail.overview.slug} />;
     return (
       <div className="h-full flex flex-col min-h-0">
         {chapterIndex.length > 0 && (
           <div className="px-4 py-2 border-b border-[var(--studio-border)] flex items-center gap-2 text-xs">
-            <button type="button" onClick={() => setCampaignView(true)} className="ui-btn ui-btn--primary py-1 text-xs">Brief · 三案比稿 · 交付</button>
-            <button type="button" onClick={() => setCampaignView(false)} className="ui-btn py-1 text-xs">正文审读与精修</button>
+            <button type="button" onClick={() => confirmLeaveUnsaved("打开正文") && setCampaignView(false)} className="ui-btn py-1 text-xs">正文审读与精修</button>
           </div>
         )}
-        <div className="flex-1 min-h-0"><CampaignWorkspacePanel /></div>
+        <div className="flex-1 min-h-0"><CampaignWorkspacePanel key={activeDetail.overview.slug} /></div>
       </div>
     );
   }
@@ -277,10 +278,13 @@ export const ReaderPanel: React.FC = () => {
               {isIpTrack && (
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-elevated)] px-3 py-2 text-xs">
                   <span>IP 短篇 / 商业活动项目 · 当前状态：{activeDetail.workspace?.workflowStatus ?? "active"}</span>
-                  <button type="button" onClick={() => setCampaignView(true)} className="ui-btn ui-btn--primary py-1 text-xs">打开 Brief · 三案比稿 · 交付</button>
+                  <button type="button" disabled={editing || editingSynopsis || showRewrite} onClick={() => setCampaignView(true)} className="ui-btn ui-btn--primary py-1 text-xs">{t("打开 Brief · 选稿 · 交付", "Brief · Pitches · Delivery")}</button>
                 </div>
               )}
 
+              {activeChapterNum === 1 && !editing && activeDetail.shortRead && (
+                <ShortReadNote key={activeDetail.overview.slug} record={activeDetail.shortRead} />
+              )}
               {!currentChapter ? (
                 <div className="py-12 text-center text-xs text-[var(--studio-text-muted)]">
                   正在按需加载第 {activeChapterNum} 章正文...

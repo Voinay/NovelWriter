@@ -148,34 +148,7 @@ pub fn export_general_standard_pack(
     let drama_dir = proj_dir.join("drama");
     let normalized_dp = normalize_drama_pack(read_json_opt(&drama_dir.join("drama_pack.json")));
     if options.include_scripts {
-        let script_dir = out_root.join("02_分集音画同步剧本与分镜");
-        fs::create_dir_all(&script_dir).map_err(|e| AppError::io(e.to_string()))?;
-        if let Some(ref dp) = normalized_dp {
-            atomic_write_json(&script_dir.join("分镜与剧本总包.json"), dp)?;
-            files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
-            let mut csv_lines = vec!["集数,片段序号,时长(秒),画幅,对白模式,核心画面摘要,音画同步生成提示词".to_string()];
-            if let Some(eps) = dp.get("episodes").and_then(Value::as_array) {
-                for ep in eps {
-                    let ep_num = ep.get("episode_num").and_then(Value::as_u64).unwrap_or(1);
-                    let ep_title = ep.get("title").and_then(Value::as_str).unwrap_or("分集");
-                    let ep_mode = ep.get("dialogue_mode").and_then(Value::as_str).unwrap_or("audio_video_sync");
-                    let ep_script = ep.get("episode_script").and_then(Value::as_str).unwrap_or("");
-                    atomic_write_text(&script_dir.join(format!("EP{ep_num:03}_{ep_title}.txt")), ep_script)?;
-                    files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
-                    if let Some(blocks) = ep.get("video_15s_blocks").and_then(Value::as_array) {
-                        for (b_idx, blk) in blocks.iter().enumerate() {
-                            let dur = blk.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
-                            let ratio = blk.get("aspect_ratio").and_then(Value::as_str).unwrap_or("9:16");
-                            let sum = blk.get("beat_summary").or_else(|| blk.get("summary")).and_then(Value::as_str).unwrap_or("").replace('"', "''");
-                            let pr = blk.get("prompt").or_else(|| blk.get("video_prompt_15s")).and_then(Value::as_str).unwrap_or("").replace('\n', " ").replace('"', "''");
-                            csv_lines.push(format!("EP{ep_num:03},{},{dur},{ratio},{ep_mode},\"{sum}\",\"{pr}\"", b_idx + 1));
-                        }
-                    }
-                }
-            }
-            atomic_write_text(&script_dir.join("音画同步分镜总表.csv"), &format!("{}\n", csv_lines.join("\n")))?;
-            files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
-        }
+        files_count += write_script_files(&out_root, normalized_dp.as_ref())?;
     }
 
     if options.include_settings_and_audio {
@@ -195,7 +168,7 @@ pub fn export_general_standard_pack(
         let styled = normalize_styled_assets(read_json_opt(&drama_dir.join("styled_assets.json")), &bible, None);
         let mut voice_cast = normalize_voice_cast(read_json_opt(&drama_dir.join("voice_casting.json")), &bible, Some(&styled));
         hydrate_voice_cast_from_disk(&proj_dir, &mut voice_cast);
-        let music_pack = normalize_music_pack(read_json_opt(&drama_dir.join("music_pack.json")));
+        let music_pack = normalize_music_pack(crate::drama::story_score::for_use(&proj_dir));
         let custom_voices = list_custom_voices(workspace_root).unwrap_or_default();
 
         atomic_write_json(&asset_dir.join("故事圣经与规则.json"), &bible)?;
@@ -238,9 +211,29 @@ pub fn export_general_standard_pack(
             }
         }
 
+        let music = super::project_archive::load_generated_music_files(&proj_dir)?;
+        let mut current_music = Vec::new();
+        if !music.is_empty() {
+            let dst = bgm_dir.join("music");
+            fs::create_dir_all(&dst).map_err(|_| AppError::io("无法初始化音乐目录"))?;
+            for (file, _, source) in music {
+                let target = dst.join(&file);
+                let (pending, writer) = super::verified_output::PendingFile::open(&target)?;
+                let digest = source.sha256().to_owned();
+                super::archive_media::Payload::Media(source).write_native(writer)?;
+                let staged = super::archive_media::MediaSource::plan(&proj_dir, pending.staged_path()?, 50 * 1024 * 1024)?;
+                if staged.as_ref().map(|s| s.sha256()) != Some(digest.as_str()) {
+                    return Err(AppError::io("交付音乐写入后校验失败"));
+                }
+                pending.replace(&target)?;
+                current_music.push(serde_json::json!({"file":format!("music/{file}"),"sha256":digest}));
+                files_count += 1;
+            }
+        }
+        // 通用目录为增量导出，保留用户已有文件，清单只列本次交付。
+        atomic_write_json(&bgm_dir.join("本次音乐交付.json"), &Value::Array(current_music))?;
         for (src, dst, allowed) in [
             (drama_dir.join("reference_images"), asset_dir.join("reference_images"), ["png","jpg","jpeg","webp"]),
-            (drama_dir.join("music"), bgm_dir.join("music"), ["wav","mp3","m4a","flac"]),
         ] {
             let Some(items) = entries(&proj_dir, &src)? else { continue };
             let mut created = false;
@@ -268,4 +261,40 @@ pub fn export_general_standard_pack(
         exported_files_count: files_count,
         copied_voice_files_count: voice_count,
     })
+}
+
+
+/// 两种来源只共享交付格式。短片从选稿快照进入此处，无需读取或重建章节。
+pub(super) fn write_script_files(out_root: &Path, normalized_dp: Option<&Value>) -> AppResult<usize> {
+    let mut files_count = 0;
+    let script_dir = out_root.join("02_分集音画同步剧本与分镜");
+    fs::create_dir_all(&script_dir).map_err(|e| AppError::io(e.to_string()))?;
+    if let Some(dp) = normalized_dp {
+        atomic_write_json(&script_dir.join("分镜与剧本总包.json"), dp)?;
+        files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
+        let mut csv_lines = vec!["集数,片段序号,时长(秒),画幅,对白模式,核心画面摘要,音画同步生成提示词".to_string()];
+        if let Some(eps) = dp.get("episodes").and_then(Value::as_array) {
+            for ep in eps {
+                let ep_num = ep.get("episode_num").and_then(Value::as_u64).unwrap_or(1);
+                let ep_title = ep.get("title").and_then(Value::as_str).unwrap_or("分集");
+                let ep_title: String = ep_title.chars().filter(|c| !c.is_control() && !r#"/\:*?"<>|"#.contains(*c)).take(80).collect();
+                let ep_mode = ep.get("dialogue_mode").and_then(Value::as_str).unwrap_or("audio_video_sync");
+                let ep_script = ep.get("episode_script").and_then(Value::as_str).unwrap_or("");
+                atomic_write_text(&script_dir.join(format!("EP{ep_num:03}_{ep_title}.txt")), ep_script)?;
+                files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
+                if let Some(blocks) = ep.get("video_15s_blocks").and_then(Value::as_array) {
+                    for (b_idx, blk) in blocks.iter().enumerate() {
+                        let dur = blk.get("duration_sec").and_then(Value::as_u64).unwrap_or(15);
+                        let ratio = blk.get("aspect_ratio").and_then(Value::as_str).unwrap_or("9:16");
+                        let sum = blk.get("beat_summary").or_else(|| blk.get("summary")).and_then(Value::as_str).unwrap_or("").replace('"', "''");
+                        let pr = blk.get("prompt").or_else(|| blk.get("video_prompt_15s")).and_then(Value::as_str).unwrap_or("").replace('\n', " ").replace('"', "''");
+                        csv_lines.push(format!("EP{ep_num:03},{},{dur},{ratio},{ep_mode},\"{sum}\",\"{pr}\"", b_idx + 1));
+                    }
+                }
+            }
+        }
+        atomic_write_text(&script_dir.join("音画同步分镜总表.csv"), &format!("{}\n", csv_lines.join("\n")))?;
+        files_count += 1; crate::file_job::checkpoint(0, 1).map_err(AppError::io)?;
+    }
+    Ok(files_count)
 }

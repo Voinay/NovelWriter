@@ -7,10 +7,10 @@ import { saveCampaignBrief } from "../../services/campaignService";
 import type { CampaignBrief, IpProfile, IpStoryType, SoundConstraint, StudioStage } from "../../types";
 
 export const IP_STORY_TYPES: Array<{ id: IpStoryType; zh: string; en: string; hint: string }> = [
-  { id: "unit_story", zh: "📖 单元独立故事", en: "Unit Episode", hint: "零穿越/零重生，独立完整可看" },
+  { id: "unit_story", zh: "📖 单元独立故事", en: "Unit Episode", hint: "按创意选择一场戏、叙事或非剧情表达" },
   { id: "holiday_promo", zh: "🎊 节日 / 节点宣传", en: "Holiday Promo", hint: "节日/活动情绪短片，零硬广" },
-  { id: "merch_soul", zh: "🧸 周边赋魂迷你番", en: "Merch Soul Short", hint: "Chiikawa 式微苦治愈，0 推销词" },
-  { id: "brand_creative", zh: "🎬 商业合作 / 品牌反转", en: "Brand Campaign", hint: "可加客户必露卖点、禁令与授权核验" },
+  { id: "merch_soul", zh: "🧸 周边赋魂迷你番", en: "Merch Soul Short", hint: "从物件、角色或使用体验出发" },
+  { id: "brand_creative", zh: "🎬 商业合作 / 品牌创意", en: "Brand Campaign", hint: "可加客户必露卖点、禁令与授权核验" },
   { id: "copy_only", zh: "📝 纯宣发文案（零章）", en: "Copy Only", hint: "只出平台配文，不生假章节" },
 ];
 
@@ -28,10 +28,12 @@ export interface ZeroChapterBriefSeedParams {
   activeIp: IpProfile | null;
   storyType: IpStoryType;
   idea: string;
+  adaptationGoal?: CampaignBrief["adaptationGoal"];
   memberIds: string[];
   roles: Record<string, string>;
   targetChars: number;
   targetSec: number;
+  durationMode?: CampaignBrief["durationBudget"]["durationMode"];
   /** 用户显式确认的故事预算秒数；未填写时默认与成片总目标一致（不硬编码减法）。 */
   storyBudgetSec?: number | null;
   /** 用户显式勾选的声音约束（不静默覆盖为全 false）。 */
@@ -60,8 +62,8 @@ export function buildZeroChapterCampaignBrief(params: ZeroChapterBriefSeedParams
   const selectedMembers = activeIp ? activeIp.members.filter((m) => memberIds.includes(m.id)) : [];
   const effectiveStorySec =
     typeof storyBudgetSec === "number" && Number.isFinite(storyBudgetSec) && storyBudgetSec > 0
-      ? Math.min(targetSec, Math.round(storyBudgetSec))
-      : targetSec;
+      ? storyBudgetSec
+      : 0;
 
   return {
     identity: {
@@ -77,6 +79,7 @@ export function buildZeroChapterCampaignBrief(params: ZeroChapterBriefSeedParams
       ownerReviewer: "",
     },
     summaryPrompt: idea.trim(),
+    adaptationGoal: params.adaptationGoal,
     lockedStoryFacts: [],
     lastingRequirements: [],
     castAndRights: selectedMembers.map((m) => ({
@@ -115,6 +118,7 @@ export function buildZeroChapterCampaignBrief(params: ZeroChapterBriefSeedParams
         }
       : null,
     durationBudget: {
+      durationMode: params.durationMode,
       deliveryTargetSec: targetSec,
       storyBudgetSec: effectiveStorySec,
       targetStoryChars: targetChars,

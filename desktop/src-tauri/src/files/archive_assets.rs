@@ -84,6 +84,7 @@ pub fn build_whitelisted_assets_and_media(
     include_voice_media: bool,
 ) -> AppResult<BuiltDramaAssets> {
     let ts = now_ms();
+    let short_film = super::film_visual::is_short_film_styled(styled_assets);
     let mut media_blobs = Vec::new();
     let mut owner_weapons: HashMap<String, Vec<String>> = HashMap::new();
     let mut valid_weapon_ids = std::collections::HashSet::new();
@@ -93,6 +94,17 @@ pub fn build_whitelisted_assets_and_media(
         for (idx, p) in props.iter().enumerate() {
             let pid = p.get("asset_id").and_then(Value::as_str).unwrap_or("prop-001").to_string();
             let pname = trunc(p.get("name").and_then(Value::as_str).unwrap_or("道具"), 100);
+            if short_film {
+                let (card, owner, is_weapon) = super::film_visual::assets::build_short_film_prop_card(idx, p, &pid, &pname, ts, trunc);
+                if is_weapon {
+                    valid_weapon_ids.insert(pid.clone());
+                    if let Some(ow) = owner {
+                        owner_weapons.entry(ow).or_default().push(pid);
+                    }
+                }
+                props_out.push(card);
+                continue;
+            }
             let desc = trunc(p.get("description").and_then(Value::as_str).unwrap_or(&pname), 400);
             let scale = trunc(p.get("scale_cm_note").and_then(Value::as_str).unwrap_or("标准手持尺寸"), 160);
             let owner = p.get("owner_name").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -134,6 +146,10 @@ pub fn build_whitelisted_assets_and_media(
         for (idx, s) in scenes.iter().enumerate() {
             let sid = s.get("asset_id").and_then(Value::as_str).unwrap_or("scene-001");
             let sname = trunc(s.get("name").and_then(Value::as_str).unwrap_or("场景"), 100);
+            if short_film {
+                scenes_out.push(super::film_visual::assets::build_short_film_scene_card(idx, s, sid, &sname, ts, trunc));
+                continue;
+            }
             let ptype = trunc(s.get("place_type").and_then(Value::as_str).unwrap_or("内景"), 40);
             let tod = trunc(s.get("time_of_day").and_then(Value::as_str).unwrap_or("夜晚"), 40);
             let spatial = trunc(s.get("spatial_notes").and_then(Value::as_str).unwrap_or(""), 500);
@@ -161,9 +177,6 @@ pub fn build_whitelisted_assets_and_media(
             let cid = c.get("asset_id").and_then(Value::as_str).unwrap_or("char-001").to_string();
             let name = c.get("name").and_then(Value::as_str).unwrap_or("角色").trim();
             let cname = trunc(name, 100);
-            let role = trunc(c.get("role").and_then(Value::as_str).unwrap_or("核心角色"), 160);
-            let appearance = trunc(c.get("appearance").and_then(Value::as_str).unwrap_or(""), 400);
-            let wardrobe = trunc(c.get("wardrobe_default").and_then(Value::as_str).unwrap_or("日常常服"), 240);
             let aliases: Vec<String> = c
                 .get("aliases")
                 .and_then(Value::as_array)
@@ -171,29 +184,40 @@ pub fn build_whitelisted_assets_and_media(
                 .unwrap_or_default();
 
             let matched_v = find_matching_voice(&voice_chars, &cid, name, &aliases);
-            let v_notes = build_voice_notes(matched_v, voice_text);
-            let char_vnotes = format_char_visual_notes(&appearance, &wardrobe, c.get("outfit_variants"));
             exported_ids.insert(cid.clone());
             exported_names.insert(name.to_string());
 
-            let mut card = json!({
-                "id": cid, "libraryOrder": idx, "kind": "character", "name": cname,
-                "key": format!("char_{:03}", idx + 1), "aliases": aliases,
-                "summary": trunc(&format!("{role}。{appearance}"), 480),
-                "visualNotes": trunc(&char_vnotes, 1600),
-                "storyRole": role, "importance": if idx < 4 { "main" } else { "supporting" },
-                "confirmed": true, "createdAt": ts, "updatedAt": ts, "source": "ai",
-                "identity": role, "ageBand": "青年",
-                "gender": if v_notes.contains("女") || role.contains("女主") { "女" } else { "男" },
-                "personality": appearance, "wardrobeDefault": wardrobe, "voiceNotes": v_notes,
-                "relationships": [], "referenceImages": [], "voiceClips": [], "refmods": [],
-                "actions": [{
-                    "id": format!("act-{cid}-sig"), "category": "interacting",
-                    "name": format!("{cname}·招牌动作").trim(),
-                    "prompt": trunc(&format!("{cname}（{wardrobe}）展现标志性动作神态"), 200),
-                    "media": [], "createdAt": ts, "updatedAt": ts
-                }]
-            });
+            let mut card = if short_film {
+                super::film_visual::assets::build_short_film_character_card(
+                    idx, c, &cid, &cname, aliases, matched_v, ts, trunc, voice_text,
+                )
+            } else {
+                let role = trunc(c.get("role").and_then(Value::as_str).unwrap_or("核心角色"), 160);
+                let appearance = trunc(c.get("appearance").and_then(Value::as_str).unwrap_or(""), 400);
+                let wardrobe = trunc(c.get("wardrobe_default").and_then(Value::as_str).unwrap_or("日常常服"), 240);
+                let v_notes = build_voice_notes(matched_v, voice_text);
+                let char_vnotes = format_char_visual_notes(&appearance, &wardrobe, c.get("outfit_variants"));
+                let age_band = c.get("age_band").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).unwrap_or("青年");
+                let gender = c.get("gender").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+                    .unwrap_or(if v_notes.contains("女") || role.contains("女主") { "女" } else { "男" });
+                json!({
+                    "id": cid, "libraryOrder": idx, "kind": "character", "name": cname,
+                    "key": format!("char_{:03}", idx + 1), "aliases": aliases,
+                    "summary": trunc(&format!("{role}。{appearance}"), 480),
+                    "visualNotes": trunc(&char_vnotes, 1600),
+                    "storyRole": role, "importance": if idx < 4 { "main" } else { "supporting" },
+                    "confirmed": true, "createdAt": ts, "updatedAt": ts, "source": "ai",
+                    "identity": role, "ageBand": age_band, "gender": gender,
+                    "personality": appearance, "wardrobeDefault": wardrobe, "voiceNotes": v_notes,
+                    "relationships": [], "referenceImages": [], "voiceClips": [], "refmods": [],
+                    "actions": [{
+                        "id": format!("act-{cid}-sig"), "category": "interacting",
+                        "name": format!("{cname}·招牌动作").trim(),
+                        "prompt": trunc(&format!("{cname}（{wardrobe}）展现标志性动作神态"), 200),
+                        "media": [], "createdAt": ts, "updatedAt": ts
+                    }]
+                })
+            };
 
             let mut w_ids: Vec<String> = c
                 .get("weapon_ids")

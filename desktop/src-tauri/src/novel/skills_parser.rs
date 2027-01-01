@@ -326,3 +326,10 @@ pub(crate) fn collect_all_skills(workspace_root: &Path) -> Vec<LoadedSkill> {
     });
     list
 }
+
+/// 短作品自动匹配只读随包发布的正文，磁盘覆盖和外部技能仍须用户主动选择。
+pub(super) fn bundled_skill(id: &str) -> Option<&'static str> {
+    BUILTIN_EMBEDS
+        .iter()
+        .find_map(|(key, text)| (*key == id).then_some(*text))
+}

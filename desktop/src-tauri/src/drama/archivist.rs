@@ -125,7 +125,10 @@ pub async fn sync_single_chapter_archivist(
     if !links.is_empty() { roster["identity_links"] = json!(links); }
     let default_lang_tag = default_voice_tag_for_lang(&profile.content_language);
     let skills_block = archivist_skills(&client.workspace_root, proj_dir);
-    let sys = format!(
+    let sys = if profile.adaptation_goal == Some(crate::novel::adaptation_goal::AdaptationGoal::Ad) {
+        contract::product_prompt(&profile.content_language, &default_lang_tag, &skills_block)
+    } else {
+        format!(
         "你是影视剧组专职「单章场记与连续性资产督导（Chapter Archivist Agent）」。当前作品创作语种代码为 `{}`（角色默认配音语种参考：`{default_lang_tag}`）。{skills_block}\n以上造型规则仅供确需新增时参考。唯一交付物是单章出场账本，绝不能只交人物卡。\n\
 请完整阅读本章正文，对照《已有资产花名册》，输出本章《增量资产变更单与出场账本》：\n\
 【硬性铁律】：\n\
@@ -139,8 +142,8 @@ pub async fn sync_single_chapter_archivist(
 6. 用与本章正文一致的语言提炼 2～3 句话 `synopsis`（本章剧情简要）与 1 句话 `hook_note`（章末悬念钩子）。\n\
 {}",
         profile.content_language, contract::FIELDS
-    );
-
+        )
+    };
     let user = contract::input(&roster, chapter_num, chapter_title, chapter_text);
     let mut delta = client
         .checked_json("fast", &format!("archivist_ch{chapter_num:03}"), &sys, &user, 4800, contract::prepare)

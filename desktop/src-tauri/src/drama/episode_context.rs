@@ -154,6 +154,10 @@ pub struct RoleDirectiveBundle {
     pub legacy_directives: String,
     /// 各角色 Skills 注入审计清单。
     pub manifests: Value,
+    /// Empty on the unchanged novel path.
+    pub review: String,
+    /// Selected adaptations use the same director guidance on either route.
+    pub planner: String,
 }
 
 /// 统一构造分环节隔离的改编指令与 Skills 清单（不污染普通小说写作指令）。
@@ -168,23 +172,41 @@ pub fn build_role_directive_bundle(
     let (w_sk, w_man) = build_role_skills_prompt_block(workspace_root, proj_dir, SkillRole::Writer, &[]);
     let (d_sk, d_man) = build_role_skills_prompt_block(workspace_root, proj_dir, SkillRole::Director, &[]);
     let (t_sk, t_man) = build_role_skills_prompt_block(workspace_root, proj_dir, SkillRole::Translator, hints);
-    let legacy_directives = format!(
-        "{}{}",
-        build_profile_prompt_directives(profile),
-        build_active_skills_prompt_block(workspace_root, proj_dir, &["storyboard"], hints)
-    );
+    let treatment = cfg.adaptation_goal.or(profile.adaptation_goal)
+        .and_then(|goal| goal.treatment().map(|plan| (goal, plan)));
+    let base = match &treatment {
+        Some((goal, _)) if goal.source_led() => crate::novel::languages::build_content_language_directives(&profile.content_language),
+        _ => sp_profile,
+    };
+    let legacy_writer = if treatment.is_some() {
+        format!("{base}{w_sk}")
+    } else {
+        let original = build_profile_prompt_directives(profile);
+        let storyboard = build_active_skills_prompt_block(workspace_root, proj_dir, &["storyboard"], hints);
+        format!("{original}{storyboard}")
+    };
     let manifests = json!({
         "writer": w_man,
         "director": d_man,
         "translator": t_man,
     });
-    RoleDirectiveBundle {
-        writer_directives: format!("{sp_profile}{w_sk}"),
+    let mut bundle = RoleDirectiveBundle {
+        planner: String::new(), review: String::new(),
+        writer_directives: format!("{base}{w_sk}"),
         director_skills: d_sk,
         translator_skills: t_sk,
-        legacy_directives,
+        legacy_directives: legacy_writer,
         manifests,
+    };
+    if let Some((_, plan)) = treatment {
+        bundle.writer_directives.push_str(&plan.writer);
+        bundle.legacy_directives.push_str(&plan.writer);
+        bundle.director_skills.push_str(&plan.director);
+        bundle.planner = bundle.director_skills.clone();
+        bundle.translator_skills.push_str(&plan.translator);
+        bundle.review = plan.critic;
     }
+    bundle
 }
 
 /// 为音色选角环节构造专属 VoiceCasting Skills 块与清单（零开销：未启用时返回空串）。

@@ -69,7 +69,7 @@ export function DirectorRecovery({ slug, dirty, select }: Props) {
       {items.map((row) => (
         <div key={row.token} className="space-y-2 py-1">
           <strong>第 {row.ep} 集 · 剧本已保留 {row.beats} 拍</strong>
-          <span className="ml-2">{row.config.aspectRatio} · {row.config.targetEpisodeSec ? `${row.config.targetEpisodeSec} 秒` : "自由时长"} · 每段上限 {row.config.blockDurationSec} 秒</span>
+          <span className="ml-2">{row.config.aspectRatio} · {row.config.targetEpisodeSec ? `${row.config.durationExact ? "正好 " : row.config.durationCeiling ? "不超过 " : "参考 "}${row.config.targetEpisodeSec} 秒` : "自由时长"} · 每段上限 {row.config.blockDurationSec} 秒</span>
           {row.preview && <p className="whitespace-pre-line leading-relaxed">{row.preview}</p>}
           <div className="flex flex-wrap items-center gap-2">
             {row.preview && <button className="ui-btn ui-btn--primary" type="button" disabled={busy || dirty} onClick={() => void resume(row, true)}>采用调整，从提示词继续</button>}

@@ -131,7 +131,7 @@ pub fn resolve_provider_creds_by_id(workspace_root: &Path, provider_id: &str) ->
     Some((proto, base, p.api_key.trim().to_string()))
 }
 
-fn build_endpoint(model: &ModelProfile, provider: &ApiProviderInput, role: &str, thinking_override: &str, default_temp: f64, default_timeout: u64) -> Option<EndpointSpec> {
+fn build_endpoint(model: &ModelProfile, provider: &ApiProviderInput, role: &str, thinking_override: &str, backup: bool, default_temp: f64, default_timeout: u64) -> Option<EndpointSpec> {
     let (mid, key) = (model.model_id.trim(), provider.api_key.trim());
     if mid.is_empty() || key.is_empty() { return None; }
     let proto = normalize_protocol(&provider.protocol);
@@ -140,6 +140,7 @@ fn build_endpoint(model: &ModelProfile, provider: &ApiProviderInput, role: &str,
     let label = if model.alias.trim().is_empty() { mid.to_string() } else { format!("{} ({mid})", model.alias.trim()) };
     let raw_think = match thinking_override.trim().to_ascii_lowercase().as_str() {
         "off" | "on" | "auto" => thinking_override.trim(),
+        v if super::thinking::explicit(v) && (!backup || super::thinking::validate(&proto, mid, v).is_ok()) => thinking_override.trim(),
         _ => model.thinking.as_str(),
     };
     Some(EndpointSpec {
@@ -181,9 +182,10 @@ pub fn resolve_registry_chain_for_role(workspace_root: &Path, role: &str, defaul
     let mut out = Vec::new();
     let primary_ref = binding.map(|b| b.primary_model_id.as_str()).unwrap_or("");
     let think_ov = binding.map(|b| b.thinking_override.as_str()).unwrap_or("inherit");
-    for id_opt in [resolve_id(primary_ref, true), resolve_id(binding.map(|b| b.fallback_model_id.as_str()).unwrap_or(""), false)] {
+    let fallback = binding.map(|b| b.fallback_model_id.as_str()).unwrap_or("");
+    for (backup, id_opt) in [(false, resolve_id(primary_ref, true)), (true, resolve_id(fallback, false))] {
         if let Some(mid) = id_opt {
-            if let Some(ep) = mod_map.get(mid.as_str()).and_then(|m| prov_map.get(m.provider_id.as_str()).and_then(|p| build_endpoint(m, p, &role_l, think_ov, default_temp, default_timeout))) {
+            if let Some(ep) = mod_map.get(mid.as_str()).and_then(|m| prov_map.get(m.provider_id.as_str()).and_then(|p| build_endpoint(m, p, &role_l, think_ov, backup, default_temp, default_timeout))) {
                 if !out.iter().any(|x: &EndpointSpec| x.model == ep.model && x.base_url == ep.base_url) { out.push(ep); }
             }
         }
@@ -243,11 +245,12 @@ pub fn save_model_registry(workspace_root: &Path, incoming: ModelRegistryInput) 
     for &r in MODEL_ROLE_IDS {
         let b = incoming.bindings.get(r).cloned().unwrap_or_default();
         let tov = match b.thinking_override.trim().to_ascii_lowercase().as_str() {
-            "off" | "auto" | "on" => b.thinking_override.trim().to_ascii_lowercase(),
+            v if matches!(v,"off"|"auto"|"on") || super::thinking::explicit(v) => v.to_string(),
             _ => "inherit".to_string(),
         };
         clean_bindings.insert(r.to_string(), RoleBinding { primary_model_id: b.primary_model_id.trim().to_string(), fallback_model_id: b.fallback_model_id.trim().to_string(), thinking_override: tov });
     }
+    super::thinking::check_registry(&clean_providers, &clean_models, &mut clean_bindings)?;
     let mut root_obj = read_root_settings(workspace_root);
     root_obj.insert("modelRegistry".into(), json!(StoredRegistry { providers: clean_providers, models: clean_models, bindings: clean_bindings }));
     write_root_settings(workspace_root, &root_obj)?;

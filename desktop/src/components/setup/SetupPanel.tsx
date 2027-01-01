@@ -1,6 +1,7 @@
-/**
- * SetupPanel.tsx —— 工作区 ①「立项与总纲台」（支持中/英双语界面与多国语言出海建书）。
- */
+/** 立项与总纲台。成片要求随项目保存，原稿篇幅由文字创作设置独立决定。 */
+import { createFilmDraft } from "../shortFilm/filmLaunch";
+import { FilmDraftHome } from "../shortFilm/FilmDraftHome";
+import { DurationField } from "../script/DurationField";
 import React, { useEffect, useState } from "react";
 import { ChoiceCardList } from "../greenlight/ChoiceCardList";
 import { ExistingProjectArchiveView } from "./ExistingProjectArchiveView";
@@ -15,30 +16,17 @@ import { LaunchActionsBar } from "./LaunchActionsBar";
 import { PremiseCardDeck } from "./PremiseCardDeck";
 import { PremiseStudioBar } from "./PremiseStudioBar";
 import { SetupSkillsPicker } from "./SetupSkillsPicker";
+import { InspirationButton } from "../inspiration/InspirationButton";
 import { useI18n } from "../../i18n";
 import { ipVaultService } from "../../services/ipVaultService";
 import { skillsService } from "../../services/skillsService";
 import {
-  confirmPremiseAndWrite,
-  diagnosePremiseCards,
-  importExternalNovel,
-  runExpressCreate,
-  runIdeaDiagnosis,
-  submitGreenlightAnswer,
+  confirmPremiseAndWrite, diagnosePremiseCards, importExternalNovel, runExpressCreate, runIdeaDiagnosis, submitGreenlightAnswer,
 } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
 import type { CreationProfile } from "../../types";
-const DEFAULT_PROFILE: CreationProfile = {
-  genreId: "auto",
-  genreLabel: "✨ 智能匹配（推荐）",
-  orientation: "human_novel",
-  perspective: "third",
-  targetChapterWords: 3000,
-  pacingDensity: "balanced",
-  humorWeight: "witty",
-  sceneConvergence: true,
-  contentLanguage: "zh-CN",
-};
+import { DEFAULT_PROFILE } from "./profile";
+import { GoalPicker } from "../inspiration/GoalPicker";
 export const SetupPanel: React.FC = () => {
   const activeDetail = useStudioStore((s) => s.activeDetail);
   const genrePresets = useStudioStore((s) => s.genrePresets);
@@ -66,6 +54,8 @@ export const SetupPanel: React.FC = () => {
     }
   }, [actorIds, activeDetail?.overview.slug]);
   const [importTitle, setImportTitle] = useState("");
+  const [importGoal, changeImportGoal] = useState<CreationProfile["adaptationGoal"]>();
+  const [manuscript, setManuscript] = useState("");
   const [rawIdea, setRawIdea] = useState("");
   const [flavorIds, setFlavorIds] = useState<string[]>([]);
   const [refTitle, setRefTitle] = useState("");
@@ -77,13 +67,16 @@ export const SetupPanel: React.FC = () => {
   const savedQuestion = activeDetail?.greenlightSession?.raw_input;
   useEffect(() => {
     if (activeDetail?.chapterIndex.length) return;
+    setProfile(p => ({ ...p, adaptationGoal: activeDetail?.creationProfile?.adaptationGoal, episodeLength: activeDetail?.creationProfile?.episodeLength }));
     if (!savedPremise) { if (savedQuestion) setRawIdea(savedQuestion); return; }
     const restoredIdea = savedPremise.original_raw_idea ?? savedPremise.raw_input ?? "";
     if (restoredIdea) setRawIdea(restoredIdea);
     if (savedPremise.flavor_ids?.length) setFlavorIds(savedPremise.flavor_ids);
     if (savedPremise.reference_check?.ref_title) setRefTitle(savedPremise.reference_check.ref_title);
   }, [activeSlug]); // eslint-disable-line react-hooks/exhaustive-deps -- 只在打开草案时还原，改演员不得覆盖正在编辑的点子。
-  if (activeDetail && activeDetail.chapterIndex.length > 0) {
+  if (activeDetail?.workspace?.shortFilmEnabled && !activeDetail.chapterIndex.length && !activeDetail.workspace.currentBriefRev)
+    return <FilmDraftHome title={activeDetail.overview.seriesTitle} />;
+  if (activeDetail && (activeDetail.storyBible?.music_first || activeDetail.chapterIndex.length > 0)) {
     return (
       <ExistingProjectArchiveView
         detail={activeDetail}
@@ -137,10 +130,7 @@ export const SetupPanel: React.FC = () => {
         await syncSelectedSkillsBeforeLaunch(cleanSlug);
         return diagnosePremiseCards({
           slug: cleanSlug, launchCast,
-          rawIdea,
-          profile,
-          flavorIds,
-          refTitle,
+          rawIdea, profile, flavorIds, refTitle,
           refreshCards,
           refreshFeedback, batchNote,
         });
@@ -186,8 +176,8 @@ export const SetupPanel: React.FC = () => {
       const { data } = await importExternalNovel({
         slug: cleanSlug,
         seriesTitle: importTitle.trim() || targetSlug.trim(),
-        rawManuscript: rawIdea,
-        profile,
+        rawManuscript: manuscript,
+        profile: { ...profile, adaptationGoal: importGoal },
       });
       await refreshProjects();
       await selectProject(data.slug, true);
@@ -200,17 +190,25 @@ export const SetupPanel: React.FC = () => {
     <div className="ui-scroll h-full p-6">
       <div className="max-w-4xl mx-auto space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="flex items-center gap-3">
             <h1 className="serif-heading text-2xl font-bold m-0">
               {activeSlug ? t("继续立项", "Continue draft") : t("新建作品", "New project")}
             </h1>
+            {createMode !== "ip_story" && <InspirationButton key={createMode} target={createMode} disabled={!!busyLabel || editingCast}
+              goal={createMode === "import" ? importGoal : profile.adaptationGoal}
+              otherInput={createMode === "import" ? rawIdea : manuscript}
+              profile={!activeDetail && !launchCast?.actors.length ? profile : undefined}
+              value={createMode === "import" ? manuscript : rawIdea} onUse={(text, goal) => {
+                if (createMode === "import") { setManuscript(text); changeImportGoal(goal); }
+                else { setRawIdea(text); setProfile(p => ({...p, adaptationGoal: goal})); }
+              }} />}
           </div>
           <div className="ui-tabs" role="tablist">
             <button type="button" role="tab" disabled={editingCast} aria-selected={createMode === "spark"} onClick={() => setCreateMode("spark")} className="ui-tab">
               <span>{t("灵感开新书", "✨ Start from Idea")}</span>
             </button>
             <button type="button" role="tab" disabled={editingCast} aria-selected={createMode === "ip_story"} onClick={() => setCreateMode("ip_story")} className="ui-tab">
-              <span>{t("单 IP 短篇与推广", "Single-IP Story / Merch")}</span>
+              <span>{t("短篇与推广 · 可选 IP", "Short works · Optional IP")}</span>
             </button>
             <button type="button" role="tab" disabled={editingCast} aria-selected={createMode === "import"} onClick={() => setCreateMode("import")} className="ui-tab">
               <span>{t("导入原稿", "📄 Import Manuscript")}</span>
@@ -239,6 +237,9 @@ export const SetupPanel: React.FC = () => {
               </div>
               <LaunchInvitation editing={editingCast} edit={editCast} />
           </>}
+          {createMode !== "ip_story" && <GoalPicker disabled={!!busyLabel} value={createMode === "import" ? importGoal : profile.adaptationGoal}
+            change={g => createMode === "import" ? changeImportGoal(g) : setProfile(p => ({...p, adaptationGoal: g}))} />}
+          {createMode !== "ip_story" && <DurationField disabled={!!busyLabel} value={profile.episodeLength} change={episodeLength => setProfile(p => ({ ...p, episodeLength }))} />}
           <details className="group space-y-3" open={createMode === "import"}>
             <summary className="text-xs font-semibold cursor-pointer">
               {t("创作设置", "Settings")} · {profile.genreLabel} · {profile.contentLanguage} · {targetSlug}
@@ -272,7 +273,7 @@ export const SetupPanel: React.FC = () => {
           <GenreOrientationPicker genres={genrePresets} profile={profile} onChange={setProfile} />
           <SetupSkillsPicker
             activeSlug={activeSlug || undefined} selectedIds={selectedSkillIds} onChange={setSelectedSkillIds}
-            disabled={Boolean(busyLabel)} rawIdea={rawIdea} profile={profile} flavorIds={flavorIds} onApplyProfile={setProfile}
+            disabled={Boolean(busyLabel)} rawIdea={createMode === "import" ? manuscript : rawIdea} profile={profile} flavorIds={flavorIds} onApplyProfile={setProfile}
           />
             {createMode === "spark" &&
               <PremiseStudioBar
@@ -288,31 +289,29 @@ export const SetupPanel: React.FC = () => {
             <IpStoryLaunchTab
               slug={targetSlug.trim()} contentLanguage={profile.contentLanguage ?? "zh-CN"}
               selectedSkillIds={selectedSkillIds} busy={Boolean(busyLabel)}
+              onShortFilm={activeDetail ? undefined : input => void createFilmDraft(input, t("正在保存短片想法…", "Saving your idea…"))}
               onCreateDraftBrief={(b) => void createZeroChapterCampaignDraft(targetSlug.trim(), b, refreshProjects, selectProject, setActiveStage, pushToast)}
-              onLaunch={(inp) => void runStudioTask(t("正在生成 IP 微故事并锁定资产...", "Creating IP story..."), () => ipVaultService.launchIpStory(inp), () => { void refreshProjects(); setActiveStage("novel"); })}
+              onLaunch={(inp) => void runStudioTask(t("正在创作短篇...", "Writing a short work..."), () => ipVaultService.launchIpStory(inp), () => { void refreshProjects(); setActiveStage("novel"); })}
             />
           ) : createMode === "spark" ? (
-            <>
-              <LaunchActionsBar
-                disabled={Boolean(busyLabel) || editingCast}
-                expressCount={expressCount}
-                onExpressCountChange={setExpressCount}
-                onGeneratePlans={() => void handlePremiseStudio(false)}
-                onDiagnoseQA={() => void handleDiagnose()}
-                onExpressWrite={() => void handleExpress()}
-              />
-            </>
+            <LaunchActionsBar
+              disabled={Boolean(busyLabel) || editingCast}
+              expressCount={expressCount}
+              onExpressCountChange={setExpressCount}
+              onGeneratePlans={() => void handlePremiseStudio(false)}
+              onDiagnoseQA={() => void handleDiagnose()}
+              onExpressWrite={() => void handleExpress()}
+            />
           ) : (
             <ImportManuscriptTab
-              rawIdea={rawIdea}
+              rawIdea={manuscript}
               importTitle={importTitle}
-              onRawIdeaChange={setRawIdea}
-              onImportTitleSuggest={setImportTitle}
+              onRawIdeaChange={setManuscript}
+              onImportTitleSuggest={setImportTitle} storyIdea={rawIdea}
               onConfirmImport={() => void handleConfirmImport()}
             />
           )}
         </div>
-
         {createMode === "spark" && !editingCast && premiseSession && sameInvite(launchCast, premiseSession.launchCast) && (
           <PremiseCardDeck
             key={JSON.stringify([targetSlug, premiseSession.batch_no, premiseSession.cards_pack?.cards?.map(c => c.working_title)])}
@@ -322,7 +321,6 @@ export const SetupPanel: React.FC = () => {
             onConfirmAndWrite={(tier, note, count, brief) => void handleConfirmPremise(tier, note, count, brief)}
           />
         )}
-
         {createMode === "spark" && !editingCast && session?.audit && session?.pending_question && sameInvite(launchCast, session.launchCast) && (
           <ChoiceCardList
             question={session.pending_question}

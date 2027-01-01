@@ -5,6 +5,7 @@
 //! 2. 编译与终审共用同一套授权资产表核验：非定义段禁出现 `@drama{...}`，全部 `@drama{...}` 与 `<Subject N>` 须归属已确认资产集合且不违禁入/入场场景；
 //! 3. 裸复写对白检测覆盖全段（`summary`/`retention_analysis`/`detailed_description`/`overall_soundscape`），支持短中文、英文词边界与真实书写载体豁免。
 
+pub(in crate::drama) mod visibility;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -262,7 +263,9 @@ pub(in crate::drama) fn assemble_v2_batch(
         match resolve_v2_verified_refs(locked_blk, row, asset_tokens, voice_tokens) {
             Ok(verified_refs) => {
                 let mut clean_row = (*row).clone();
+                clean_row.as_object_mut().unwrap().remove("nonvisual_props");
                 clean_row["referenced_assets"] = json!(verified_refs);
+                visibility::select(locked_blk, &mut clean_row, verified_refs);
                 match super::h3_assembler::assemble_h3_block(locked_blk, &clean_row) {
                     Ok(prompt) => assembled_rows.push((i, clean_row, prompt)),
                     Err(e) => errs.push(format!("S{bidx:02} v2 拼装失败: {e}")),

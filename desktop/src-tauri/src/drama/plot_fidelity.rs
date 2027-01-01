@@ -214,7 +214,8 @@ pub fn verify_plot_fidelity(ep: &Value, styled_assets: &Value) -> Value {
         let offscreen_ids: HashSet<&str> = blk.get("offscreen_entity_ids").and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
         for ent in &entities {
-            let Some(matched_term) = ent.terms.iter().find(|t| req_text.contains(t.as_str())) else { continue; };
+            let Some(matched_term) = ent.terms.iter().find(|t| req_text.contains(t.as_str())
+                && !(ent.asset_id.starts_with("prop-") && super::screenplay::v2_guard::visibility::only_trace(&req_text,t))) else { continue; };
             let lo = i.saturating_sub(1);
             let hi = (i + 1).min(blocks.len().saturating_sub(1));
             if (lo..=hi).any(|j| block_mentions_entity(&blocks[j], ent)) { continue; }

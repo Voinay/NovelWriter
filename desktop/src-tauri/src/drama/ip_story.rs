@@ -1,9 +1,8 @@
-//! IP 独立微故事 / 周边赋魂 / 创意广告项目生成器 —— 复用 NovelWriter 全套底座（1 个小说/IP宇宙可开 N 个剧本）。
-//!
-//! 两段式纯文学架构：
-//! 1. 先选定常驻 IP 的子集资产（人物 + 招牌场景 + 标志武器道具 + 主角商品），自动锁定参考图与参考声纹；
-//! 2. 第 1 步（`fast` 槽位 `call_json`）定出硬因果铺垫与人物火花骨架；
-//! 3. 第 2 步（`prose` 槽位 `call_text`）脱离 JSON 撰写纯粹、耐读的小说正文。
+//! 短作品立项，选用 IP 时沿用授权素材。旧请求保留原二步写稿和编导目标。
+//! 新稿只在选稿成功后写入章节，后续编导沿用短稿写法或用户显式选择。
+
+mod product;
+mod legacy;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -26,6 +25,15 @@ use crate::security::path_policy::checked_projects_root;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchIpStoryInput {
+    /// 独立创作选择。旧请求省略字段以保留恢复指纹与用量。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creative_mode: Option<crate::novel::story_room::CreativeMode>,
+    /// 短篇与活动草稿共用声音约定。无对白、无拟音和无配乐含义不同。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<super::campaign::SoundConstraint>,
+    /// User-selected adaptation. Absent for legacy projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptation_goal: Option<crate::novel::adaptation_goal::AdaptationGoal>,
     pub slug: String,
     pub ip_id: String,
     /// `"unit_story"`（单元故事）| `"merch_soul"`（周边赋魂）| `"brand_creative"`（创意广告）
@@ -43,7 +51,9 @@ pub struct LaunchIpStoryInput {
     pub selected_product_ids: Vec<String>,
     #[serde(default = "default_story_chars")]
     pub target_story_chars: u32,
-    #[serde(default = "default_duration_sec")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_mode: Option<crate::novel::cut_length::DurationMode>,
+    #[serde(default)]
     pub target_duration_sec: u32,
     #[serde(default)]
     pub enabled_skill_ids: Vec<String>,
@@ -57,7 +67,7 @@ pub struct LaunchIpStoryInput {
 }
 
 fn default_story_chars() -> u32 { 800 }
-fn default_duration_sec() -> u32 { 60 }
+
 
 fn story_type_label(st: &str) -> (&'static str, &'static str) {
     match st {
@@ -66,8 +76,8 @@ fn story_type_label(st: &str) -> (&'static str, &'static str) {
             "将所选周边/伴生体写成 60% 以上戏份的情感主角或高光信物，绝不出现价格、链接或说明书式推销。",
         ),
         "brand_creative" => (
-            "创意广告 / 选品反转小剧场（非硬广植入）",
-            "写一个本身就极好看、有强反转或高概念奇观的独立故事，让所选商品自然充当破局关键物品，严禁广告法极限词。",
+            "创意广告 / 产品故事",
+            crate::novel::adaptation_goal::PRODUCT_STORY,
         ),
         "holiday_promo" => (
             "节日与活动宣传短故事（零硬广，重情感与辨识度）",
@@ -80,7 +90,7 @@ fn story_type_label(st: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// 基于全局 IP 启动一部独立微故事 / 商业种草项目（先落安全草稿，再生成正文并自动锁定资产与声纹）。
+/// 启动短作品，先落安全草稿，再生成正文并登记已选素材。
 pub async fn launch_ip_story_project(
     app: Option<&AppHandle>,
     workspace_root: &Path,
@@ -93,13 +103,18 @@ pub async fn launch_ip_story_project(
     let missing_media = draft.missing_media.clone();
     let story_type = draft.story_type;
 
-    let skills = if input.enabled_skill_ids.is_empty() {
-        vec!["drama-compliance-anti-hardsell".into(), "cn-viral-banter-currency".into()]
+    let skills = if input.enabled_skill_ids.is_empty() && input.creative_mode.is_none() {
+        let mut defaults = vec!["drama-compliance-anti-hardsell".into()];
+        // 广告可以无词。主动选择口语技能仍按用户设置注入。
+        if story_type != "brand_creative" {
+            defaults.push("cn-viral-banter-currency".into());
+        }
+        defaults
     } else {
         input.enabled_skill_ids.clone()
     };
-    let _ = set_project_enabled_skills(workspace_root, &input.slug, &skills);
-    let skills_block = build_active_skills_prompt_block(workspace_root, &proj_dir, &["premise", "writing"], &["commercial"]);
+    set_project_enabled_skills(workspace_root, &input.slug, &skills)?;
+
 
     let members: Vec<&IpMember> = if input.selected_member_ids.is_empty() {
         ip.members.iter().collect()
@@ -127,9 +142,16 @@ pub async fn launch_ip_story_project(
     atomic_write_json(&proj_dir.join("drama").join("voice_casting.json"), &voices)?;
     super::casting::save_initial(&projects_root, &proj_dir.join("drama"), &members, &styled, &input.role_names)?;
 
-    let (mode_label, mode_rule) = story_type_label(story_type);
+    let mode_label = story_type_label(story_type).0;
+    let mode_label = if input.creative_mode.is_none() {mode_label} else {
+        match story_type {
+            "brand_creative"=>"创意广告", "holiday_promo"=>"活动宣传", "merch_soul"=>"周边故事", _=>"独立短篇"
+        }
+    };
     let target_chars = input.target_story_chars.clamp(450, 2000);
-    let duration_sec = input.target_duration_sec.clamp(10, 300);
+    let duration_sec = input.target_duration_sec;
+    let length = crate::novel::cut_length::CutLength { seconds:duration_sec, mode:input.duration_mode.unwrap_or_default() };
+    let pacing = length.brief();
     let lang = if input.content_language.trim().is_empty() { "zh-CN" } else { input.content_language.trim() };
     let member_brief = members.iter().map(|m| format!("- {}（{}）：外貌「{}」；性格「{}」；口癖「{}」；特点「{}」；可选表演「{}」", m.name, m.role, m.appearance, m.personality, m.catchphrase, m.ability_or_trait, m.performance)).collect::<Vec<_>>().join("\n");
     let scene_brief = if scenes.is_empty() {
@@ -148,86 +170,95 @@ pub async fn launch_ip_story_project(
         products.iter().map(|p| format!("- {}：外观「{}」；情感切入「{}」", p.name, p.description, p.emotional_hook)).collect::<Vec<_>>().join("\n")
     };
 
-    emit_progress(app, &input.slug, "ip_story", &format!("正在构思 IP《{}》本集因果与人物火花...", ip.name), 25);
+    emit_progress(app, &input.slug, "ip_story", "正在为这篇作品构思写法…", 25);
+    use crate::novel::adaptation_goal::AdaptationGoal;
+    let goal = if input.creative_mode.is_some() {
+        Some(AdaptationGoal::for_short(input.adaptation_goal, story_type))
+    } else {
+        AdaptationGoal::for_project(input.adaptation_goal, story_type)
+    };
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs"))).with_progress(app, &input.slug, "ip_story", 45);
     let hybrid_story_note = if style_mode == "hybrid" {
         format!("\n【感官异变节点（仅用文学感官描写，绝不写“切二次元/镜头”等词）】：日常保持冷暖真实的现实质感；当触发【{}】时，用色彩饱和度骤升、光晕粒子浮现、世界边界仿佛被重新勾勒等感官体验写出进入高燃异质状态的瞬间，解除后再通过眨眼或雨滴落回现实细节。", switch_trigger)
     } else { String::new() };
-    let ip_context = format!(
-        "【常驻 IP】：{}（{}）\n【目标创作语种】：{lang} | 【目标成片时长】：约 {duration_sec} 秒\n【世界观与活动舞台】：{}{}\n【性格反差】：{}\n【人设红线】：{}\n【本集参演人物（背景参考，严禁排着队念口癖打卡）】：\n{}\n【本集带入的熟悉招牌场景】：\n{}\n【本集带入的标志道具/武器】：\n{}\n【本集自然融入的商品/周边（只写用法与情绪，严禁背诵材质/印字规格）】：\n{}\n【本集灵感/活动主题】：{}",
-        ip.name, ip.english_name, ip.world_hook, hybrid_story_note, ip.personality_contrast, ip.red_lines, member_brief, scene_brief, prop_brief, prod_brief, input.episode_idea.trim()
-    );
-    let plan_sys = format!(
-        "你是一流短篇故事策划（目标语种：{lang}；目标成片节奏：约 {duration_sec} 秒）。请围绕常驻 IP 与本集灵感，先定出克制、可信、好读的故事骨架（创作类型：{mode_label}；要求：{mode_rule}）。\n\
-严格输出单个 JSON Object：{{\"series_title\": str, \"chapter_title\": str, \"logline\": str, \"causal_anchor\": str, \"character_spark\": str, \"social_hook_quote\": str}}。\n\
-- `causal_anchor`：本集奇观或反转的硬现实/物理铺垫逻辑（拒绝机械降神）；\n\
-- `character_spark`：主角间本集具体的一处性格摩擦、冷吐槽或默契细节（让人物真正立住）。"
-    );
-    let plan = match client.call_json("fast", "ip_story_plan", &plan_sys, &ip_context, Some(1200)).await {
-        Ok(v) => {
-            if !draft.completed_phases.iter().any(|p| p == "plan") {
-                draft.completed_phases.push("plan".into());
-            }
-            let _ = write_ip_run_state(&proj_dir, &draft.original_request_id, &draft.attempt_request_id, &draft.input_hash, "plan_completed", &draft.completed_phases, None, false);
-            v
-        }
-        Err(e) => {
-            let amb = e.message.contains("可能已计费") || e.message.contains("超时") || e.message.contains("流中断");
-            let _ = write_ip_run_state(&proj_dir, &draft.original_request_id, &draft.attempt_request_id, &draft.input_hash, "failed_plan", &draft.completed_phases, Some(&e.message), amb);
-            return Err(e);
-        }
+    let intent = match input.sound.as_ref().filter(|_|input.creative_mode.is_some()) {
+        Some(sound) => {
+            let rules = [(sound.no_dialogue,"无对白"), (sound.no_character_voice,"无角色发声"),
+                (sound.no_narration,"无旁白"), (sound.no_sfx,"无音效")]
+                .into_iter().filter_map(|(yes,rule)|yes.then_some(rule)).collect::<Vec<_>>();
+            if rules.is_empty() {input.episode_idea.trim().to_owned()}
+            else {format!("{}\n声音要求：{}",input.episode_idea.trim(),rules.join("、"))}
+        },
+        None => input.episode_idea.trim().to_owned()
     };
-    let series_title = plan.get("series_title").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(&ip.name).trim().to_string();
+    let ip_context = if input.creative_mode.is_some() {
+        let mut facts = json!({"创作委托":intent});
+        if !ip.id.is_empty() {
+            facts["背景资料"]=json!({"作品":ip.name,"世界":ip.world_hook,"风格约定":hybrid_story_note,
+                "人设红线":ip.red_lines,"关系":ip.personality_contrast});
+        }
+        if !members.is_empty(){facts["本次角色"]=json!(member_brief);}
+        if !scenes.is_empty(){facts["场景"]=json!(scene_brief);}
+        if !sig_props.is_empty(){facts["道具"]=json!(prop_brief);}
+        if !products.is_empty(){facts["物件或产品"]=json!(prod_brief);}
+        facts.to_string()
+    } else {format!(
+        "【常驻 IP】：{}（{}）\n【目标创作语种】：{lang} | 【目标成片时长】：{pacing}\n【世界观与活动舞台】：{}{}\n【性格反差】：{}\n【人设红线】：{}\n【本集参演人物（背景参考，严禁排着队念口癖打卡）】：\n{}\n【本集带入的熟悉招牌场景】：\n{}\n【本集带入的标志道具/武器】：\n{}\n【本集自然融入的商品/周边（只写用法与情绪，严禁背诵材质/印字规格）】：\n{}\n【本集灵感/活动主题】：{}",
+        ip.name, ip.english_name, ip.world_hook, hybrid_story_note, ip.personality_contrast, ip.red_lines, member_brief, scene_brief, prop_brief, prod_brief, input.episode_idea.trim()
+    )};
+    let (plan,raw_story) = if let Some(mode)=input.creative_mode {
+        let task=crate::novel::story_room::Commission {
+            mode,kind:story_type,goal,
+            no_dialogue:input.sound.as_ref().is_some_and(|s|s.no_dialogue || s.no_character_voice),
+            lang,pacing:if duration_sec==0 {""} else {&pacing},target:(duration_sec==0 && input.target_story_chars>0).then_some(input.target_story_chars),context:&ip_context,skills:&skills,
+        };
+        let name=format!("creative-{}.json",draft.attempt_request_id);
+        match task.write(&client,&proj_dir.join("state").join(&name)).await{
+            Ok(done)=>{
+                for phase in ["plan","prose"]{
+                    if !draft.completed_phases.iter().any(|p|p==phase){draft.completed_phases.push(phase.into());}
+                }
+                done
+            }
+            Err(mut error)=>{
+                let amb=["可能已计费","超时","流中断"].iter().any(|s|error.message.contains(s));
+                if proj_dir.join("state").join(&name).is_file(){
+                    error.message.push_str(&format!(" 试读记录见 state/{name}"));
+                }
+                write_ip_run_state(&proj_dir,&draft.original_request_id,&draft.attempt_request_id,&draft.input_hash,
+                    "failed_creative",&draft.completed_phases,Some(&error.message),amb)?;
+                return Err(error)
+            }
+        }
+    } else {
+        legacy::compose(app, workspace_root, &input, &client, &mut draft, lang, &pacing, target_chars, &ip_context).await?
+    };
+    let series_title = plan.get("series_title").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+        .unwrap_or(if input.creative_mode.is_some() {&input.slug} else {&ip.name}).trim().to_string();
     let ch_title = plan.get("chapter_title").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or("第1集").trim().to_string();
     let logline = plan.get("logline").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let causal_anchor = plan.get("causal_anchor").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let character_spark = plan.get("character_spark").and_then(Value::as_str).unwrap_or("").trim().to_string();
-
-    emit_progress(app, &input.slug, "ip_story", &format!("正在撰写《{ch_title}》纯故事正文..."), 60);
-    let prose_sys = format!(
-        "你是一流短篇故事作者（目标创作语种：{lang}；目标成片时长：约 {duration_sec} 秒，动作密度须适配该时长）。请直接输出一篇纯粹、耐读、有人味的完整短篇故事正文（长度严格控制在 {}±20% 字/词；只输出故事正文，不要 JSON，不要重复输出标题，不要任何前言或解释）。\n\
-【创作类型】：{mode_label}\n【核心要求】：{mode_rule}\n\
-【故事纯净度铁律】：\n\
-1. **纯故事叙事，零影视/剧本词**：严禁出现任何`【第一镜】`、`【闪回】`、`【尾声】`、`【彩蛋】`小标题或时间码；正文严禁出现「镜头」「特写」「广角」「上摇」「主观视角」「画面定格」「切到」等导演术语！\n\
-2. **反设定打卡 & 反商品说明书**：角色口癖与外貌仅为背景参考，**全篇最多自然出现 1 句最契合当下情境的口癖**，严禁排着队一人念一句设定台词；严禁“第一件…第二件…第三件…”报流水账；物品/周边只写它在人手里的真实用法与情绪落点，严禁背诵商品全名、印字或扣环材质参数。\n\
-3. **硬因果 + 活人物**：严格落实给定的因果铺垫与人物碰撞细节，让角色鲜活互动、自然推进，拒绝赶流程和机械降神。\n\
-4. **去 AI 套话与廉价结尾**：严禁堆砌套路化 AI 形容词与广播剧旁白问句收尾，用一件克制的小动作或有余味的对话干脆落笔；严守合规红线（无硬广极限词）。{skills_block}",
-        target_chars
-    );
-    let prose_user = format!(
-        "{ip_context}\n\n【本集已定骨架】：\n- 标题：{ch_title}\n- 一句话梗概：{logline}\n- 硬因果铺垫：{causal_anchor}\n- 人物碰撞火花：{character_spark}\n\n请直接开始写正文："
-    );
-    let raw_story = match client.call_text("prose", "ip_micro_story", &prose_sys, &prose_user, Some(3600)).await {
-        Ok(s) => {
-            if !draft.completed_phases.iter().any(|p| p == "prose") {
-                draft.completed_phases.push("prose".into());
-            }
-            s
-        }
-        Err(e) => {
-            let amb = e.message.contains("可能已计费") || e.message.contains("超时") || e.message.contains("流中断");
-            let _ = write_ip_run_state(&proj_dir, &draft.original_request_id, &draft.attempt_request_id, &draft.input_hash, "failed_prose", &draft.completed_phases, Some(&e.message), amb);
-            return Err(e);
-        }
+    let story_text = if input.creative_mode.is_some() {raw_story} else {
+        raw_story.trim().strip_prefix(&format!("# {ch_title}")).unwrap_or(raw_story.trim()).trim().to_string()
     };
-    let story_text = raw_story.trim().strip_prefix(&format!("# {ch_title}")).unwrap_or(raw_story.trim()).trim().to_string();
     if story_text.is_empty() {
         return Err(AppError::io("模型返回的故事正文为空，请重试"));
     }
 
     let now = utc_now_iso();
     let profile = CreationProfile {
+        adaptation_goal: goal,
+        episode_length: (duration_sec > 0).then_some(length),
         orientation: "ai_visual".into(),
         target_chapter_words: target_chars,
         content_language: lang.into(),
         ..Default::default()
     };
     let chars_bible: Vec<Value> = members.iter().map(|m| json!({"name": m.name, "role": m.role, "personality": m.personality, "appearance": m.appearance})).collect();
-    let bible = json!({
+    let mut bible = json!({
         "series_title": series_title,
-        "genre_and_tone": format!("IP 独立故事 · {mode_label}"),
+        "genre_and_tone": if input.creative_mode.is_some() {mode_label.into()} else {format!("IP 独立故事 · {mode_label}")},
         "logline": logline,
-        "creative_intent": input.episode_idea.trim(),
+        "creative_intent": intent,
         "visual_style": active_style,
         "world_rules": ip.world_hook,
         "ip_id": ip.id,
@@ -239,6 +270,11 @@ pub async fn launch_ip_story_project(
         "characters": chars_bible,
         "chapter_outline": [{"chapter_num": 1, "title": ch_title, "summary": logline}],
     });
+    if let Some(mode) = input.creative_mode {
+        if let Some(sound)=&input.sound{bible["sound_constraints"]=json!(sound);}
+        bible["creative_mode"]=json!(mode);
+        bible["creative_record"]=json!(format!("creative-{}.json",draft.attempt_request_id));
+    }
     atomic_write_json(&proj_dir.join("story_bible.json"), &bible)?;
     atomic_write_text(&proj_dir.join("chapters").join("ch_001.md"), &format!("# {ch_title}\n\n{story_text}\n"))?;
     let prev_meta = read_json_opt(&proj_dir.join("project.json")).unwrap_or_else(|| json!({}));
@@ -261,6 +297,6 @@ pub async fn launch_ip_story_project(
         "updated_at": now,
     }))?;
     let _ = write_ip_run_state(&proj_dir, &draft.original_request_id, &draft.attempt_request_id, &draft.input_hash, "completed", &draft.completed_phases, None, false);
-    emit_progress(app, &input.slug, "idle", "IP 微故事已生成，资产与参考图声纹已自动锁定！", 100);
+    emit_progress(app, &input.slug, "idle", "短稿已保存，可阅读正文。", 100);
     get_project_detail(workspace_root, &input.slug)
 }

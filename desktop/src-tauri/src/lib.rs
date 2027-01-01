@@ -9,6 +9,7 @@ pub mod audiobook;
 pub mod commands;
 mod display_cache;
 mod file_job;
+pub mod happyshrimp;
 pub mod storage_probe;
 pub mod drama;
 pub mod files;
@@ -97,6 +98,30 @@ pub fn run() {
             commands::campaign_cmds::propose_selection_edit_cmd,
             commands::campaign_cmds::apply_selection_hunks_cmd,
             commands::campaign_cmds::read_request_ledger_cmd,
+            commands::short_film_cmds::short_film_get_workspace_cmd,
+            commands::short_film_cmds::short_film_init_project_cmd,
+            commands::short_film_cmds::short_film_open_project_cmd,
+            commands::short_film_cmds::short_film_save_commission_cmd,
+            commands::short_film_cmds::short_film_import_source_cmd,
+            commands::short_film_cmds::short_film_generate_pitches_cmd,
+            commands::short_film_cmds::short_film_recommend_pitches_cmd,
+            commands::short_film_cmds::short_film_update_candidate_cmd,
+            commands::short_film_cmds::short_film_select_source_cmd,
+            commands::short_film_cmds::short_film_revoke_selection_cmd,
+            commands::short_film_cmds::short_film_restore_version_cmd,
+            commands::short_film_cmds::short_film_preview_skills_cmd,
+            commands::short_film_cmds::short_film_refine_candidate_cmd,
+            commands::short_film_cmds::short_film_switch_direction_cmd,
+            commands::short_film_prod_cmds::short_film_get_production_cmd,
+            commands::short_film_prod_cmds::short_film_generate_script_cmd,
+            commands::short_film_prod_cmds::short_film_import_script_cmd,
+            commands::short_film_prod_cmds::short_film_save_script_cmd,
+            commands::short_film_prod_cmds::short_film_generate_storyboard_cmd,
+            commands::short_film_prod_cmds::short_film_save_storyboard_cmd,
+            commands::short_film_prod_cmds::short_film_restore_production_cmd,
+            commands::short_film_prod_cmds::short_film_review_production_cmd,
+            commands::film_delivery_cmds::preflight_film_delivery_cmd,
+            commands::film_delivery_cmds::export_film_delivery_cmd,
             commands::drama_cmds::get_voice_catalogs_cmd,
             commands::drama_cmds::sync_archivist_cmd,
             commands::drama_cmds::list_custom_voices_cmd,
@@ -140,6 +165,8 @@ pub fn run() {
             commands::ip_vault_cmds::generate_ip_merch_concept_cmd,
             commands::ip_vault_cmds::launch_ip_story_project_cmd,
             commands::music_cmds::get_music_settings_cmd,
+            commands::music_cmds::arrange_story_sound_cmd,
+            commands::music_cmds::preview_story_sound_cmd,
             commands::music_cmds::save_music_settings_cmd,
             commands::music_cmds::probe_music_endpoint_cmd,
             commands::music_cmds::preview_compiled_music_prompt_cmd,
@@ -147,12 +174,23 @@ pub fn run() {
             commands::music_cmds::import_project_music_cmd,
             commands::music_cmds::generate_project_music_cmd,
             commands::music_cmds::list_project_music_cmd,
+            commands::music_cmds::list_music_versions_cmd,
+            commands::music_cmds::choose_music_version_cmd,
             commands::music_cmds::read_project_music_audio_cmd,
             commands::music_cmds::promote_project_music_to_bgm_cmd,
             commands::music_cmds::regenerate_vocal_song_cmd,
             commands::music_cmds::regenerate_music_pack_cmd,
             commands::music_cmds::regenerate_bgm_bed_cmd,
             commands::music_cmds::synthesize_long_vocal_reference_cmd,
+            commands::happyshrimp_cmds::happyshrimp_status_cmd,
+            commands::happyshrimp_cmds::happyshrimp_login_start_cmd,
+            commands::happyshrimp_cmds::happyshrimp_login_cancel_cmd,
+            commands::happyshrimp_cmds::happyshrimp_logout_cmd,
+            commands::happyshrimp_cmds::happyshrimp_quote_cmd,
+            commands::happyshrimp_cmds::happyshrimp_generate_cmd,
+            commands::happyshrimp_cmds::happyshrimp_poll_task_cmd,
+            commands::happyshrimp_cmds::happyshrimp_history_cmd,
+            commands::happyshrimp_cmds::happyshrimp_download_to_project_cmd,
             commands::skills_cmds::list_skills_cmd,
             commands::skills_cmds::read_skill_detail_cmd,
             commands::skills_cmds::save_user_skill_cmd,
@@ -205,7 +243,9 @@ pub fn run() {
             commands::breeze_cmds::breeze_preview_character_voice_cmd,
         ])
         .setup(|app| {
-            accounts::install(app.path().app_local_data_dir()?.join("writing-accounts"));
+            let local_data = app.path().app_local_data_dir()?;
+            accounts::install(local_data.join("writing-accounts"));
+            happyshrimp::install(local_data.join("happyshrimp"));
             novel::llm_log::register_log_app_handle(app.handle().clone());
             Ok(())
         })

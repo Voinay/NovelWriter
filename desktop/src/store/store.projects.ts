@@ -133,7 +133,6 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
         activeStage: "setup",
       });
     },
-
     selectProject: async (slug, autoPickStage = false) => {
       const changed = get().activeSlug !== slug;
       if (changed && !confirmLeaveUnsaved("切换作品")) return;
@@ -162,10 +161,11 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
           };
         });
         if (autoPickStage) {
+          if (data.storyBible?.music_first) return set({ activeStage: "assets", assetsTab: "bgm" });
           const ws = data.workspace;
           const isCampaignWork =
             (ws?.projectMode === "ip_story" || ws?.projectMode === "commercial_campaign") &&
-            (ws?.currentBriefRev != null || ws?.deliveryKind === "copy_only");
+            (ws?.currentBriefRev != null || ws?.deliveryKind === "copy_only" || ws?.shortFilmEnabled === true);
           set({ activeStage: data.chapterIndex.length > 0 || isCampaignWork ? "novel" : "setup" });
         }
       } catch (err) {

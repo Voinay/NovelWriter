@@ -146,23 +146,23 @@ struct ProjectMaterial {
     assets: BuiltDramaAssets,
 }
 
-fn load_generated_music_files(proj_dir: &Path) -> AppResult<Vec<(String, String, MediaSource)>> {
-    let dir = proj_dir.join("drama").join("music");
-    let Some(entries) = super::archive_media::entries(proj_dir, &dir)? else { return Ok(Vec::new()) };
+pub(super) fn load_generated_music_files(proj_dir: &Path) -> AppResult<Vec<(String, String, MediaSource)>> {
     let mut out = Vec::new();
-    for entry in entries {
-        let p = entry.map_err(|e| AppError::io(e.to_string()))?.path();
-        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-        if !matches!(ext.as_str(), "mp3" | "wav" | "flac" | "ogg") { continue; }
-        if let Some(source) = MediaSource::plan(proj_dir, &p, 24 * 1024 * 1024)? {
-            let fname = p.file_name().unwrap().to_string_lossy().to_string();
+    let allow = crate::drama::story_score::audio_filter(proj_dir);
+    for v in crate::drama::music_versions::versions(proj_dir)?.into_iter().filter(|v| v.active && allow(&v.track.track_id)) {
+        let fname = v.track.file_name;
+        if v.missing { return Err(AppError::archive("选用的音乐已缺失，请到配乐台重新选择")); }
+        let p = crate::drama::music_versions::audio_path(proj_dir, &fname)?;
+        let source = MediaSource::plan(proj_dir, &p, 50 * 1024 * 1024)?;
+        if let Some(source) = source {
+            if v.expected.as_deref().is_some_and(|s| s != source.sha256()) {
+                return Err(AppError::archive("选用的音乐已被更换，请重新导入并选用"));
+            }
             out.push((fname.clone(), format!("music/{fname}"), source));
-        }
+        } else if v.pinned { return Err(AppError::archive("选用的音乐为空或超过 50 MB")); }
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(out)
+    out.sort_by(|a, b| a.0.cmp(&b.0)); Ok(out)
 }
-
 fn norm_ver(v: Option<&Value>) -> Option<&str> {
     v.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
 }
@@ -194,7 +194,7 @@ fn load_ai_canvas_material(proj_dir: &Path, slug: &str, opts: &AiCanvasExportOpt
     let voice_cast = normalize_voice_cast(read_json_opt(&drama_dir.join("voice_casting.json")), &bible, Some(&styled));
     let drama_pack = normalize_drama_pack(read_json_opt(&drama_dir.join("drama_pack.json"))).unwrap_or_else(|| json!({"episodes": []}));
     validate_export_director_versions(&drama_pack, &styled, &voice_cast)?;
-    let music_pack = normalize_music_pack(read_json_opt(&drama_dir.join("music_pack.json")));
+    let music_pack = normalize_music_pack(crate::drama::story_score::for_use(proj_dir));
 
     let raw_novel = manuscript.unwrap_or_else(|| format!("《{series_title}》\n"));
     let original_work = format!("{}\n", raw_novel.trim());
@@ -206,7 +206,7 @@ fn load_ai_canvas_material(proj_dir: &Path, slug: &str, opts: &AiCanvasExportOpt
         Vec::new()
     };
     let root = proj_dir.parent().and_then(Path::parent).ok_or_else(|| AppError::invalid("项目目录无效"))?;
-    let post = super::post::prepare(root, &drama_pack, opts)?;
+    let post = super::post::prepare(root, proj_dir, &drama_pack, opts)?;
     Ok(ProjectMaterial { post, series_title, original_work, styled, voice_cast, drama_pack, music_pack, generated_music_files, audiobook_chapters, assets })
 }
 
@@ -239,7 +239,7 @@ fn project_v4_bundle(
     )
 }
 
-fn write_v4_bundle(file: File, package: &BuiltV4Package) -> AppResult<File> {
+pub(super) fn write_v4_bundle(file: File, package: &BuiltV4Package) -> AppResult<File> {
     let mut archive = Builder::new(GzEncoder::new(file, Compression::default()));
     for entry in &package.json_entries {
         append_tar_bytes(&mut archive, &entry.path, &entry.bytes)?;

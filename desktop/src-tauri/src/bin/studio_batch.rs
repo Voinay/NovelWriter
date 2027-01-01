@@ -54,6 +54,15 @@ async fn main() {
         );
         return;
     }
+    let exact = args.iter().any(|a| a == "--duration-exact");
+    let ceiling = args.iter().any(|a| a == "--duration-ceiling");
+    let target = args.iter().position(|a| a == "--target-sec");
+    let seconds = target.and_then(|i| args.get(i+1)).and_then(|v| v.parse::<u32>().ok());
+    let target_sec = seconds.unwrap_or(0);
+    if (target.is_some() && seconds.is_none()) || (exact && ceiling) || ((exact || ceiling) && target_sec == 0) {
+        eprintln!("--target-sec 需填整数秒。--duration-exact 和 --duration-ceiling 互斥且要求正秒数。");
+        std::process::exit(2);
+    }
     let prompt_path = args[2].trim();
     let num_chapters: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(10);
     let novel_only = args.iter().any(|a| a == "--novel-only");
@@ -69,7 +78,6 @@ async fn main() {
             eprintln!("❌ 当前项目工作区禁止编译 [{}]: {}", e.code.as_str(), e.message);
             std::process::exit(1);
         }
-        let target_sec: u32 = args.windows(2).find(|w| w[0] == "--target-sec").and_then(|w| w[1].parse().ok()).unwrap_or(0);
         let ch_txt = fs::read_to_string(proj_dir.join("chapters").join(format!("ch_{ep_num:03}.md"))).expect("找不到章节原文");
         let ch_title = collect_chapter_titles(&proj_dir).get(&ep_num).cloned().unwrap_or_else(|| format!("第{ep_num}章"));
         let model = args.windows(2).find(|w| w[0] == "--model").map(|w| w[1].clone()).unwrap_or_else(|| "minimax_h3".into());
@@ -90,12 +98,15 @@ async fn main() {
         }
         println!("🎬 [2/2] 正在重编 EP{ep_num:03}（目标模型: {model}）...");
         let cfg = ScriptCompileConfig {
+            adaptation_goal: None,
             screenplay_first: args.iter().any(|a| a == "--screenplay-first"),
             action_timing: args.iter().any(|a| a == "--action-timing"),
             screenplay_v2: args.iter().any(|a| a == "--screenplay-v2"),
             disable_auto_repair: args.iter().any(|a| a == "--no-auto-repair"),
             force_full_recompile: args.iter().any(|a| a == "--force-full"),
             chapter_nums: vec![ep_num], target_episode_sec: target_sec, block_duration_sec: 15,
+            duration_exact: exact,
+            duration_ceiling: ceiling,
             aspect_ratio: "9:16".into(), max_line_chars: 18, no_sub_no_bgm_lock: true,
             silence_lock: true, dialogue_mode: "audio_video_sync".into(), target_video_model: model,
         };
@@ -166,8 +177,8 @@ async fn main() {
     }
 
     println!("🎬 [3/4] 正在编译全 {num_chapters} 集音画同步剧本、分镜（<=9参考锁）、器物定妆、音色与后期 BGM 卡点单...");
-    let target_sec: u32 = args.windows(2).find(|w| w[0] == "--target-sec").and_then(|w| w[1].parse().ok()).unwrap_or(0);
     let cfg = ScriptCompileConfig {
+            adaptation_goal: None,
         screenplay_first: args.iter().any(|a| a == "--screenplay-first"),
         action_timing: args.iter().any(|a| a == "--action-timing"),
         screenplay_v2: args.iter().any(|a| a == "--screenplay-v2"),
@@ -175,6 +186,8 @@ async fn main() {
         force_full_recompile: args.iter().any(|a| a == "--force-full"),
         chapter_nums: (1..=num_chapters).collect(),
         target_episode_sec: target_sec,
+        duration_exact: exact,
+        duration_ceiling: ceiling,
         block_duration_sec: 15,
         aspect_ratio: "9:16".into(),
         max_line_chars: 18,

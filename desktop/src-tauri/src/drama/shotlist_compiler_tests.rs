@@ -88,3 +88,30 @@ async fn offline_director_resume() {
     assert!(!e.message.contains("未调用模型"));
     assert!(!dir.join("drama/drama_pack.json").exists());
 }
+
+#[test]
+fn launch_duration_roundtrip_and_explicit_auto_override() {
+    use crate::novel::presets::{import_text, CreationProfile};
+    let ws = tempfile::tempdir().unwrap();
+    let profile: CreationProfile = serde_json::from_value(json!({
+        "episodeLength":{"mode":"exact","seconds":103}
+    })).unwrap();
+    let source = "剥下标签，展示下层图案。";
+    import_text(ws.path(), "demo", "标签", source, profile, true).unwrap();
+    let dir = ws.path().join("projects/demo");
+    let profile = load_creation_profile(&dir, &Value::Null);
+    let cfg = ScriptCompileConfig::resolve(None, &dir, &profile);
+    assert!(cfg.duration_exact);
+    assert_eq!(cfg.target_episode_sec, 103);
+    let path = dir.join("drama/drama_pack.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    atomic_write_json(&path, &json!({"compile_config":{
+        "targetEpisodeSec":117, "durationCeiling":true, "forceFullRecompile":true
+    }})).unwrap();
+    let saved = ScriptCompileConfig::resolve(None, &dir, &profile);
+    assert!(saved.duration_ceiling && !saved.duration_exact && !saved.force_full_recompile);
+    assert_eq!(saved.target_episode_sec, 117);
+    let manual = ScriptCompileConfig::resolve(Some(Default::default()), &dir, &profile);
+    assert_eq!(manual.target_episode_sec, 0);
+    assert_eq!(std::fs::read_to_string(dir.join("chapters/ch_001.md")).unwrap().trim(), source);
+}

@@ -69,7 +69,7 @@ pub(super) fn relay(t: &mut Value, idx: usize) -> Result<(), String> {
             Some("relay_tail" | "continue_tail")
         ) || t["relay_tail"] == true
         {
-            return Err(format!("任务 {idx} 未声明接力却要求尾帧"));
+            return Err(format!("任务 {idx} 未声明接力却要求尾帧。换机位独立开场用 continuity_mode=independent 与 opening_frame_mode=in_medias_res，移除尾帧请求。确需继承构图用 continue_tail 与 relay_tail"));
         }
         return Ok(());
     }

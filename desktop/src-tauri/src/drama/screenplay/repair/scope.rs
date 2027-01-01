@@ -2,7 +2,7 @@
 use super::*;
 use crate::drama::{critic_output, video_prompt_adapter::VideoModelSpec};
 
-fn ordinal(s: &str, prefix: &str) -> Option<usize> {
+pub(super) fn ordinal(s: &str, prefix: &str) -> Option<usize> {
     let raw = s.strip_prefix(prefix)?.trim_start();
     let n = raw
         .split(|c: char| !c.is_ascii_digit())
@@ -13,13 +13,13 @@ fn ordinal(s: &str, prefix: &str) -> Option<usize> {
 }
 
 impl Fault {
-    fn new(reason: String) -> Self {
+    pub(super) fn new(reason: String) -> Self {
         Self {
             reason,
             ..Self::default()
         }
     }
-    fn fields(&mut self, doc: &Value, path: &str, keys: &[&str]) {
+    pub(super) fn fields(&mut self, doc: &Value, path: &str, keys: &[&str]) {
         for key in keys {
             let p = format!("{path}/{key}");
             if doc.pointer(&p).is_some_and(|v| !v.is_null()) {
@@ -27,35 +27,6 @@ impl Fault {
             }
         }
     }
-}
-
-/// 只改坏引文，不给编剧重写其他节拍的权限。
-pub(in crate::drama::screenplay) fn writer(
-    doc: &Value,
-    chapter: &str,
-    max: usize,
-) -> Option<Fault> {
-    let error = script(&mut doc.clone(), chapter, max).err()?;
-    let mut issue = Fault::new(error.clone());
-    for (i, beat) in doc["beats"].as_array()?.iter().enumerate() {
-        if beat["source"]
-            .as_str()
-            .is_some_and(|s| review::locate(chapter, s).is_none())
-        {
-            issue.fields(doc, &format!("/beats/{i}"), &["source"]);
-        }
-    }
-    if issue.allowed.is_empty() {
-        if let Some(i) = ordinal(&error, "节拍") {
-            let fields = if error.contains("动作依赖字幕") {
-                &["action"][..]
-            } else {
-                &["evidence_source", "setup_beat", "conflict_source"][..]
-            };
-            issue.fields(doc, &format!("/beats/{i}"), fields);
-        }
-    }
-    Some(issue)
 }
 
 /// 对任务内的表演与时间分配开放局部修改。可由用户直接确认的既有排演候选仍保留。
@@ -69,38 +40,7 @@ pub(in crate::drama::screenplay) fn director(
     if stage.proposal(doc, plan).is_some() {
         return Some(fault);
     }
-    let task = ordinal(&err, "任务");
-    let global = ordinal(&err, "摄影镜头");
-    let local = err
-        .split_once("摄影镜头")
-        .and_then(|(_, rest)| ordinal(rest, ""));
-    let mut current = 0;
-    for (i, t) in plan["tasks"].as_array().into_iter().flatten().enumerate() {
-        for (j, _) in t["camera_shots"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let selected = if let Some(id) = task {
-                id == i && local.is_none_or(|k| k == j)
-            } else {
-                global == Some(current)
-            };
-            current += 1;
-            if selected {
-                let p = format!("/tasks/{i}/camera_shots/{j}");
-                let keys = if err.contains("时长") {
-                    &["duration_ms"][..]
-                } else if err.contains("节拍") {
-                    &["beat_ids", "shows"][..]
-                } else {
-                    &["frame", "duration_ms", "visible", "shows", "voices"][..]
-                };
-                fault.fields(plan, &p, keys);
-            }
-        }
-    }
+    intake::direction(&mut fault, plan, &err);
     Some(fault)
 }
 
@@ -117,11 +57,22 @@ fn translation_fault(doc: &Value, msg: String) -> Fault {
                 fault.fields(doc, &base, &[key]);
             }
         }
+        for (name, note) in row["retention_notes"].as_object().into_iter().flatten() {
+            if note.as_str().is_some_and(|v| {
+                v2_guard::reject_embedded_machine_tags("retention_notes", v).is_err()
+            }) {
+                let escaped = name.replace('~', "~0").replace('/', "~1");
+                fault
+                    .allowed
+                    .insert(format!("{base}/retention_notes/{escaped}"));
+            }
+        }
         for (j, shot) in row["shots"].as_array().into_iter().flatten().enumerate() {
             let Some(n) = shot["shot"].as_u64().filter(|n| *n > 0) else {
                 continue;
             };
             let Some(segs) = shot["segments"].as_array() else {
+                fault.array_field(doc, &format!("{base}/shots/{j}"), "segments");
                 continue;
             };
             let status = segs
@@ -139,7 +90,7 @@ fn translation_fault(doc: &Value, msg: String) -> Fault {
 /// 仅将可精确定位的转写问题留给当前端点处理。调用者交付前须重跑完整守卫。
 pub(in crate::drama) fn translation_input(doc: &mut Value) -> Result<(), String> {
     if let Err(e) = v2_guard::validate_v2_batch_response(doc) {
-        if translation_fault(doc, e.clone()).allowed.is_empty() {
+        if translation_fault(doc, e.clone()).allowed.is_empty() && batch::rows(doc).is_none() {
             return Err(e);
         }
     }
@@ -154,6 +105,7 @@ pub(in crate::drama) fn translator(
     assets: &[String],
     voices: &[String],
 ) -> Option<Fault> {
+    if let Some(fault) = batch::incomplete(doc, blocks, chunk, assets, voices) { return Some(fault); }
     if let Err(e) = v2_guard::validate_v2_batch_response(&mut doc.clone()) {
         return Some(translation_fault(doc, e));
     }
@@ -212,7 +164,9 @@ pub(in crate::drama) fn critic(
         return Some(Fault::new(e.message));
     }
     let report = &trial["screenplay_review"]["revisions"];
-    let rejected = report["rejected"].as_array().filter(|a| !a.is_empty())?;
+    let Some(rejected) = report["rejected"].as_array().filter(|a| !a.is_empty()) else {
+        return verdict::inspect(doc, &mut trial, spec);
+    };
     let mut fault = Fault::new(report["issues"].to_string());
     let roster = crate::drama::voice_requirements::VoiceRoster::new(styled, cast);
     for (i, row) in doc["blocks"].as_array().into_iter().flatten().enumerate() {
@@ -248,7 +202,7 @@ pub(in crate::drama) fn critic(
             for j in 0..rows.len() {
                 if bad.is_empty() || bad.contains(&j) {
                     let base = format!("{prefix}/shot_edits/{j}");
-                    fault.fields(doc, &base, &["body"]);
+                    fault.missing(doc, &base, "body");
                     if let Some(lock) = focused::lock(b, &rows[j]) {
                         fault.locks.insert(format!("{base}/body"), lock);
                     }

@@ -66,7 +66,7 @@ fn make_brief(mode: &str, delivery_kind: &str) -> CampaignBrief {
             revoked: false,
         }],
         sound: SoundConstraint { no_dialogue: true, no_character_voice: true, ..Default::default() },
-        duration_budget: DurationBudget {
+        duration_budget: DurationBudget { duration_mode: None,
             delivery_target_sec: 45,
             story_budget_sec: 30,
             target_story_chars: 500,
@@ -274,10 +274,15 @@ fn rights_working_draft_import_publish_separation_and_sanitization() {
     save_ip_profile(&ws, IpProfile { id: "ip-1".into(), name: "青纸鹤宇宙".into(), members: vec![IpMember { id: "m-blue".into(), name: "青纸鹤".into(), appearance: "青色折纸鹤".into(), is_non_human: true, ..Default::default() }], ..Default::default() }).unwrap();
     let mut b_san = make_brief("commercial_campaign", "short_story_and_copy");
     b_san.campaign_assets.push(CampaignAssetRef { asset_id: "a1".into(), kind: "legal_proof".into(), label: "合同".into(), rel_path: "state/campaign_assets/secret.pdf".into(), sha256: "abc".into(), project_only: true });
-    let ptxt = serde_json::to_string(&build_sanitized_creative_prompt(&ws, &b_san)).unwrap();
+    b_san.identity.story_type = "brand_creative".into();
+    assert_eq!(build_sanitized_creative_prompt(&ws,&b_san)["adaptationGoal"], "ad");
+    b_san.adaptation_goal=Some(crate::novel::adaptation_goal::AdaptationGoal::Tutorial);
+    let safe = build_sanitized_creative_prompt(&ws, &b_san);
+    assert_eq!(safe["adaptationGoal"], "tutorial");
+    let ptxt = serde_json::to_string(&safe).unwrap();
     assert!(!ptxt.contains("13800001111") && !ptxt.contains("secret.pdf") && ptxt.contains("青色折纸鹤") && ptxt.contains("摇铃声"));
     assert!(build_structured_creative_intent(&b_san).contains("30 秒"));
-    let inp1 = LaunchIpStoryInput { slug: "retry_g".into(), ip_id: "ip-1".into(), story_type: "unit_story".into(), episode_idea: "灵感甲".into(), selected_member_ids: vec!["m-blue".into()], role_names: BTreeMap::new(), selected_scene_ids: vec![], selected_prop_ids: vec![], selected_product_ids: vec![], target_story_chars: 600, target_duration_sec: 45, enabled_skill_ids: vec![], content_language: "zh-CN".into(), visual_style_mode: "primary".into(), style_switch_trigger: String::new() };
+    let inp1 = LaunchIpStoryInput { sound: None, creative_mode: None, duration_mode: None, adaptation_goal: None, slug: "retry_g".into(), ip_id: "ip-1".into(), story_type: "unit_story".into(), episode_idea: "灵感甲".into(), selected_member_ids: vec!["m-blue".into()], role_names: BTreeMap::new(), selected_scene_ids: vec![], selected_prop_ids: vec![], selected_product_ids: vec![], target_story_chars: 600, target_duration_sec: 45, enabled_skill_ids: vec![], content_language: "zh-CN".into(), visual_style_mode: "primary".into(), style_switch_trigger: String::new() };
     let d = prepare_ip_story_draft(&ws, &inp1).unwrap();
     let mut inp2 = inp1.clone(); inp2.episode_idea = "灵感乙".into();
     assert!(prepare_ip_story_draft(&ws, &inp2).is_err());

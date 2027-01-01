@@ -2,6 +2,7 @@
  * RoleBindingsSection.tsx —— 职能分配：主笔、审核(Decision)、总编推理、场记、资产复查全部从「已有模型」下拉选择，并保留独立「是否思考」与「备用模型」。
  */
 
+import { ThinkingPicker } from "./ThinkingPicker";
 import React from "react";
 
 import { AlertTriangle, CheckCircle2, GitBranch } from "lucide-react";
@@ -42,7 +43,7 @@ const ALL_ROLES: RoleSpec[] = [
     id: "reasoning",
     title: "③ 总编推理 / 剧本与分镜编译",
     badge: "Reasoning",
-    hint: "负责大纲推演与短剧分镜转制；建议关闭思考或选高速强模型避免分镜卡慢。",
+    hint: "负责大纲、短片创意、匿名推荐和剧本分镜。更高强度可能增加耗时和用量。",
     canReuseProse: true,
   },
   {
@@ -113,9 +114,12 @@ export const RoleBindingsSection: React.FC<RoleBindingsSectionProps> = ({
             thinkingOverride: "inherit",
           };
           const eff = effectiveRoles[role.id];
-          const selected = b.primaryModelId === REUSE_PROSE_ID ? bindings.prose?.primaryModelId : b.primaryModelId;
-          const activeModel = models.find((m) => m.id === selected)?.modelId ?? eff?.effectiveModel ?? "";
-          const thinkingValue: ThinkingOverride = b.thinkingOverride ?? "inherit";
+          const selected = (b.primaryModelId === REUSE_PROSE_ID || (!b.primaryModelId && role.canReuseProse)) ? bindings.prose?.primaryModelId : b.primaryModelId;
+          const primary = models.find(m => m.id === selected);
+          const backup = models.find(m => m.id === b.fallbackModelId);
+          const protocolFor = (m?: ModelProfile) => providers.find(p => p.id === m?.providerId)?.protocol;
+          const activeModel = primary?.modelId ?? eff?.effectiveModel ?? "";
+          const thinkingValue: ThinkingOverride = b.thinkingOverride || "inherit";
 
           return (
             <div
@@ -168,19 +172,11 @@ export const RoleBindingsSection: React.FC<RoleBindingsSectionProps> = ({
                 </label>
 
                 <label className="space-y-1">
-                  <span className="text-[11px] text-[var(--studio-text-muted)]">是否开启思考</span>
-                  <select
-                    value={thinkingValue}
-                    onChange={(e) =>
-                      onUpdateBinding(role.id, { thinkingOverride: e.target.value as ThinkingOverride })
-                    }
-                    className="ui-select py-1 text-xs"
-                  >
-                    <option value="inherit">跟随所选模型默认</option>
-                    <option value="off">强制关闭思考</option>
-                    <option value="auto">交由模型默认</option>
-                    <option value="on">强制开启思考</option>
-                  </select>
+                  <span className="text-[11px] text-[var(--studio-text-muted)]">思考强度</span>
+                  <ThinkingPicker<ThinkingOverride> role value={thinkingValue} inherit={primary?.thinking}
+                    protocol={protocolFor(primary)} model={activeModel}
+                    fallback={backup && { model: backup.modelId, protocol: protocolFor(backup) }}
+                    update={thinkingOverride => onUpdateBinding(role.id, { thinkingOverride })}/>
                 </label>
 
                 <label className="space-y-1">

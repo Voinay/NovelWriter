@@ -2,6 +2,7 @@
  * AddModelsWizard.tsx —— 1→9 步线性「添加模型」向导（支持一键同源补选，免重填 URL/Key）。
  */
 
+import { initialThinking } from "./thinkingModes";
 import React, { useEffect, useMemo, useState } from "react";
 
 import { CheckCircle2, RefreshCw, Save, Settings2, Wifi, X, XCircle } from "lucide-react";
@@ -156,7 +157,7 @@ export const AddModelsWizard: React.FC<AddModelsWizardProps> = ({
     setDrafts((prev) =>
       prev.some((d) => d.modelId === trimmed)
         ? prev.filter((d) => d.modelId !== trimmed)
-        : [...prev, { modelId: trimmed, alias: "", maxTokens: null, temperature: null, thinking: "off" }],
+        : [...prev, { modelId: trimmed, alias: "", maxTokens: null, temperature: null, thinking: initialThinking(protocol, trimmed) }],
     );
   };
 
@@ -165,7 +166,7 @@ export const AddModelsWizard: React.FC<AddModelsWizardProps> = ({
       const existing = new Set(prev.map((d) => d.modelId));
       const added: DraftModel[] = ids
         .filter((id) => !existing.has(id) && !alreadySavedIds.has(id))
-        .map((id) => ({ modelId: id, alias: "", maxTokens: null, temperature: null, thinking: "off" }));
+        .map((id) => ({ modelId: id, alias: "", maxTokens: null, temperature: null, thinking: initialThinking(protocol, id) }));
       return [...prev, ...added];
     });
   };

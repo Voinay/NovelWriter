@@ -68,6 +68,7 @@ pub(super) fn check_setups(beats: &[Value]) -> Result<(), String> {
 
 /// 按镜头定位证据。密度、视角切换和跳接只提示复核，不替导演裁剪或强制定镜数。
 pub(super) fn review(beats: &[Value], tasks: &mut [Value]) -> Result<(), String> {
+    let pending=super::viewing::ranges(beats,tasks)?;
     let mut seen = super::viewing::Seen::default();
     let mut entries = std::iter::once(None).chain(tasks.windows(2)
         .map(|pair| super::boundaries::relay_note(&pair[0], &pair[1]))).collect::<Vec<_>>();
@@ -142,6 +143,11 @@ pub(super) fn review(beats: &[Value], tasks: &mut [Value]) -> Result<(), String>
                     }
                 }
                 seen.show(b, n, task + 1, num, &mut notes)?;
+            }
+            for row in pending.iter().filter(|r|r["task"]==task+1 && r["last"]==num) {
+                let n=row["beat_id"].as_u64().unwrap() as usize;
+                seen.show(&beats[n-1],n,task+1,num,&mut notes)?;
+                notes.push(format!("拍 {n} 跨镜缺标，仅定位到镜 {num} 为止，待终审核实动作证据。"));
             }
             let frame = required(s, "frame")?.to_lowercase();
             if [

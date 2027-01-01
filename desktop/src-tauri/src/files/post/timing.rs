@@ -56,6 +56,11 @@ pub(super) fn attack(path: &Path) -> Option<(f64, f64)> {
     Some((onset.saturating_sub(1) as f64 * 0.02, end as f64 * 0.02))
 }
 
+/// 显式保留尾部时，摄影镜头时刻是剪后局部时刻，抽帧时再换算到源片。
+pub(super) fn source_in(s: &Shot, available: f64, kept: f64) -> f64 {
+    if s.keep_tail { ((available-kept).max(0.)*24.).floor()/24. } else { 0. }
+}
+
 pub(super) fn samples(plan: &Plan, s: &Shot) -> Vec<f64> {
     if s.dialogue {
         return vec![];
@@ -109,6 +114,7 @@ pub(super) fn align(plan: &mut Plan, index: usize, peaks: &[(f64, f64)]) {
             .filter(|(t, d)| {
                 *d >= 3.
                     && *t > last + 0.55
+                    && c.tail.is_none_or(|tail| *t >= tail.earliest)
                     && *t < shot.length - 0.05
                     && (t - target).abs() <= 2.1
                     && (!c.after_action || *t >= target - 0.75)
@@ -119,13 +125,13 @@ pub(super) fn align(plan: &mut Plan, index: usize, peaks: &[(f64, f64)]) {
             // When two hits share one action, prefer the beginning of each burst.
             if repeated {
                 if let Some((head, _)) =
-                    peaks.iter().find(|(p, v)| *p >= t - 0.65 && *p > last + 0.55 && *p < t && *v >= 3.5)
+                    peaks.iter().find(|(p, v)| *p >= t - 0.65 && c.tail.is_none_or(|tail| *p >= tail.earliest) && *p > last + 0.55 && *p < t && *v >= 3.5)
                 {
                     t = *head;
                 }
             }
             c.at = shot.start + t;
-            c.length = c.length.min(shot.length - t);
+            if c.tail.is_none() { c.length = c.length.min(shot.length - t); }
         }
         last = c.at - shot.start;
     }
