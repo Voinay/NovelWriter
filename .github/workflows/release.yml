@@ -12,9 +12,15 @@ permissions:
 jobs:
   quality-gate:
     name: Quality Gate
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+      - name: Build shared studio_batch exporter for offline CLI tests
+        run: cargo build --locked --manifest-path desktop/src-tauri/Cargo.toml --bin studio_batch
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --extra dev && uv run pytest -q
       - uses: actions/setup-node@v4

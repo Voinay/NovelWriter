@@ -9,9 +9,15 @@ on:
 jobs:
   python-tests:
     name: Python Unit Tests
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+      - name: Build shared studio_batch exporter for offline CLI tests
+        run: cargo build --locked --manifest-path desktop/src-tauri/Cargo.toml --bin studio_batch
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --extra dev
       - run: uv run pytest -q

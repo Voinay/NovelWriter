@@ -12,9 +12,9 @@
 
 </div>
 
-**Write a serial, cast recurring characters, and turn a story into an audiobook or short drama.**
+**From one spark to serial fiction, standalone short films, audiobooks, and AI-Canvas production packages.**
 
-NovelWriter Studio is a local-first writing and production workspace. Finish a book here, or bring the same cast back for a new story. When you’re ready to film, adapt the text, plan shots and sound, then hand the project to [AI-Canvas](https://github.com/Tenney95/AI-Canvas-tauri).
+NovelWriter Studio is a local-first writing and pre-production workspace. Write a full serial novel, launch a zero-chapter **Short Film Studio** directly from a brief (blind pitch review → script → autonomous director storyboarding & multi-state asset wiring → subtitle/audio timelines), or cast recurring actors across projects, then hand off clean `.aicanvas` v4 packages to [AI-Canvas](https://github.com/Tenney95/AI-Canvas-tauri) for media generation.
 
 [Quick start](#quick-start) · [Read a sample in Chinese](./examples/truth_weapon_sample.md) · [Desktop downloads](https://github.com/Voinay/NovelWriter/releases/latest)
 
@@ -27,10 +27,20 @@ NovelWriter Studio is a local-first writing and production workspace. Finish a b
 | Goal | Workspace | Output |
 |---|---|---|
 | Start a book or continue a serial | ① Setup → ② Novel | Story bible, chapters and revisions |
+| **Make a standalone short film or brand story** | **① Setup → Short Film Studio (zero-chapter)** | **Single/dual pitches, blind review, script, director storyboard, reference edges & `.aicanvas`** |
 | Bring a cast into another story | IP Vault → ① Setup | Acting credits, casting choices and new roles |
 | Plan a holiday short, merchandise story or brand collaboration | ① Setup → Single-IP stories and promotion | Brief, pitches, approved draft or standalone copy |
 | Record an audiobook | ④ Assets → ⑤ Audiobook | Voice references, line readings and chapter MP3s |
-| Adapt a story for the screen | ③ Script → ④ Assets → ⑥ Board → ⑦ Export | Scripts, shot lists, model prompts and a production project |
+| Adapt a serial for the screen | ③ Script → ④ Assets → ⑥ Board → ⑦ Export | Scripts, shot lists, model prompts and a production project |
+
+## Standalone Short Film Studio: from brief to shoot-ready AI-Canvas handoff
+
+Start a short film without creating novel chapters, completely isolated from the serial-novel pipeline:
+
+- **Pitches & blind selection**: Use your own draft with zero LLM calls, generate a fast single pitch, or compare dual pitches with optional shuffled anonymous recommendation (supporting ties, full rejections, and manual overrides) while preserving source materials and creative scope (`open` / `limited` / `faithful`).
+- **Script & autonomous director references**: Skills filter automatically by role; the director declares core assets and multi-state variants (e.g. before/after prop changes or day/night lighting) without polluting cast sheets with off-screen voices or background set dressing, backed by instant deterministic local linting. See [short-film references](./docs/short-film-references.md).
+- **Visual delivery & mother-image edges**: Supports selectable aspect ratios (`16:9`, `9:16`, etc.), four-tier visual style inheritance and explicit override (never forcing realistic style onto animation or neutral briefs), truthful asset metadata without fabricated defaults, and automatic `Canvas[0]` mother→variant dependency edges (`right → left` + `@drama` image-to-image anchors).
+- **Subtitles, audio timelines & multi-model preflight**: Preserves overlay copy, music cues, and per-role [thinking effort](./docs/thinking-effort.md) settings, with offline preflight and `.aicanvas` v4 export for MiniMax H3, Seedance 2.0/2.5, and HappyWan.
 
 ## Write and revise fiction
 
