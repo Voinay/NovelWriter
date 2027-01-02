@@ -25,19 +25,27 @@ import {
 } from "../../services/campaignService";
 import { useStudioStore } from "../../store/useStudioStore";
 import { useI18n } from "../../i18n";
-import { getUnsavedEditGuard } from "../../store/unsavedGuard";
-import { ShortFilmPanel } from "../shortFilm/ShortFilmPanel";
+import { registerUnsavedGuard, unregisterUnsavedGuard } from "../../store/unsavedGuard";
 
 import type { CampaignBrief, CampaignWorkspaceState, IpEventEntry } from "../../types";
 
 export const CampaignWorkspacePanel: React.FC = () => {
   const { t } = useI18n();
-  const [film, setFilm] = useState(false);
   const [briefDirty, setBriefDirty] = useState(false);
   const activeDetail = useStudioStore((s) => s.activeDetail);
   const selectProject = useStudioStore((s) => s.selectProject);
   const refreshProjects = useStudioStore((s) => s.refreshProjects);
+  const enterCampaignShortFilm = useStudioStore((s) => s.enterCampaignShortFilm);
   const pushToast = useStudioStore((s) => s.pushToast);
+
+  useEffect(() => {
+    if (!briefDirty) {
+      unregisterUnsavedGuard("campaign-brief");
+      return;
+    }
+    registerUnsavedGuard("campaign-brief", t("活动 Brief 有未保存修改", "Campaign brief has unsaved edits"), false);
+    return () => unregisterUnsavedGuard("campaign-brief");
+  }, [briefDirty, t]);
 
   const [state, setState] = useState<CampaignWorkspaceState | null>(null);
   const [independent, setIndependent] = useState(false);
@@ -112,16 +120,16 @@ export const CampaignWorkspacePanel: React.FC = () => {
 
   const isReadOnly = ws.metadataConflict || ws.projectMode === "unknown_readonly";
   const canOpenFilm = !isReadOnly && ws.deliveryKind !== "copy_only" && ws.allowedActions.includes("short_film_open");
-  const planning = film && canOpenFilm;
   const canDeliverAction = ws.allowedActions.includes("deliver");
 
   const run = async (fn: () => Promise<void>, okMsg: string): Promise<ActionOutcome> => {
     setBusy(true);
     try {
       await fn();
+      if (useStudioStore.getState().activeSlug !== slug) return { ok: true };
       await reload();
       await refreshProjects();
-      await selectProject(slug, false);
+      if (useStudioStore.getState().activeSlug === slug) await selectProject(slug, false);
       pushToast("success", okMsg);
       return { ok: true };
     } catch (err) {
@@ -149,10 +157,7 @@ export const CampaignWorkspacePanel: React.FC = () => {
   };
 
   return (
-    <>
-    {planning && <ShortFilmPanel key={slug} slug={slug} onBack={() => setFilm(false)}
-      initialText={seedBrief.summaryPrompt} briefRev={state?.latestBrief?.revision} />}
-    <div hidden={planning} className="ui-scroll h-full p-5">
+    <div className="ui-scroll h-full p-5">
       <div className="max-w-4xl mx-auto space-y-4">
         {isReadOnly && (
           <div className="p-3 rounded-lg border border-rose-500 text-xs text-rose-600 dark:text-rose-300 flex items-center gap-2">
@@ -176,12 +181,15 @@ export const CampaignWorkspacePanel: React.FC = () => {
         {canOpenFilm && <div className="ui-card px-4 py-3 flex items-center justify-between flex-wrap gap-2 text-xs">
           <span>{t("先看短片方向，保留活动三案和原批准记录。", "Develop a film idea separately from campaign pitches and approvals.")}</span>
           <button type="button" disabled={busy || !state} className="ui-btn text-xs" onClick={() => {
-            if (briefDirty || getUnsavedEditGuard()) {
-              pushToast("info", t("请先保存 Brief 或处理未保存的选稿修改。", "Save the brief or finish pending pitch edits first."));
-            } else setFilm(true);
-          }}>{t("短片工作台 · 独立工作稿", "Short film studio · Working copy")}</button>
+            void enterCampaignShortFilm({ initialText: seedBrief.summaryPrompt, briefRev: state?.latestBrief?.revision });
+          }}>{t("进入短片工作稿（内部）", "Open Short-Film Working Copy")}</button>
         </div>}
-        <div onChangeCapture={() => setBriefDirty(true)}>
+        <div
+          onChangeCapture={() => setBriefDirty(true)}
+          onClickCapture={(e) => {
+            if ((e.target as HTMLElement | null)?.closest('button[type="button"]')) setBriefDirty(true);
+          }}
+        >
         <CampaignBriefForm
           key={`${slug}-${state?.latestBrief?.revision ?? 0}`}
           slug={slug}
@@ -300,6 +308,5 @@ export const CampaignWorkspacePanel: React.FC = () => {
         )}
       </div>
     </div>
-    </>
   );
 };

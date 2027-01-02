@@ -157,6 +157,14 @@ impl MediaSource {
     pub(super) fn sha256(&self) -> &str {
         &self.digest
     }
+    pub(super) fn verify_unchanged(&self) -> AppResult<()> {
+        let mut reader = self.candidate.open()?;
+        io::copy(&mut reader, &mut io::sink()).map_err(io_error)?;
+        if reader.finish(&self.candidate)? != self.digest {
+            return Err(changed());
+        }
+        Ok(())
+    }
     pub(super) fn append<W: Write>(&self, tar: &mut tar::Builder<W>, path: &str) -> AppResult<()> {
         checkpoint(0, 1).map_err(AppError::io)?;
         let mut reader = self.candidate.open()?;

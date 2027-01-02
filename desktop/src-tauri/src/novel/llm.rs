@@ -20,7 +20,7 @@ use crate::novel::json_parser::extract_json_payload;
 use crate::novel::llm_errors::{append_request_ledger, classify_llm_error, ledger_entry};
 use crate::novel::llm_log::emit_runtime_log;
 use crate::novel::llm_negotiate::should_halt_fallback;
-use crate::novel::llm_protocols::{resolve_effective_max_tokens, send_protocol_request_tracked};
+use crate::novel::llm_protocols::resolve_effective_max_tokens;
 use crate::novel::llm_stream::StreamCounters;
 use crate::response::{AppError, AppResult};
 use crate::security::config::{resolve_slot_chain, EndpointSpec};
@@ -157,7 +157,8 @@ impl LLMClient {
                 })
             });
 
-            let outcome = send_protocol_request_tracked(&client, spec, system_prompt, user_prompt, expect_json, max_tokens, Some(&counters)).await;
+            let allow_negotiate = attempts > 1;
+            let outcome = crate::novel::llm_protocols::send_protocol_request_with_policy(&client, spec, system_prompt, user_prompt, expect_json, max_tokens, Some(&counters), allow_negotiate).await;
             if let Some(t) = hb_task { t.abort(); }
             let elapsed = (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0;
 
@@ -284,6 +285,25 @@ impl LLMClient {
             }
         }
         Err(AppError::llm(format!("槽位 [{slot}] JSON 调用失败: {}", errors.join(" | "))))
+    }
+
+    /// 单次严格 JSON 请求：仅调用主槽位首端点且只尝试 1 次，绝不自动重试或降级换模（用于短片正式付费转写）。
+    pub(crate) async fn json_single_attempt(
+        &self, slot: &str, step: &str, system_prompt: &str, user_prompt: &str, max_tokens: Option<u32>, policy: JsonPolicy,
+    ) -> AppResult<Value> {
+        let json_sys = format!("{system_prompt}\n\n【JSON 语法硬约束】：顶层必须返回单个完整 JSON Object `{{...}}`，严禁在字符串值内出现未转义英文直双引号 `\"`！");
+        if let Some((_choice, raw)) = self.account_text(slot, step, &json_sys, user_prompt).await? {
+            return account::parse_object(&raw, &policy);
+        }
+        let mut chain = resolve_slot_chain(&self.workspace_root, slot)?;
+        let spec = chain.first_mut().ok_or_else(|| AppError::llm(format!("槽位 [{slot}] 未配置主模型")))?;
+        let limit = production_budget::stage_limit(&policy, step, spec, max_tokens);
+        self.push_log(step, "info", &format!("槽位 [{slot}] 单次正式转写（禁止自动重试与换模）：{}", spec.display_label));
+        let raw = self.chat_one(spec, slot, step, &json_sys, user_prompt, true, 1, limit)
+            .await.map_err(|(e, _)| AppError::llm(format!("槽位 [{slot}] 单次转写失败（未自动重试或换模）: {e}")))?;
+        let mut val = policy.payload(&raw)?;
+        policy.validate(&mut val, &raw).map_err(|r| AppError::llm(format!("{}: {r}", spec.model)))?;
+        Ok(val)
     }
 
     /// 调用零输出 Token 的 Decision 门控端点（区分 Google `/decisions` 与 Qwen `/systemone`，失败显式标 `degraded: true`）。

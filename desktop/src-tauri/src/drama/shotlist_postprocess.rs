@@ -87,6 +87,9 @@ pub fn hydrate_voice_cast_from_disk(proj_dir: &Path, voice_cast: &mut Value) -> 
 
 /// 按 `dialogue_lines` 说话人顺序确定性补全视频块的 `@drama{<cid>#voice/clip-<cid>-ref:<name>}`。
 pub fn bind_block_voice_tokens(block: &mut Value, voice_cast: &Value, spec: VideoModelSpec) {
+    if block["reference_policy"].as_str() == Some("film_planned_v1") {
+        return;
+    }
     let mut locked: HashMap<String, (String, String)> = HashMap::new();
     if let Some(arr) = voice_cast.get("characters").and_then(Value::as_array) {
         for c in arr {

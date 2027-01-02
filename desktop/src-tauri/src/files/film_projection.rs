@@ -81,9 +81,10 @@ pub(super) fn project(
             ));
         }
     }
+    let visual_style = styled["visual_style_anchor"].as_str().unwrap_or("").trim();
     let mut blocks = Vec::new();
     let mut spoken = false;
-    for (i, task) in groups(&board.shots, &plans, spec, &snapshot.commission.content_language)?
+    for (i, task) in groups(&board.shots, &plans, spec, &snapshot.commission.content_language, visual_style)?
         .into_iter()
         .filter(|t| !plans[t.start].card)
         .enumerate()
@@ -95,15 +96,23 @@ pub(super) fn project(
         let dur = (target.ceil() as u32).max(spec.min_sec);
         let mut lines = Vec::new();
         let mut cameras = Vec::new();
-        for s in shots {
+        for (offset, s) in shots.iter().enumerate() {
             let mut speech = Vec::new();
             for d in &s.dialogue {
                 lines.push(json!({"speaker":d.speaker,"line":d.line,"delivery":d.delivery,"vocal_bracket":d.vocal_note}));
                 speech.push(json!({"speaker":d.speaker,"text":d.line,"delivery":d.delivery,"vocal_note":d.vocal_note}));
             }
+            let shot_plan = &plans[task.start + offset];
+            let shot_visual_tags: Vec<String> = shot_plan
+                .declared_order
+                .iter()
+                .filter(|t| task.tags.iter().any(|u| u == *t))
+                .cloned()
+                .collect();
             cameras.push(json!({"id":s.shot_id,"start_ms":ms(s.start_sec)-start,"end_ms":ms(s.end_sec)-start,
                 "frame":s.visual_action,"shot_size":s.shot_size,"camera":s.camera_movement,"voices":speech,
-                "transition":s.transition,"sound":s.ambient_sfx,"music_cue":s.music_cue,"subtitle":s.subtitle_text}));
+                "visual_tags":shot_visual_tags,"transition":s.transition,"sound":s.ambient_sfx,
+                "music_cue":s.music_cue,"subtitle":s.subtitle_text}));
         }
         spoken |= !lines.is_empty();
 
@@ -195,6 +204,7 @@ pub(super) fn verify_canvas(
         .filter(|n| n["type"] == "ai-video");
     for (i, b) in blocks.iter().enumerate() {
         let resolution = input.resolution()?;
+        let expected_prompt = b["prompt"].as_str().unwrap_or("").trim();
         let ok = nodes
             .next()
             .filter(|n| {
@@ -203,7 +213,7 @@ pub(super) fn verify_canvas(
                     && n["data"]["seedanceDuration"] == b["generation_duration_sec"]
             })
             .and_then(|n| n["data"]["prompt"].as_str())
-            .is_some_and(|p| agrees(b, p));
+            .is_some_and(|p| agrees(b, p) && p.trim() == expected_prompt);
         let row_ok = rows
             .next()
             .and_then(|r| r["note"].as_str())
@@ -254,11 +264,7 @@ pub(super) fn check_adaptation(before: &Value, after: &Value, dialect: &str) -> 
         {
             return Err(err());
         }
-        let mut rest = text;
-        for d in a["dialogue_lines"].as_array().into_iter().flatten() {
-            let line = d["line"].as_str().ok_or_else(err)?;
-            rest = rest.split_once(line).ok_or_else(err)?.1;
-        }
+        super::film_h3_contract::verify_adapted_block(i, a, text, dialect)?;
     }
     Ok(())
 }

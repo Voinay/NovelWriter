@@ -24,19 +24,70 @@ pub(crate) fn sf_root(proj_dir: &Path) -> PathBuf {
 }
 
 fn read_typed_strict<T: for<'de> Deserialize<'de>>(path: &Path, label: &str) -> AppResult<Option<T>> {
-    if !path.exists() {
-        return Ok(None);
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(AppError::io(format!("读取 {label} 失败（已拒绝按空状态覆盖）：{e}"))),
+    };
+    // 此处读取的磁盘记录均为对象。禁止 Serde 将数组按字段位置解释成清单或版本记录。
+    if !raw.trim_start().starts_with('{') {
+        return Err(AppError::invalid(format!("{label} 已损坏或格式非法，须为 JSON 对象")));
     }
-    let raw = fs::read_to_string(path)
-        .map_err(|e| AppError::io(format!("读取 {label} 失败（已拒绝按空状态覆盖）：{e}")))?;
     let val: T = serde_json::from_str(&raw)
         .map_err(|e| AppError::invalid(format!("{label} 已损坏或格式非法（已拒绝覆盖或误用）：{e}")))?;
     Ok(Some(val))
 }
 
-/// 严格读取 `manifest.json`：存在但损坏时立即报错，绝不当作未启用覆盖。
+/// 供工作区路由与短片读写共用的清单状态，确保字段类型错误一律判定为损坏只读。
+pub(crate) enum ManifestStatus {
+    Missing,
+    Valid { enabled: bool, current_commission_rev: u32 },
+    Corrupted,
+}
+
+// 只接受历史精简版的已知字段，半写入的新版清单不能降级为旧版。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CompactManifest {
+    enabled: bool,
+    #[serde(default)]
+    current_commission_rev: u32,
+    active_batch_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredManifest {
+    Current(ShortFilmManifest),
+    Compact(CompactManifest),
+}
+
+/// 路由、打开和写前检查共用此解析器。旧清单仅在内存补齐，实际保存时再记录更新时间。
 pub(crate) fn read_manifest_strict(proj_dir: &Path) -> AppResult<Option<ShortFilmManifest>> {
-    read_typed_strict(&sf_root(proj_dir).join("manifest.json"), "state/short_film/manifest.json")
+    let path = sf_root(proj_dir).join("manifest.json");
+    let stored = read_typed_strict(&path, "state/short_film/manifest.json")?;
+    Ok(stored.map(|m| match m {
+        StoredManifest::Current(m) => m,
+        StoredManifest::Compact(m) => ShortFilmManifest {
+            schema_version: "short-film/1.0".into(),
+            enabled: m.enabled,
+            current_commission_rev: m.current_commission_rev,
+            active_batch_id: m.active_batch_id,
+            updated_at: String::new(),
+        },
+    }))
+}
+
+/// 非递归读取清单，读取或解码失败时由工作台启用只读保护。
+pub(crate) fn inspect_manifest_status(proj_dir: &Path) -> ManifestStatus {
+    match read_manifest_strict(proj_dir) {
+        Ok(None) => ManifestStatus::Missing,
+        Ok(Some(m)) => ManifestStatus::Valid {
+            enabled: m.enabled,
+            current_commission_rev: m.current_commission_rev,
+        },
+        Err(_) => ManifestStatus::Corrupted,
+    }
 }
 
 pub(crate) fn list_commission_revisions(proj_dir: &Path) -> Vec<u32> {

@@ -1,6 +1,5 @@
 /** 立项与总纲台。成片要求随项目保存，原稿篇幅由文字创作设置独立决定。 */
 import { createFilmDraft } from "../shortFilm/filmLaunch";
-import { FilmDraftHome } from "../shortFilm/FilmDraftHome";
 import { DurationField } from "../script/DurationField";
 import React, { useEffect, useState } from "react";
 import { ChoiceCardList } from "../greenlight/ChoiceCardList";
@@ -74,8 +73,6 @@ export const SetupPanel: React.FC = () => {
     if (savedPremise.flavor_ids?.length) setFlavorIds(savedPremise.flavor_ids);
     if (savedPremise.reference_check?.ref_title) setRefTitle(savedPremise.reference_check.ref_title);
   }, [activeSlug]); // eslint-disable-line react-hooks/exhaustive-deps -- 只在打开草案时还原，改演员不得覆盖正在编辑的点子。
-  if (activeDetail?.workspace?.shortFilmEnabled && !activeDetail.chapterIndex.length && !activeDetail.workspace.currentBriefRev)
-    return <FilmDraftHome title={activeDetail.overview.seriesTitle} />;
   if (activeDetail && (activeDetail.storyBible?.music_first || activeDetail.chapterIndex.length > 0)) {
     return (
       <ExistingProjectArchiveView
@@ -107,7 +104,7 @@ export const SetupPanel: React.FC = () => {
     try {
       const { data, timestamp } = await fn();
       if (data) {
-        applyUpdatedDetail(data, timestamp);
+        applyUpdatedDetail(data, timestamp, true);
         onDone?.(data);
       }
     } catch (err) {
@@ -330,7 +327,7 @@ export const SetupPanel: React.FC = () => {
                 setBusyLabel(t("正在提交拍板决议...", "Submitting decision..."));
                 try {
                   const { data, timestamp } = await submitGreenlightAnswer(targetSlug.trim(), choice, chCount);
-                  applyUpdatedDetail(data, timestamp);
+                  applyUpdatedDetail(data, timestamp, true);
                   if (data.chapterIndex.length > 0) setActiveStage("novel");
                 } catch (err) {
                   pushToast("error", err instanceof Error ? err.message : String(err));

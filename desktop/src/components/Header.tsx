@@ -28,33 +28,37 @@ import {
 } from "lucide-react";
 
 import { useI18n } from "../i18n";
+import {
+  getSourceLabel,
+  getStageMeta,
+  resolveAvailableSources,
+  resolveVisibleStages,
+  type ProductionSource,
+} from "../store/stageRegistry";
 import { useStudioStore } from "../store/useStudioStore";
 
 import type { StudioStage } from "../types";
 
-const STAGE_ITEMS: Array<{
-  id: StudioStage;
-  zh: string;
-  zhFull: string;
-  en: string;
-  enFull: string;
-  shortcut: string;
-  Icon: typeof Sparkles;
-}> = [
-  { id: "setup", zh: "① 立项", zhFull: "① 立项与总纲", en: "① Setup", enFull: "① Setup & Bible", shortcut: "⌘1", Icon: Sparkles },
-  { id: "novel", zh: "② 小说", zhFull: "② 小说连载台", en: "② Novel", enFull: "② Serial Novel", shortcut: "⌘2", Icon: BookOpen },
-  { id: "script", zh: "③ 剧本", zhFull: "③ 剧本与分镜台", en: "③ Script", enFull: "③ Script & Shots", shortcut: "⌘3", Icon: Clapperboard },
-  { id: "assets", zh: "④ 资产", zhFull: "④ 角色·道具·声乐", en: "④ Cast", enFull: "④ Cast & Audio", shortcut: "⌘4", Icon: Palette },
-  { id: "audiobook", zh: "⑤ 有声", zhFull: "⑤ 有声读物工坊 (纯 .mp3)", en: "⑤ Audio", enFull: "⑤ Audiobook Studio (.mp3)", shortcut: "⌘5", Icon: Headphones },
-  { id: "board", zh: "⑥ 总览", zhFull: "⑥ 资产定妆与音色总览画布", en: "⑥ Board", enFull: "⑥ Master Asset & Voice Board", shortcut: "⌘6", Icon: Layers },
-  { id: "export", zh: "⑦ 导出", zhFull: "⑦ 导出与 AI-Canvas 同步中心", en: "⑦ Export", enFull: "⑦ Export & AI-Canvas Hub", shortcut: "⌘7", Icon: FolderOutput },
-];
+const STAGE_ICONS: Record<StudioStage, typeof Sparkles> = {
+  setup: Sparkles,
+  novel: BookOpen,
+  script: Clapperboard,
+  assets: Palette,
+  audiobook: Headphones,
+  board: Layers,
+  export: FolderOutput,
+};
 
 const headerLabelClass = "hidden @[1360px]/studio-header:inline";
 
 export const Header: React.FC = () => {
   const activeStage = useStudioStore((s) => s.activeStage);
+  const activeSource = useStudioStore((s) => s.activeSource);
   const setActiveStage = useStudioStore((s) => s.setActiveStage);
+  const setActiveSource = useStudioStore((s) => s.setActiveSource);
+  const campaignFilmContext = useStudioStore((s) => s.campaignFilmContext);
+  const filmWorkspace = useStudioStore((s) => s.filmWorkspace);
+  const returnToCampaign = useStudioStore((s) => s.returnToCampaign);
   const theme = useStudioStore((s) => s.theme);
   const toggleTheme = useStudioStore((s) => s.toggleTheme);
   const activeDetail = useStudioStore((s) => s.activeDetail);
@@ -174,11 +178,27 @@ export const Header: React.FC = () => {
           {overview?.contentLanguage && overview.contentLanguage !== "zh-CN" && (
             <span className="ui-badge shrink-0 whitespace-nowrap">{contentLangBadge(overview.contentLanguage)}</span>
           )}
+          {activeDetail?.workspace?.routing?.canSwitchSource && resolveAvailableSources(activeDetail).length > 1 && (
+            <select
+              aria-label={t("切换当前制作来源", "Switch production source")}
+              className="ui-select py-0.5 px-2 text-xs w-auto shrink-0"
+              value={activeSource}
+              onChange={(e) => void setActiveSource(e.target.value as ProductionSource)}
+            >
+              {resolveAvailableSources(activeDetail).map((src) => (
+                <option key={src} value={src}>
+                  {getSourceLabel(src, uiLang === "zh")}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
-        <div className="ui-tabs shrink-0" role="tablist" aria-label={t("七大创作工作区", "7 Workspaces")}>
-          {STAGE_ITEMS.map(({ id, zh, zhFull, en, enFull, shortcut, Icon }) => {
-            const tip = `${t(zhFull, enFull)} (${shortcut})`;
+        <div className="ui-tabs shrink-0" role="tablist" aria-label={t("创作工作台", "Studio Workspaces")}>
+          {resolveVisibleStages(activeDetail, activeSource).map((id) => {
+            const meta = getStageMeta(id, activeSource, activeDetail?.workspace?.projectMode);
+            const Icon = STAGE_ICONS[id];
+            const tip = `${t(meta.zhFull, meta.enFull)} (${meta.shortcut})`;
             return (
               <button
                 key={id}
@@ -187,12 +207,12 @@ export const Header: React.FC = () => {
                 aria-selected={activeStage === id}
                 onClick={() => setActiveStage(id)}
                 className="ui-tab ui-tip justify-center whitespace-nowrap"
-                aria-label={t(zhFull, enFull)}
+                aria-label={t(meta.zhFull, meta.enFull)}
                 data-tip={tip}
                 title={tip}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span className={headerLabelClass}>{t(zh, en)}</span>
+                <span className={headerLabelClass}>{t(meta.zh, meta.en)}</span>
               </button>
             );
           })}
@@ -260,36 +280,46 @@ export const Header: React.FC = () => {
             {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setLogDrawerOpen(!logDrawerOpen)}
-            className={`ui-btn ui-tip px-2 py-1.5 text-xs ${logDrawerOpen ? "ui-btn--primary" : ""}`}
-            aria-label={t("实时运行日志", "Runtime Logs")}
-            data-tip={t("打开/收起模型调用与重试实时日志", "Toggle Live Model & Retry Logs")}
-            title={t("打开/收起实时运行日志", "Toggle live runtime log drawer")}
-          >
+          <button type="button" onClick={() => setLogDrawerOpen(!logDrawerOpen)} className={`ui-btn ui-tip px-2 py-1.5 text-xs ${logDrawerOpen ? "ui-btn--primary" : ""}`} aria-label={t("实时运行日志", "Runtime Logs")} data-tip={t("打开/收起模型调用与重试实时日志", "Toggle Live Model & Retry Logs")} title={t("打开/收起实时运行日志", "Toggle live runtime log drawer")}>
             <Terminal className="w-3.5 h-3.5 shrink-0" />
             <span className={headerLabelClass}>{t("日志", "Logs")}</span>
-            {unreadLogErrors > 0 && (
-              <span className="px-1 rounded-full bg-rose-500 text-white text-[10px] leading-tight">
-                {unreadLogErrors > 9 ? "9+" : unreadLogErrors}
-              </span>
-            )}
+            {unreadLogErrors > 0 && <span className="px-1 rounded-full bg-rose-500 text-white text-[10px] leading-tight">{unreadLogErrors > 9 ? "9+" : unreadLogErrors}</span>}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setSettingsModalOpen(true)}
-            className="ui-btn ui-tip ui-tip--end px-2.5 py-1.5 text-xs"
-            aria-label={t("模型密钥", "API Keys")}
-            data-tip={t("模型、语音与代理设置", "Model, Audio & Proxy Settings")}
-            title={t("模型密钥", "API Keys")}
-          >
+          <button type="button" onClick={() => setSettingsModalOpen(true)} className="ui-btn ui-tip ui-tip--end px-2.5 py-1.5 text-xs" aria-label={t("模型密钥", "API Keys")} data-tip={t("模型、语音与代理设置", "Model, Audio & Proxy Settings")} title={t("模型密钥", "API Keys")}>
             <KeyRound className="w-3.5 h-3.5 shrink-0" />
             <span className={headerLabelClass}>{t("模型密钥", "API Keys")}</span>
           </button>
         </div>
       </div>
+
+      {activeDetail?.workspace?.projectMode === "commercial_campaign" && activeSource === "short_film" && (() => {
+        const sync = filmWorkspace?.slug === activeDetail.overview.slug ? filmWorkspace.briefSync : null;
+        const bound = sync?.linkedBriefRev;
+        const latest = activeDetail.workspace.currentBriefRev ?? campaignFilmContext?.briefRev ?? sync?.latestBriefRev;
+        const outdated = Boolean(sync?.outdated || (bound != null && latest != null && bound !== latest));
+        const bannerText = bound != null
+          ? (outdated && latest != null
+            ? t(`内部工作稿 · 绑定 Brief v${bound}（活动已更新至 v${latest}，不自动批准商业方案）`, `Internal draft · Bound Brief v${bound} (campaign at v${latest}, separate from approval)`)
+            : t(`内部工作稿 · 绑定 Brief v${bound}（不自动批准商业方案）`, `Internal draft · Bound Brief v${bound} (separate from campaign approval)`))
+          : t(`内部工作稿 · 尚未建立短片委托（将关联 Brief v${latest ?? "-"}）`, `Internal draft · Not yet linked (will bind Brief v${latest ?? "-"})`);
+        return (
+          <div className="px-4 py-1.5 border-t border-[var(--studio-border)] bg-[var(--studio-elevated)] flex items-center justify-between gap-3 text-xs">
+            <span className="font-medium text-[var(--studio-warn)]">{bannerText}</span>
+            <button type="button" onClick={() => void returnToCampaign()} className="ui-btn py-0.5 px-2 text-xs">{t("返回活动", "Back to campaign")}</button>
+          </div>
+        );
+      })()}
+
+      {activeDetail?.workspace?.routing?.legacyFilmNotice && (() => {
+        const code = activeDetail.workspace.routing.legacyFilmNotice;
+        const msg = code === "corrupt_manifest"
+          ? t("短片清单 state/short_film/manifest.json 已损坏，已切入只读保护模式，请核对或修复后再继续。", "Corrupted state/short_film/manifest.json detected; workspace locked to read-only protection.")
+          : code === "legacy_film_compat"
+            ? t("检测到短片清单但项目元数据缺少 short_film_enabled 标记，已保留兼容入口，建议核对项目信息。", "Short-film manifest found without short_film_enabled metadata; compatibility entry active.")
+            : code;
+        return <div className="px-4 py-1 border-t border-[var(--studio-border)] bg-[var(--studio-elevated)] text-xs text-[var(--studio-warn)]">{msg}</div>;
+      })()}
 
       {progressEvent && (
         <div className="progress-track" role="progressbar" aria-valuenow={progressEvent.percent}>

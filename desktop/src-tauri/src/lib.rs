@@ -121,6 +121,7 @@ pub fn run() {
             commands::short_film_prod_cmds::short_film_restore_production_cmd,
             commands::short_film_prod_cmds::short_film_review_production_cmd,
             commands::film_delivery_cmds::preflight_film_delivery_cmd,
+            commands::film_delivery_cmds::get_film_projection_cmd,
             commands::film_delivery_cmds::export_film_delivery_cmd,
             commands::drama_cmds::get_voice_catalogs_cmd,
             commands::drama_cmds::sync_archivist_cmd,

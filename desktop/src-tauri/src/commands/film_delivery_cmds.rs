@@ -1,6 +1,7 @@
 //! 短片交付入口。先读取当前版本，可选文本转写，最后在原根目录发布。
 use super::file_worker::{self, READ, WRITE};
 use crate::files::film_delivery::{self, FilmDeliveryInput, FilmPreview, FilmReceipt};
+use crate::files::film_projection_view::{self, FilmProjectionInput, FilmProjectionView};
 use crate::response::IpcResponse;
 use crate::security::path_policy::ensure_trusted_window;
 use crate::StudioAppState;
@@ -24,6 +25,29 @@ pub async fn preflight_film_delivery_cmd(
             let preview = film_delivery::preflight(&root, &input)?;
             file_worker::validate_root_revision(rev)?;
             Ok(preview)
+        })
+        .await;
+    Ok(IpcResponse::from_result(result))
+}
+
+/// 只读短片统一投影（供资产、总览与导出共用，零副作用、绝不调用模型）。
+#[tauri::command]
+pub async fn get_film_projection_cmd(
+    window: WebviewWindow,
+    state: State<'_, StudioAppState>,
+    input: FilmProjectionInput,
+) -> Result<IpcResponse<FilmProjectionView>, String> {
+    if let Err(e) = ensure_trusted_window(&window) {
+        return Ok(IpcResponse::err(e));
+    }
+    let rev = file_worker::current_root_revision();
+    let root = state.root();
+    let result = READ
+        .run(move || {
+            file_worker::validate_root_revision(rev)?;
+            let view = film_projection_view::build_film_projection_view(&root, &input)?;
+            file_worker::validate_root_revision(rev)?;
+            Ok(view)
         })
         .await;
     Ok(IpcResponse::from_result(result))

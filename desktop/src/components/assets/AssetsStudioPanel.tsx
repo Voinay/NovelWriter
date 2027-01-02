@@ -15,13 +15,16 @@ import { BgmStudioEditor } from "./BgmStudioEditor";
 import { CharacterSheetEditor } from "./CharacterSheetEditor";
 import { ScenePropEditor } from "./ScenePropEditor";
 import { VoiceStudioEditor } from "./VoiceStudioEditor";
+import { FilmAssetsNeededView } from "../shortFilm/FilmAssetsNeededView";
 
 import { useI18n } from "../../i18n";
 import { useStudioStore } from "../../store/useStudioStore";
 
 export const AssetsStudioPanel: React.FC = () => {
   const [room, setRoom] = React.useState(false);
+  const [filmScope, setFilmScope] = React.useState<"needed" | "library">("needed");
   const activeDetail = useStudioStore((s) => s.activeDetail);
+  const activeSource = useStudioStore((s) => s.activeSource);
   const tab = useStudioStore((s) => s.assetsTab);
   const setTab = useStudioStore((s) => s.setAssetsTab);
   const busyLabel = useStudioStore((s) => s.busyLabel);
@@ -78,31 +81,54 @@ export const AssetsStudioPanel: React.FC = () => {
               <span>{t("改原著设定与规则", "Edit Bible")}</span>
             </button>
 
-            <button
-              type="button"
-              disabled={Boolean(busyLabel) || activeDetail.chapterIndex.length === 0}
-              onClick={() => void triggerSyncArchivist(false)}
-              className={`ui-btn text-xs ${staleChapters.length > 0 ? "border-[var(--studio-warn)]" : ""}`}
-            >
-              <Compass className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
-              <span>
-                {staleChapters.length > 0
-                  ? t(`🧭 同步变更章节 (待同步第 ${staleChapters.join(",")} 章)`, `🧭 Sync Changed Ch.${staleChapters.join(",")}`)
-                  : t("🧭 专职场记逐章补全角色/道具", "🧭 Sync Chapter Archivist")}
-              </span>
-            </button>
+            {activeSource !== "short_film" && (
+              <>
+                <button
+                  type="button"
+                  disabled={Boolean(busyLabel) || activeDetail.chapterIndex.length === 0}
+                  onClick={() => void triggerSyncArchivist(false)}
+                  className={`ui-btn text-xs ${staleChapters.length > 0 ? "border-[var(--studio-warn)]" : ""}`}
+                >
+                  <Compass className="w-3.5 h-3.5 text-[var(--studio-accent)]" />
+                  <span>
+                    {staleChapters.length > 0
+                      ? t(`🧭 同步变更章节 (待同步第 ${staleChapters.join(",")} 章)`, `🧭 Sync Changed Ch.${staleChapters.join(",")}`)
+                      : t("🧭 专职场记逐章补全角色/道具", "🧭 Sync Chapter Archivist")}
+                  </span>
+                </button>
 
-            <button
-              type="button"
-              disabled={Boolean(busyLabel) || activeDetail.chapterIndex.length === 0}
-              onClick={() => void triggerCompileDrama()}
-              className="ui-btn ui-btn--primary text-xs"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{t("✨ AI 生成/刷新全剧声画设定", "✨ Compile Full Drama Pack")}</span>
-            </button>
+                <button
+                  type="button"
+                  disabled={Boolean(busyLabel) || activeDetail.chapterIndex.length === 0}
+                  onClick={() => void triggerCompileDrama()}
+                  className="ui-btn ui-btn--primary text-xs"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{t("✨ AI 生成/刷新全剧声画设定", "✨ Compile Full Drama Pack")}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
+
+        {activeSource === "short_film" && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className={`ui-btn text-xs ${filmScope === "needed" ? "ui-btn--primary" : ""}`}
+              onClick={() => setFilmScope("needed")}
+            >
+              {t("本片所需（只读投影）", "Needed for This Film")}
+            </button>
+            <button
+              type="button"
+              className={`ui-btn text-xs ${filmScope === "library" ? "ui-btn--primary" : ""}`}
+              onClick={() => setFilmScope("library")}
+            >
+              {t("项目资产库（人物·场景·道具·音色·配乐）", "Project Asset Library")}
+            </button>
+          </div>
+        )}
 
         {roleNotice && (
           <div className="rounded-lg border border-[var(--studio-warn)] bg-[var(--studio-elevated)] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
@@ -118,29 +144,35 @@ export const AssetsStudioPanel: React.FC = () => {
           </div>
         )}
 
-        <div className="ui-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === "characters"} onClick={() => setTab("characters")} className="ui-tab">
-            <Users className="w-3.5 h-3.5" />
-            <span>{t(`角色造型与换装 (${charCount})`, `Characters (${charCount})`)}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === "scenes_props"} onClick={() => setTab("scenes_props")} className="ui-tab">
-            <Clapperboard className="w-3.5 h-3.5" />
-            <span>{t(`场景与道具 (${spCount})`, `Scenes & Props (${spCount})`)}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === "voices"} onClick={() => setTab("voices")} className="ui-tab">
-            <Mic className="w-3.5 h-3.5" />
-            <span>{t(`多语种音色与自建库 (${voiceCount})`, `Voices & Custom Lib (${voiceCount})`)}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === "bgm"} onClick={() => setTab("bgm")} className="ui-tab">
-            <Music className="w-3.5 h-3.5" />
-            <span>{t(`音乐与配乐 (${bgmCount})`, `BGM & Songs (${bgmCount})`)}</span>
-          </button>
-        </div>
+        {activeSource === "short_film" && filmScope === "needed" ? (
+          <FilmAssetsNeededView slug={activeDetail.overview.slug} onOpenLibrary={() => setFilmScope("library")} />
+        ) : (
+          <>
+            <div className="ui-tabs" role="tablist">
+              <button type="button" role="tab" aria-selected={tab === "characters"} onClick={() => setTab("characters")} className="ui-tab">
+                <Users className="w-3.5 h-3.5" />
+                <span>{t(`角色造型与换装 (${charCount})`, `Characters (${charCount})`)}</span>
+              </button>
+              <button type="button" role="tab" aria-selected={tab === "scenes_props"} onClick={() => setTab("scenes_props")} className="ui-tab">
+                <Clapperboard className="w-3.5 h-3.5" />
+                <span>{t(`场景与道具 (${spCount})`, `Scenes & Props (${spCount})`)}</span>
+              </button>
+              <button type="button" role="tab" aria-selected={tab === "voices"} onClick={() => setTab("voices")} className="ui-tab">
+                <Mic className="w-3.5 h-3.5" />
+                <span>{t(`多语种音色与自建库 (${voiceCount})`, `Voices & Custom Lib (${voiceCount})`)}</span>
+              </button>
+              <button type="button" role="tab" aria-selected={tab === "bgm"} onClick={() => setTab("bgm")} className="ui-tab">
+                <Music className="w-3.5 h-3.5" />
+                <span>{t(`音乐与配乐 (${bgmCount})`, `BGM & Songs (${bgmCount})`)}</span>
+              </button>
+            </div>
 
-        {tab === "characters" && <CharacterSheetEditor />}
-        {tab === "scenes_props" && <ScenePropEditor />}
-        {tab === "voices" && <VoiceStudioEditor />}
-        {tab === "bgm" && <BgmStudioEditor key={activeDetail.overview.slug} />}
+            {tab === "characters" && <CharacterSheetEditor />}
+            {tab === "scenes_props" && <ScenePropEditor />}
+            {tab === "voices" && <VoiceStudioEditor />}
+            {tab === "bgm" && <BgmStudioEditor key={activeDetail.overview.slug} />}
+          </>
+        )}
       </div>
     </div>
   );

@@ -64,6 +64,22 @@ pub(crate) async fn run_with_effort_guard<F, Fut>(
     protocol: &str,
     model: &str,
     pinned: bool,
+    payload: Map<String, Value>,
+    send_step: F,
+) -> ProtocolOutcome
+where
+    F: FnMut(Map<String, Value>) -> Fut,
+    Fut: Future<Output = HttpStepOutcome>,
+{
+    run_with_policy(protocol, model, pinned, true, payload, send_step).await
+}
+
+/// 可选关闭 400/422 参数协商与流式降级重发（`allow_negotiate = false` 时严格最多 1 次物理 HTTP 发送）。
+pub(crate) async fn run_with_policy<F, Fut>(
+    protocol: &str,
+    model: &str,
+    pinned: bool,
+    allow_negotiate: bool,
     mut payload: Map<String, Value>,
     mut send_step: F,
 ) -> ProtocolOutcome
@@ -73,8 +89,9 @@ where
 {
     let mut attempts = Vec::new();
     let mut applied_changes: Vec<String> = Vec::new();
+    let max_rounds = if allow_negotiate { 4 } else { 1 };
 
-    for _ in 0..4 {
+    for _ in 0..max_rounds {
         let t0 = Instant::now();
         let step = send_step(payload.clone()).await;
         let elapsed = round_sec(t0);
@@ -94,7 +111,7 @@ where
             HttpStepOutcome::HttpError { status, body } => {
                 let brief = redact_error_text(&body);
                 let mut err_msg = format!("HTTP {status} ({model}): {brief}");
-                if status == 400 || status == 422 {
+                if allow_negotiate && (status == 400 || status == 422) {
                     let effort = |p: &Map<String, Value>| {
                         ["reasoning", "reasoning_effort", "thinking", "enable_thinking"]
                             .map(|key| p.get(key).cloned())
@@ -131,7 +148,8 @@ where
                 return ProtocolOutcome { result: Err(err_msg), attempts, may_have_billed: false };
             }
             HttpStepOutcome::StreamOrParseError { message, received_any_bytes } => {
-                let can_drop_stream = protocol == "openai_responses"
+                let can_drop_stream = allow_negotiate
+                    && protocol == "openai_responses"
                     && !received_any_bytes
                     && payload.contains_key("stream")
                     && (message.contains("非合法 JSON") || message.contains("stream"));

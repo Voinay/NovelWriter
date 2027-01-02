@@ -278,6 +278,7 @@ pub async fn save_or_polish_chapter(
     instruction: Option<&str>,
 ) -> AppResult<ProjectDetail> {
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
+    crate::novel::workspace_descriptor::ensure_workspace_action(&proj_dir, "edit_chapters")?;
     let bible = read_json_opt(&proj_dir.join("story_bible.json")).unwrap_or_else(|| json!({}));
     let profile = load_creation_profile(&proj_dir, &bible);
     let client = LLMClient::new(workspace_root, Some(proj_dir.join("logs")));
@@ -296,6 +297,7 @@ pub async fn save_or_polish_chapter(
     };
     let final_text = if is_chinese_content(&profile.content_language) { normalize_cn_quotes(&raw_final) } else { raw_final };
 
+    crate::novel::workspace_descriptor::ensure_workspace_action(&proj_dir, "edit_chapters")?;
     let ch_path = proj_dir.join("chapters").join(format!("ch_{chapter_num:03}.md"));
     let old_text = fs::read_to_string(&ch_path).unwrap_or_default();
     atomic_write_text(&ch_path, &format!("{final_text}\n"))?;

@@ -28,7 +28,7 @@ use crate::files::project_archive::{
 };
 use crate::files::project_archive::sync_delivery::{self, SyncReceipt, SyncTarget, SyncTicket};
 use crate::novel::detail::ProjectDetail;
-use crate::response::{AppError, IpcResponse};
+use crate::response::{AppError, AppResult, IpcResponse};
 use crate::security::path_policy::ensure_trusted_window;
 use crate::StudioAppState;
 
@@ -98,50 +98,40 @@ pub async fn adapt_episode_prompt_dialects_cmd(
 
 /// 保存用户在界面修改的分集剧本与分镜块。
 #[tauri::command]
-pub async fn save_drama_pack_cmd(
-    window: WebviewWindow,
-    slug: String,
-    drama_pack: Value,
-) -> IpcResponse<ProjectDetail> {
+pub async fn save_drama_pack_cmd(window: WebviewWindow, slug: String, drama_pack: Value) -> IpcResponse<ProjectDetail> {
     super::file_worker::project_write(window, move |root, _| {
+        ensure_writable(root, &slug)?;
         save_drama_pack_doc(root, &slug, drama_pack)
     }).await
 }
 
 /// 保存用户在界面修改的人物、场景、道具定妆设定。
 #[tauri::command]
-pub async fn save_styled_assets_cmd(
-    window: WebviewWindow,
-    slug: String,
-    styled_assets: Value,
-) -> IpcResponse<ProjectDetail> {
-    super::file_worker::project_write(window, move |root, _| {
-        save_styled_assets_doc(root, &slug, styled_assets)
-    }).await
+pub async fn save_styled_assets_cmd(window: WebviewWindow, slug: String, styled_assets: Value) -> IpcResponse<ProjectDetail> {
+    super::file_worker::project_write(window, move |root, _| save_styled_assets_doc(root, &slug, styled_assets)).await
 }
 
 /// 保存用户在界面修改的双方向配乐与主题曲歌词。
 #[tauri::command]
-pub async fn save_music_pack_cmd(
-    window: WebviewWindow,
-    slug: String,
-    music_pack: Value,
-) -> IpcResponse<ProjectDetail> {
+pub async fn save_music_pack_cmd(window: WebviewWindow, slug: String, music_pack: Value) -> IpcResponse<ProjectDetail> {
     super::file_worker::project_write(window, move |root, _| {
+        ensure_writable(root, &slug)?;
         save_music_pack_doc(root, &slug, music_pack)
     }).await
 }
 
 /// 保存用户在界面修改的角色音色与捏音色 Prompt 表。
 #[tauri::command]
-pub async fn save_voice_cast_cmd(
-    window: WebviewWindow,
-    slug: String,
-    voice_cast: Value,
-) -> IpcResponse<ProjectDetail> {
+pub async fn save_voice_cast_cmd(window: WebviewWindow, slug: String, voice_cast: Value) -> IpcResponse<ProjectDetail> {
     super::file_worker::project_write(window, move |root, _| {
+        ensure_writable(root, &slug)?;
         save_voice_cast_doc(root, &slug, voice_cast)
     }).await
+}
+
+fn ensure_writable(root: &std::path::Path, slug: &str) -> AppResult<()> {
+    let proj = crate::security::path_policy::resolve_project_dir(root, slug, true)?;
+    crate::novel::workspace_descriptor::ensure_project_writable(&proj).map(|_| ())
 }
 
 /// 使用捏音色 Prompt 在线创建全新角色音色（MiniMax Voice Design）。

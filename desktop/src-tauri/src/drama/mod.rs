@@ -2,6 +2,7 @@
 
 mod output_rows;
 pub(crate) mod h3_sections;
+pub(crate) mod film_h3_dialogue;
 pub mod archivist;
 pub mod asset_dedup;
 mod asset_identity;

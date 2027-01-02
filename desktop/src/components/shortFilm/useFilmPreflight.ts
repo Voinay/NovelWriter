@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   filmProduction, type DeliveryInput, type DeliveryPreview,
 } from "../../services/filmProductionService";
+import { useStudioStore } from "../../store/useStudioStore";
 
 type Result = { request: DeliveryInput; attempt: number; plan?: DeliveryPreview; error?: string };
 
@@ -16,7 +17,10 @@ export function useFilmPreflight(request: DeliveryInput, enabled: boolean) {
     const timer = window.setTimeout(() => {
       void filmProduction.preflight(request).then(({ data, timestamp }) => {
         if (!active) return;
-        if (timestamp < stamp.current) throw new Error("预检结果已过期，请重新核对。");
+        if (timestamp < stamp.current) {
+          const en = useStudioStore.getState().uiLang === "en";
+          throw new Error(en ? "Preflight result is stale; please review again." : "预检结果已过期，请重新核对。");
+        }
         stamp.current = timestamp;
         setResult({ request, attempt, plan: data });
       }).catch((e: unknown) => {

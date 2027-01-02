@@ -12,12 +12,14 @@ import { createGenerationSlice, type GenerationSlice } from "./store.generation"
 import { createProjectSlice, type ProjectSlice } from "./store.projects";
 import { createToastSlice, type ToastSlice } from "./store.toast";
 import { createUISlice, type UISlice } from "./store.ui";
+import { createWorkspaceSlice, type WorkspaceSlice } from "./store.workspace";
 
-export type StudioStoreState = ProjectSlice & UISlice & ToastSlice & GenerationSlice;
+export type StudioStoreState = ProjectSlice & UISlice & WorkspaceSlice & ToastSlice & GenerationSlice;
 
 export const useStudioStore = create<StudioStoreState>()((...args) => ({
   ...createToastSlice(...args),
   ...createUISlice(...args),
+  ...createWorkspaceSlice(...args),
   ...createGenerationSlice(...args),
   ...createProjectSlice(...args),
 }));

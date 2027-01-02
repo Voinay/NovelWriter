@@ -10,7 +10,7 @@ use std::fs::File;
 
 impl Material {
     /// 预检和正式交付共用逐段统计，包括待定妆卡和实际音色时长。
-    pub(super) fn preview(&self, input: &FilmDeliveryInput) -> AppResult<FilmPreview> {
+    pub(crate) fn preview(&self, input: &FilmDeliveryInput) -> AppResult<FilmPreview> {
         let spec = crate::drama::video_prompt_adapter::resolve_video_model_spec(&input.dialect);
         let blocks = self.pack["episodes"][0]["video_15s_blocks"]
             .as_array()
@@ -24,6 +24,7 @@ impl Material {
                 .into(),
             card_count,
             caption_count,
+            plan_hash: self.input_assets_sha256.clone(),
             max_sec: u64::from(spec.max_sec),
             max_images: spec.max_images,
             max_audios: spec.max_audios,
@@ -150,12 +151,19 @@ impl Material {
             &out.join("逐段参考.json"),
             &json!({
                 "model":input.dialect, "resolution":input.resolution()?, "aspect":input.aspect,
+                "promptStage": receipt.prompt_stage,
                 "edit":blocks.iter().map(|b|json!({"range":b["time_range"],"requestedSec":b["generation_duration_sec"],
                     "targetSec":b["target_duration_sec"],"trim":b["trim_hint"]})).collect::<Vec<_>>(),
                 "storyboardSha":board.content_sha256, "shots":receipt.references,
                 "bindings":blocks.iter().map(|b|&b["referenced_assets"]).collect::<Vec<_>>(),
             }),
         )?;
+        let stage_note = if receipt.prompt_stage == "adapted_formal" {
+            "提示词阶段：正式适配稿（已通过模型方言合同校验）"
+        } else {
+            "提示词阶段：本地草稿（未调用文本模型转写，适合定妆准备与结构预检）"
+        };
+        atomic_write_text(&out.join("交付说明.txt"), &format!("目标模型：{}\n{stage_note}\n", input.dialect))?;
         let tracks = if input.music {
             load_generated_music_files(dir)?
         } else {
@@ -206,9 +214,11 @@ impl Material {
             include_illustrated_audiobook: false,
             ..Default::default()
         };
+        let stage_tag = if receipt.prompt_stage == "adapted_formal" { "formal" } else { "draft" };
+        let pkg_title = format!("{title} [{}]", if receipt.prompt_stage == "adapted_formal" { "正式" } else { "草稿" });
         let pkg = build_v4_project_package(
             &input.slug,
-            &title,
+            &pkg_title,
             script,
             &self.styled,
             &self.pack,
@@ -231,7 +241,7 @@ impl Material {
             return Err(AppError::archive("短片剪辑底稿未能写入，已停止发布"));
         }
         let name = format!(
-            "{}{}.aicanvas",
+            "{}{}-{stage_tag}.aicanvas",
             if commercial { "内部工作稿-" } else { "" },
             input.slug
         );
@@ -258,4 +268,46 @@ fn write_media(out: &Path, rel: &str, media: &Payload) -> AppResult<()> {
     let path = out.join(rel);
     fs::create_dir_all(path.parent().unwrap()).map_err(io)?;
     media.write_native(File::create_new(path).map_err(io)?)
+}
+
+/// 按实际生效的规范化输入（画风结果、按开关启用的资产/音色/配乐及已绑媒体摘要）计算交付计划指纹。
+pub(super) fn compute_plan_hash(
+    dir: &Path, input: &FilmDeliveryInput, snap: &Snapshot, assets: Option<&BuiltDramaAssets>,
+) -> AppResult<String> {
+    if input.format == "script" { return Ok("script_only".into()); }
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let res = input.resolution()?;
+    for part in [input.format.as_str(), input.dialect.as_str(), input.aspect.as_str(), res,
+        snap.commission.commission_hash.as_str(), snap.script.content_sha256.as_str(),
+        snap.storyboard.as_ref().map_or("", |b| b.content_sha256.as_str())] {
+        h.update(part.as_bytes());
+        h.update(b"\0");
+    }
+    h.update([u8::from(input.options.local_sound), u8::from(input.assets), u8::from(input.voices), u8::from(input.music)]);
+    let proj_styled = asset_doc(dir, "styled_assets.json")?;
+    let mut eff = json!({});
+    super::super::film_visual::apply_with_project_style(&mut eff, input.options.visual_style.trim(), &snap.commission.raw_request, proj_styled.as_ref());
+    for key in ["visual_style_anchor", "visual_style_source", "visual_style_locked"] {
+        h.update(eff[key].to_string().as_bytes());
+        h.update(b"\0");
+    }
+    if input.assets {
+        if let Some(ref s) = proj_styled { h.update(serde_json::to_string(s).unwrap_or_default().as_bytes()); }
+    }
+    if input.voices {
+        if let Some(ref v) = asset_doc(dir, "voice_casting.json")? { h.update(serde_json::to_string(v).unwrap_or_default().as_bytes()); }
+    }
+    if input.music {
+        if let Some(ref mp) = asset_doc(dir, "music_pack.json")? { h.update(serde_json::to_string(mp).unwrap_or_default().as_bytes()); }
+        for (id, rel, src) in load_generated_music_files(dir)? {
+            h.update(id.as_bytes()); h.update(rel.as_bytes()); h.update(src.sha256().as_bytes());
+        }
+    }
+    if let Some(a) = assets {
+        let mut sorted: Vec<(&str, &str)> = a.media_blobs.iter().map(|b| (b.media_id.as_str(), b.source.sha256())).collect();
+        sorted.sort_unstable();
+        for (id, dig) in sorted { h.update(id.as_bytes()); h.update(dig.as_bytes()); }
+    }
+    Ok(format!("{:x}", h.finalize()))
 }

@@ -334,10 +334,13 @@ pub async fn ensure_initial_styled_assets(client: &LLMClient, proj_dir: &Path, c
 /// 保存用户在「角色·场景·道具台」对 `styled_assets.json` 所做的任意可视化增删改。
 pub fn save_styled_assets_doc(workspace_root: &Path, slug: &str, mut styled_assets: Value) -> AppResult<ProjectDetail> {
     let proj_dir = resolve_project_dir(workspace_root, slug, true)?;
-    if let Some(arr) = styled_assets.get_mut("scene_sheets").and_then(Value::as_array_mut) { sanitize_scene_parent_links(arr); }
-    styled_assets["from_bible_seed"] = json!(false);
-    styled_assets["updated_at"] = json!(utc_now_iso());
-    atomic_write_json(&proj_dir.join("drama").join("styled_assets.json"), &styled_assets)?;
+    crate::drama::campaign::locks::with_project_lock(&proj_dir, || {
+        crate::novel::workspace_descriptor::ensure_project_writable(&proj_dir)?;
+        if let Some(arr) = styled_assets.get_mut("scene_sheets").and_then(Value::as_array_mut) { sanitize_scene_parent_links(arr); }
+        styled_assets["from_bible_seed"] = json!(false);
+        styled_assets["updated_at"] = json!(utc_now_iso());
+        atomic_write_json(&proj_dir.join("drama").join("styled_assets.json"), &styled_assets)
+    })?;
     get_project_detail(workspace_root, slug)
 }
 

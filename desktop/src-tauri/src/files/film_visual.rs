@@ -187,17 +187,30 @@ pub(super) fn extract_commission_style(raw_request: &str) -> Option<String> {
 }
 
 /// 共同接口：按「显式覆盖 > 项目继承 > 原话显式视觉线索 > 无强制风格」把视觉风格注入 `styled`。
+#[cfg(test)]
 pub(super) fn apply(styled: &mut Value, style_override: &str, raw_request: &str) {
+    let snapshot = styled.clone();
+    apply_with_project_style(styled, style_override, raw_request, Some(&snapshot));
+}
+
+/// 先基于完整项目资产元数据判定真实继承画风，再注入目标 `styled`（保证 `assets=false` 与 `assets=true` 画风一致）。
+pub(super) fn apply_with_project_style(
+    styled: &mut Value,
+    style_override: &str,
+    raw_request: &str,
+    project_styled: Option<&Value>,
+) {
     if !styled.is_object() {
         *styled = json!({});
     }
-    let existing = styled
+    let style_src = project_styled.unwrap_or(styled);
+    let existing = style_src
         .get("visual_style_anchor")
         .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or("")
         .to_string();
-    let has_sheets = has_existing_project_sheets(styled);
+    let has_sheets = has_existing_project_sheets(style_src);
     let inherited =
         !existing.is_empty() && (!SYNTHETIC_STYLE_DEFAULTS.contains(&existing.as_str()) || has_sheets);
 

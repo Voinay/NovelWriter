@@ -142,7 +142,7 @@ export async function createZeroChapterCampaignDraft(
     await saveCampaignBrief(slug, brief, null);
     await refreshProjects();
     await selectProject(slug, true);
-    setActiveStage("novel");
+    setActiveStage("setup");
     pushToast("success", "已建立零章活动草稿（0 费用，授权默认待确认），进入 Brief 与选稿台！");
   } catch (err) {
     pushToast("error", err instanceof Error ? err.message : String(err));

@@ -12,8 +12,8 @@ import { initialLength } from "../../types/cutLength";
 import { ScriptConfigBar } from "./ScriptConfigBar";
 
 import { adaptEpisodePromptDialects, fetchChapterFull, recompileSingleEpisode, saveDramaPack } from "../../services/studioService";
+import { registerUnsavedGuard, unregisterUnsavedGuard } from "../../store/unsavedGuard";
 import { useStudioStore } from "../../store/useStudioStore";
-
 import type { ChapterFull, DramaPack, ScriptCompileConfig } from "../../types";
 
 export const ScriptStudioPanel: React.FC = () => {
@@ -51,6 +51,11 @@ export const ScriptStudioPanel: React.FC = () => {
     setDirty(false);
     setDraftPack(activeDetail?.dramaPack ? structuredClone(activeDetail.dramaPack) : null);
   }, [activeDetail?.dramaPack, activeDetail?.overview.slug]);
+  useEffect(() => {
+    if (!dirty) { unregisterUnsavedGuard("novel-script"); return; }
+    registerUnsavedGuard("novel-script", "剧本与分镜有未保存修改 / Script & storyboard edits unsaved", false);
+    return () => unregisterUnsavedGuard("novel-script");
+  }, [dirty]);
   useEffect(() => {
     if (activeDetail?.dramaPack) {
       const cloned = activeDetail.dramaPack;
@@ -91,11 +96,7 @@ export const ScriptStudioPanel: React.FC = () => {
   }, [activeDetail, preloadedChapter, targetChNum]);
 
   if (!activeDetail) {
-    return (
-      <div className="h-full flex items-center justify-center text-sm text-[var(--studio-text-muted)]">
-        请先在左侧书架选择一部作品。
-      </div>
-    );
+    return <div className="h-full flex items-center justify-center text-sm text-[var(--studio-text-muted)]">请先在左侧书架选择一部作品。</div>;
   }
 
   const matchedChapter = preloadedChapter ?? lazyChapter ?? undefined;

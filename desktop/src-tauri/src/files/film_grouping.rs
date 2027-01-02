@@ -8,6 +8,7 @@ pub(crate) struct FramePlan {
     pub(super) card: bool,
     pub(super) required: Vec<String>,
     pub(super) optional: Vec<String>,
+    pub(super) declared_order: Vec<String>,
     pub(super) speakers: Vec<String>,
     pub(super) audio: Vec<(String, u64)>,
     pub(super) text: Vec<String>,
@@ -18,6 +19,9 @@ pub(crate) struct FramePlan {
 
 impl FramePlan {
     pub(super) fn add(&mut self, tag: &str, required: bool) {
+        if !self.declared_order.iter().any(|s| s == tag) {
+            self.declared_order.push(tag.into());
+        }
         if required {
             self.optional.retain(|s| s != tag);
         }
@@ -64,6 +68,7 @@ fn candidate(
     plans: &[FramePlan],
     spec: VideoModelSpec,
     lang: &str,
+    visual_style: &str,
     start: usize,
 ) -> Result<Task, String> {
     let mut merged = FramePlan::default();
@@ -120,7 +125,10 @@ fn candidate(
     }
     let mut prompt;
     loop {
-        prompt = sanitize_dialect_prompt(&format_prompt(shots, plans, &tags, &audio, spec, lang), spec);
+        prompt = sanitize_dialect_prompt(
+            &format_prompt(shots, plans, &tags, &audio, spec, lang, visual_style),
+            spec,
+        );
         if prompt.chars().count() <= spec.max_prompt_chars {
             break;
         }
@@ -180,6 +188,7 @@ pub(super) fn groups(
     plans: &[FramePlan],
     spec: VideoModelSpec,
     lang: &str,
+    visual_style: &str,
 ) -> AppResult<Vec<Task>> {
     let n = shots.len();
     if n == 0 || n != plans.len() {
@@ -188,7 +197,7 @@ pub(super) fn groups(
     let max = i64::from(spec.max_sec) * 1000;
     let mut issues = timing_issues(shots, spec, plans.iter().any(|p| p.card));
     for (i, s) in shots.iter().enumerate() {
-        if let Err(e) = candidate(&shots[i..=i], &plans[i..=i], spec, lang, i) {
+        if let Err(e) = candidate(&shots[i..=i], &plans[i..=i], spec, lang, visual_style, i) {
             issues.push(format!(
                 "第 {} 镜（{}）无法交付给 {}。{e}",
                 i + 1,
@@ -233,7 +242,7 @@ pub(super) fn groups(
                 }
                 crossings += usize::from(different(left, right));
             }
-            let task = match candidate(&shots[i..=j], &plans[i..=j], spec, lang, i) {
+            let task = match candidate(&shots[i..=j], &plans[i..=j], spec, lang, visual_style, i) {
                 Ok(t) => t,
                 Err(_) => break,
             };
@@ -279,15 +288,15 @@ mod tests {
         let b = ("@drama{b#voice/c:乙}".to_string(), 8_000);
         plans[0].audio = vec![a.clone(), a.clone()];
         plans[1].audio = vec![a.clone()];
-        let tasks = groups(&shots, &plans, h3, "zh").unwrap();
+        let tasks = groups(&shots, &plans, h3, "zh", "").unwrap();
         assert_eq!(
             (tasks.len(), tasks[0].tags.len(), tasks[0].audio_ms),
             (1, 1, 8000)
         );
         plans[1].audio = vec![b.clone()];
-        assert_eq!(groups(&shots, &plans, h3, "zh").unwrap().len(), 2);
+        assert_eq!(groups(&shots, &plans, h3, "zh", "").unwrap().len(), 2);
         plans[1].audio.push(a);
-        assert!(groups(&shots, &plans, h3, "zh")
+        assert!(groups(&shots, &plans, h3, "zh", "")
             .err()
             .unwrap()
             .message
@@ -295,14 +304,14 @@ mod tests {
         plans[1].audio = (0..4)
             .map(|i| (format!("@drama{{c{i}#voice/c:人{i}}}"), 500))
             .collect();
-        assert!(groups(&shots, &plans, h3, "zh")
+        assert!(groups(&shots, &plans, h3, "zh", "")
             .err()
             .unwrap()
             .message
             .contains("4/3"));
         let sd = resolve_video_model_spec("seedance_2_5");
         plans[1].required = (0..27).map(|i| format!("@drama{{p{i}:物{i}}}")).collect();
-        assert!(groups(&shots, &plans, sd, "zh")
+        assert!(groups(&shots, &plans, sd, "zh", "")
             .err()
             .unwrap()
             .message

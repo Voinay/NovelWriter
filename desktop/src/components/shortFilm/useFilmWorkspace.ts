@@ -1,7 +1,7 @@
 /** 同一工作区内串行提交。离开项目、刷新与重复挂载时抛弃迟到的视图，不取消后台保存。 */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
-import { setUnsavedEditGuard } from "../../store/unsavedGuard";
+import { registerUnsavedGuard, unregisterUnsavedGuard } from "../../store/unsavedGuard";
 import { shortFilm } from "../../services/shortFilmService";
 import type { ShortFilmWorkspaceState } from "../../types/shortFilm";
 
@@ -53,16 +53,17 @@ export function useFilmWorkspace(slug: string) {
 
 export function useFilmUnsaved(dirty: boolean, cached = false) {
   const { t } = useI18n();
+  const guardId = useId();
   const msg = t("短片方案有未保存的修改", "This film has unsaved changes");
   useEffect(() => {
     if (!dirty) return;
-    setUnsavedEditGuard(msg, cached);
+    registerUnsavedGuard(`film:${guardId}`, msg, cached);
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => {
       window.removeEventListener("beforeunload", warn);
-      setUnsavedEditGuard(null);
+      unregisterUnsavedGuard(`film:${guardId}`);
     };
-  }, [dirty, cached, msg]);
+  }, [dirty, cached, msg, guardId]);
 }
 

@@ -5,7 +5,8 @@
  */
 
 import { draftPlan } from "../services/castPlan";
-import { confirmLeaveUnsaved } from "./unsavedGuard";
+import { resolveAvailableSources, resolveDefaultWorkspace, resolveVisibleStages } from "./stageRegistry";
+import { clearAllUnsavedGuards, confirmLeaveUnsavedAsync, getUnsavedEditGuard } from "./unsavedGuard";
 import type { StateCreator } from "zustand";
 
 import {
@@ -19,6 +20,7 @@ import {
 import type { GenerationSlice } from "./store.generation";
 import type { ToastSlice } from "./store.toast";
 import type { UISlice } from "./store.ui";
+import type { WorkspaceSlice } from "./store.workspace";
 import type {
   AiCanvasExportOptions, ContentLanguageOption, CustomVoiceEntry,
   ExportBundleReceipt, GeneralExportOptions, GeneralExportReceipt,
@@ -41,11 +43,11 @@ export interface ProjectSlice {
   lastExportReceipt: ExportBundleReceipt | null;
   bootstrapStudio: () => Promise<void>;
   refreshProjects: () => Promise<boolean>;
-  startNewProjectDraft: () => void;
+  startNewProjectDraft: () => Promise<boolean>;
   selectProject: (slug: string, autoPickStage?: boolean) => Promise<void>;
   renameProject: (slug: string, newTitle: string) => Promise<boolean>;
   deleteProject: (slug: string) => Promise<boolean>;
-  applyUpdatedDetail: (detail: ProjectDetail, timestamp: number) => void;
+  applyUpdatedDetail: (detail: ProjectDetail, timestamp: number, activateIfEmpty?: boolean) => void;
   setActiveChapterNum: (chapterNum: number) => void;
   setSettingsState: (settings: MaskedSettingsView) => void;
   setCustomVoices: (voices: CustomVoiceEntry[]) => void;
@@ -55,7 +57,7 @@ export interface ProjectSlice {
   triggerExportBundle: (opts?: AiCanvasExportOptions) => Promise<ExportBundleReceipt | null>;
 }
 
-type FullState = ProjectSlice & UISlice & ToastSlice & GenerationSlice;
+type FullState = ProjectSlice & UISlice & WorkspaceSlice & ToastSlice & GenerationSlice;
 
 export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> = (set, get) => {
   // 每个 store 独立计数。A → B → A 时，同名项目也不能接收前一次的回包。
@@ -120,54 +122,45 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
       }
     },
 
-    startNewProjectDraft: () => {
-      if (!confirmLeaveUnsaved("新建作品草稿")) return;
+    startNewProjectDraft: async () => {
+      const label = get().uiLang === "en" ? "creating a new project draft" : "新建作品草稿";
+      if (!(await confirmLeaveUnsavedAsync(label, get().uiLang))) return false;
+      clearAllUnsavedGuards();
       ++selection;
-      set({
-        invitation: null,
-        activeSlug: null,
-        activeDetail: null,
-        lastGeneralReceipt: null,
-        lastExportReceipt: null,
-        bibleUpdatedHint: false,
-        activeStage: "setup",
-      });
+      get().resetWorkspaceForProject("chapters", "setup");
+      set({ invitation: null, activeSlug: null, activeDetail: null, lastGeneralReceipt: null, lastExportReceipt: null, bibleUpdatedHint: false });
+      return true;
     },
     selectProject: async (slug, autoPickStage = false) => {
       const changed = get().activeSlug !== slug;
-      if (changed && !confirmLeaveUnsaved("切换作品")) return;
+      if (!changed && autoPickStage && get().activeDetail?.overview.slug === slug) return;
+      if (changed && !(await confirmLeaveUnsavedAsync(get().uiLang === "en" ? "switching projects" : "切换作品", get().uiLang))) return;
+      if (changed) { clearAllUnsavedGuards(); get().clearFilmSession(); }
       const selected = ++selection;
-      set({
-        activeSlug: slug,
-        ...(changed ? { invitation: null, activeDetail: null, detailTimestamp: 0, lastGeneralReceipt: null, lastExportReceipt: null } : {}),
-        bibleUpdatedHint: false,
-      });
+      set({ activeSlug: slug, ...(changed ? { invitation: null, activeDetail: null, detailTimestamp: 0, lastGeneralReceipt: null, lastExportReceipt: null } : {}), bibleUpdatedHint: false });
       const baseline = get().detailTimestamp;
       try {
         const { data, timestamp } = await fetchProjectDetail(slug);
         if (selected !== selection || get().activeSlug !== slug || get().detailTimestamp !== baseline) return;
         const firstChapter = data.chapterIndex[0]?.chapterNum ?? data.chapters[0]?.chapterNum ?? 1;
+        const def = resolveDefaultWorkspace(data);
+        if (changed) {
+          const visible = resolveVisibleStages(data, def.source);
+          const nextStage = autoPickStage || !visible.includes(get().activeStage) ? def.stage : get().activeStage;
+          get().resetWorkspaceForProject(def.source, nextStage, def.assetsTab);
+        } else {
+          const curSource = resolveAvailableSources(data).includes(get().activeSource) ? get().activeSource : def.source;
+          const visible = resolveVisibleStages(data, curSource);
+          if (curSource !== get().activeSource || !visible.includes(get().activeStage)) {
+            set({ activeSource: curSource, activeStage: visible.includes(get().activeStage) ? get().activeStage : def.stage });
+          }
+        }
         set((state) => {
           const exists = state.projects.some((p) => p.slug === data.overview.slug);
-          const nextProjects = exists
-            ? state.projects.map((p) => (p.slug === data.overview.slug ? data.overview : p))
-            : [data.overview, ...state.projects];
-          return {
-            projects: nextProjects,
-            activeDetail: data,
-            invitation: draftPlan(data),
-            detailTimestamp: timestamp,
-            activeChapterNum: firstChapter,
-          };
+          const nextProjects = exists ? state.projects.map((p) => (p.slug === data.overview.slug ? data.overview : p)) : [data.overview, ...state.projects];
+          return { projects: nextProjects, activeDetail: data, invitation: draftPlan(data), detailTimestamp: timestamp, activeChapterNum: firstChapter };
         });
-        if (autoPickStage) {
-          if (data.storyBible?.music_first) return set({ activeStage: "assets", assetsTab: "bgm" });
-          const ws = data.workspace;
-          const isCampaignWork =
-            (ws?.projectMode === "ip_story" || ws?.projectMode === "commercial_campaign") &&
-            (ws?.currentBriefRev != null || ws?.deliveryKind === "copy_only" || ws?.shortFilmEnabled === true);
-          set({ activeStage: data.chapterIndex.length > 0 || isCampaignWork ? "novel" : "setup" });
-        }
+        if (changed && def.source === "short_film") void get().loadFilmSession(slug, true);
       } catch (err) {
         if (selected !== selection) return;
         get().pushToast("error", err instanceof Error ? err.message : String(err));
@@ -223,28 +216,17 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
       }
     },
 
-    applyUpdatedDetail: (detail, timestamp) => {
+    applyUpdatedDetail: (detail, timestamp, activateIfEmpty = false) => {
       set((state) => {
-        if (timestamp < state.detailTimestamp && state.activeSlug === detail.overview.slug) {
-          return state;
-        }
-        const hasCurrent = detail.chapterIndex.some((c) => c.chapterNum === state.activeChapterNum);
-        const nextCh =
-          state.activeSlug === detail.overview.slug && hasCurrent
-            ? state.activeChapterNum
-            : detail.chapterIndex[detail.chapterIndex.length - 1]?.chapterNum ?? 1;
         const exists = state.projects.some((p) => p.slug === detail.overview.slug);
-        const nextProjects = exists
-          ? state.projects.map((p) => (p.slug === detail.overview.slug ? detail.overview : p))
-          : [detail.overview, ...state.projects];
-        return {
-          projects: nextProjects,
-          activeSlug: detail.overview.slug,
-          activeDetail: detail,
-          invitation: draftPlan(detail),
-          detailTimestamp: timestamp,
-          activeChapterNum: nextCh,
-        };
+        const nextProjects = exists ? state.projects.map((p) => (p.slug === detail.overview.slug ? detail.overview : p)) : [detail.overview, ...state.projects];
+        const isCurrent = state.activeSlug === detail.overview.slug;
+        const mayActivate = activateIfEmpty && !state.activeSlug;
+        if (!isCurrent && !mayActivate) return { projects: nextProjects };
+        if (timestamp < state.detailTimestamp && isCurrent) return state;
+        const hasCurrent = detail.chapterIndex.some((c) => c.chapterNum === state.activeChapterNum);
+        const nextCh = isCurrent && hasCurrent ? state.activeChapterNum : detail.chapterIndex[detail.chapterIndex.length - 1]?.chapterNum ?? 1;
+        return { projects: nextProjects, activeSlug: detail.overview.slug, activeDetail: detail, invitation: draftPlan(detail), detailTimestamp: timestamp, activeChapterNum: nextCh };
       });
     },
 
@@ -281,9 +263,22 @@ export const createProjectSlice: StateCreator<FullState, [], [], ProjectSlice> =
     setSettingsState: (settings) => {
       const previous = get().settings;
       if (previous && previous.projectsDir !== settings.projectsDir) {
-        ++shelf;
-        get().startNewProjectDraft();
-        set({ projects: [] });
+        const commitRoot = () => {
+          ++shelf; ++selection;
+          get().resetWorkspaceForProject("chapters", "setup", undefined, true);
+          set({ settings, projects: [], invitation: null, activeSlug: null, activeDetail: null, lastGeneralReceipt: null, lastExportReceipt: null, bibleUpdatedHint: false });
+        };
+        if (!getUnsavedEditGuard()) {
+          commitRoot();
+          return;
+        }
+        void (async () => {
+          const label = get().uiLang === "en" ? "switching project root folder" : "切换项目保存目录";
+          if (!(await confirmLeaveUnsavedAsync(label, get().uiLang))) return;
+          clearAllUnsavedGuards();
+          commitRoot();
+        })();
+        return;
       }
       set({ settings });
     },

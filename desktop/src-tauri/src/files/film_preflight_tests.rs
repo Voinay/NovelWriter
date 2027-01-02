@@ -17,6 +17,29 @@ fn long_shots() -> Vec<FilmStoryboardShot> {
 }
 
 #[test]
+fn formal_delivery_requires_current_preview_before_any_translation() {
+    let (ws, mut input) = setup(sample_shots());
+    let root = ws.path();
+    for dialect in ALL_VIDEO_DIALECTS {
+        input.dialect = (*dialect).into();
+        input.adapt = true;
+        input.options.expected_plan_hash = None;
+        let preview = preflight(root, &input).unwrap();
+        for hash in [None, Some("   ".into()), Some("stale".into())] {
+            input.options.expected_plan_hash = hash;
+            let err = prepare(root, &input).err().expect("正式转写必须核对非空预检指纹");
+            assert!(err.message.contains("预检"), "{err:?}");
+        }
+        input.options.expected_plan_hash = Some(preview.plan_hash);
+        assert!(prepare(root, &input).is_ok());
+        input.options.expected_plan_hash = None;
+        input.adapt = false;
+        assert!(prepare(root, &input).is_ok());
+    }
+    assert!(!root.join("projects/film/exports").exists());
+}
+
+#[test]
 fn every_state_conflict_and_duration_issue_is_reported_without_switching_variants() {
     let mut shots = long_shots();
     assign(

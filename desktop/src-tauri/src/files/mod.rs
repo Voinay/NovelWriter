@@ -24,6 +24,13 @@ mod verified_output;
 pub(crate) mod audio_output;
 
 pub mod film_delivery;
+pub mod film_projection_view;
+mod film_h3_contract;
 mod film_projection;
 
 mod film_visual;
+
+#[cfg(test)]
+mod film_unified_tests;
+#[cfg(test)]
+mod film_audit_tests;

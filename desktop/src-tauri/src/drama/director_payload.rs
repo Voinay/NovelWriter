@@ -81,6 +81,13 @@ pub(super) fn translation(blocks: &[Value], index: usize) -> Value {
         .filter(|s| !s.trim().is_empty())
         .or(b["video_prompt_15s"].as_str())
         .unwrap_or(""));
+    if b["reference_policy"].as_str() == Some("film_planned_v1") {
+        for key in ["camera_shots", "text_only_assets", "time_range", "reference_policy"] {
+            if let Some(v) = b.get(key) {
+                item[key] = v.clone();
+            }
+        }
+    }
     let obj = item.as_object_mut().unwrap();
     for key in [
         "direction_review",
@@ -177,6 +184,28 @@ pub(super) fn check_translation(block: &Value, text: &str) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_film_translation_preserves_camera_shots_without_director_version() {
+        let blocks = vec![json!({
+            "block_index": 1,
+            "generation_duration_sec": 9,
+            "target_duration_sec": 9.0,
+            "time_range": "0–9s",
+            "reference_policy": "film_planned_v1",
+            "prompt": "subject_definitions: N/A",
+            "camera_shots": [{"id": "S01", "start_ms": 0, "end_ms": 5000, "frame": "push coin"}],
+            "text_only_assets": ["零钱碟"],
+            "referenced_assets": ["@drama{char-film-001:伙计}"]
+        })];
+        let out = translation(&blocks, 0);
+        assert!(out.get("director_version").is_none());
+        assert_eq!(out["reference_policy"], "film_planned_v1");
+        assert_eq!(out["camera_shots"].as_array().unwrap().len(), 1);
+        assert_eq!(out["camera_shots"][0]["id"], "S01");
+        assert_eq!(out["text_only_assets"][0], "零钱碟");
+    }
+
     use crate::drama::{
         screenplay::VERSION, video_prompt_adapter::resolve_video_model_spec,
         video_prompt_dialects::*,

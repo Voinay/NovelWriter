@@ -2,6 +2,19 @@
  * campaign.ts —— IP 双轨工作区描述、版本化 Brief、三案比稿、可追溯交付与选区局部 Diff 领域类型。
  */
 
+/** Rust 侧单源派生的工作区制作来源与顶栏可见工作台描述。 */
+export interface WorkspaceRouting {
+  entryKind: "serial_novel" | "standalone_film" | "campaign" | "mixed_ip" | "copy_only" | "readonly" | string;
+  standaloneFilm: boolean;
+  hasChapters: boolean;
+  availableSources: Array<"chapters" | "short_film" | "campaign" | string>;
+  defaultSource: "chapters" | "short_film" | "campaign" | string;
+  defaultStage: import("./index").StudioStage | string;
+  canSwitchSource: boolean;
+  visibleStagesBySource: Record<string, Array<import("./index").StudioStage | string>>;
+  legacyFilmNotice?: string | null;
+}
+
 /** Rust 侧单源派生的项目工作区路由与动作许可描述。 */
 export interface WorkspaceDescriptor {
   projectId: string;
@@ -25,6 +38,7 @@ export interface WorkspaceDescriptor {
   shortFilmEnabled?: boolean;
   hasShortFilmDraft?: boolean;
   shortFilmSelectedId?: string | null;
+  routing?: WorkspaceRouting;
   missingFields: string[];
   allowedActions: string[];
   blockedReasons: Record<string, string>;

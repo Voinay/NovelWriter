@@ -232,20 +232,42 @@ pub(crate) async fn adapt_snapshot(
         let spec = resolve_video_model_spec(raw_id);
         let pct = 15 + (((di + 1) * 75) / targets.len()) as u8;
         emit_progress(app, slug, "drama_shotlist", &format!("正在为 EP{episode_num:03} 生成 {} 专属提示词 ({}/{})...", spec.display_name, di + 1, targets.len()), pct);
+        let is_short_film = pack.pointer("/source/type").and_then(Value::as_str) == Some("short_film");
+        let style_anchor = styled.get("visual_style_anchor").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        if is_short_film && !style_anchor.is_empty() {
+            for blk in &mut compact_blocks {
+                if let Some(obj) = blk.as_object_mut() {
+                    obj.insert("visual_style".into(), json!(style_anchor));
+                }
+            }
+        }
         let directive = build_dialect_prompt_directive(spec, spec.max_sec.min(15), aspect_ratio, no_bgm, dialogue_mode);
         let obj_note = if obj_speakers.is_empty() { String::new() } else { format!("\n【器物发声角色（绝不长嘴，仅本体震动传声）】：{}", obj_speakers.join("、")) };
+        let sheet_note = if is_short_film && spec.id == "minimax_h3" {
+            for block in &mut compact_blocks {
+                super::film_h3_dialogue::Speakers::attach(block);
+            }
+            "\n【短片参考板与逐镜合同】：若任务含 `visual_style`，忠实融入画面风格且保持原媒介；多视角板/灰底仅作身份比例参考，在 retention_analysis 声明输出单一连续镜头、不复现分栏拼图或灰底。detailed_description 必须严格按 `camera_shots` 顺序输出 `[Shot 1]`..`[Shot M]`，每镜必须附带连续起止时码（如 `0–6s`）并覆盖总时长；每镜仅使用该镜 `camera_shots[i].visual_tags` 对应的 `<Subject N>`（空 `visual_tags` 镜头禁止出现 `<Subject N>`）；所有已定义 `<Subject N>` 须在对应镜头中使用；双态同一主体按时序演进，不生成复制体；对白逐字保留。每句按该镜 voices 顺序另起一句，原样复制 speaker_cue 的值并紧接 `<d>[语言] 原台词</d>`。听者反应、语气和画内外关系写在标记之前，发声编号与视觉编号各自独立。"
+        } else {
+            ""
+        };
         let sys = format!(
             "你是专业 AI 视频提示词方言转换导演。请把已定稿的 {n} 个分镜块无损改写为 **{name}** 的原生最优方言。\n\
 【绝对硬约束】：\n\
 1. 严格保留全部 {n} 个块的顺序、剧情事实、逐字台词（`dialogue_lines` 一字不删改）以及每个块 `referenced_assets` 中的全部 `@drama{{...}}` 视觉与音色标签；\n\
 2. 严禁删减或替换已给定的 `@drama{{...}}` ID（含 `scene-001__state-01`、`#voice/clip-...` 等），且严禁将 `@drama{{...}}` 塞入台词引号内；\n\
-3. source_prompt 是已定稿的文字依据。逐镜对照 camera_shots，保留原对白分段、画内外、表演与顺序。声音槽位与原模型标签转为目标语言表达，导演内部字段不出现在成稿。按下方目标模型规范重写每个块的 `prompt`：\n{directive}{obj_note}{discovery}\n\
+3. source_prompt 是已定稿的文字依据。逐镜对照 camera_shots，保留原对白分段、画内外、表演与顺序。声音槽位与原模型标签转为目标语言表达，导演内部字段不出现在成稿。按下方目标模型规范重写每个块的 `prompt`：\n{directive}{obj_note}{sheet_note}{discovery}\n\
 逐项沿用原 block_index，允许不连续。严格输出单个 JSON Object：`{{\"blocks\": [{{\"block_index\": 1, \"prompt\": str}}]}}`，数组长度必须精确等于 {n}。",
             n = compact_blocks.len(), name = spec.display_name
         );
         let user = format!("【源分镜块列表（共 {} 块）】：\n{}", compact_blocks.len(), serde_json::to_string(&compact_blocks).unwrap_or_default());
-        let res = client.checked_json("reasoning", &format!("dialect_ep{episode_num:02}_{}", spec.id),
-            &sys, &user, 16384, super::output_rows::prompts).await?;
+        let res = if is_short_film {
+            client.json_single_attempt("reasoning", &format!("dialect_ep{episode_num:02}_{}", spec.id),
+                &sys, &user, Some(16384), crate::novel::llm::JsonPolicy::Checked(super::output_rows::prompts)).await?
+        } else {
+            client.checked_json("reasoning", &format!("dialect_ep{episode_num:02}_{}", spec.id),
+                &sys, &user, 16384, super::output_rows::prompts).await?
+        };
         let prompts: Vec<_> = super::output_rows::ordered(&res, &compact_blocks, spec.id == "minimax_h3", 1)
             .map_err(AppError::llm)?.into_iter().map(|(_,p)| sanitize_dialect_prompt(p,spec)).collect();
         if dialogue_mode=="silent_story" && spec.id=="minimax_h3" && prompts.iter().any(|p|super::h3_sections::has_spoken_line(p)){

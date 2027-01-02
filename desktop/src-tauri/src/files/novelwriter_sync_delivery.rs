@@ -293,6 +293,7 @@ pub fn start(
     let root = mailbox(data_dir)?.ok_or_else(unbound)?;
     let slug = validate_project_slug(slug)?;
     let project = resolve_project_dir(workspace, &slug, true)?;
+    crate::novel::workspace_descriptor::ensure_workspace_action(&project, "export")?;
     let publication = Publication::open_for_sync(&project, &slug, data_dir)?;
     let target = find_target(&root.path, &publication.lineage_id)?.ok_or_else(unbound)?;
     if target.lineage_id != lineage_id || target.project_id != project_id {
@@ -322,6 +323,7 @@ pub fn start(
     };
     crate::file_job::commit().map_err(AppError::io)?;
     publication.publish_sync(&request.request_id, &request.sha256, &package.exchange, || {
+        crate::novel::workspace_descriptor::ensure_workspace_action(&project, "export")?;
         let unchanged = find_target(&root.path, lineage_id)?.is_some_and(|bound| bound.project_id == project_id);
         if !unchanged {
             return Err(changed());

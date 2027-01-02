@@ -6,18 +6,7 @@
  */
 
 import React, { useState } from "react";
-
-import {
-  Clapperboard,
-  Copy,
-  FolderOutput,
-  Layers,
-  Mic,
-  Package,
-  Palette,
-  Users,
-  Video,
-} from "lucide-react";
+import { Clapperboard, Copy, FolderOutput, Layers, Mic, Package, Palette, Users, Video } from "lucide-react";
 
 import { useI18n } from "../../i18n";
 import { useStudioStore } from "../../store/useStudioStore";
@@ -33,11 +22,7 @@ export const ProductionBoardPanel: React.FC = () => {
   const [filter, setFilter] = useState<BoardFilter>("all");
 
   if (!activeDetail) {
-    return (
-      <div className="h-full flex items-center justify-center text-sm text-[var(--studio-text-muted)]">
-        {t("请先在左侧书架选择一部作品。", "Select a project from the bookshelf first.")}
-      </div>
-    );
+    return <div className="h-full flex items-center justify-center text-sm text-[var(--studio-text-muted)]">{t("请先在左侧书架选择一部作品。", "Select a project from the bookshelf first.")}</div>;
   }
 
   const chars = activeDetail.styledAssets.character_sheets ?? [];

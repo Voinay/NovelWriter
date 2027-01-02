@@ -16,6 +16,7 @@ import {
 } from "../../services/audiobookService";
 import { fetchProviderModels, saveStudioSettings } from "../../services/studioService";
 import { useStudioStore } from "../../store/useStudioStore";
+import { clearAllUnsavedGuards, confirmLeaveUnsavedAsync } from "../../store/unsavedGuard";
 
 import { AudioTtsSettingsSection } from "./AudioTtsSettingsSection";
 import { ModelCenterTab } from "./ModelCenterTab";
@@ -122,13 +123,21 @@ export const SettingsModal: React.FC = () => {
   };
 
   const handleSaveProjectsDir = async () => {
+    const rootChanged = Boolean(settings?.projectsDir && projectsDir.trim() && projectsDir.trim() !== settings.projectsDir);
+    if (rootChanged) {
+      const lang = useStudioStore.getState().uiLang;
+      const ok = await confirmLeaveUnsavedAsync(lang === "en" ? "switching project root folder" : "切换项目保存目录", lang);
+      if (!ok) return;
+    }
     setSavingProjectsDir(true);
     try {
       const { data } = await saveProjectsDir(projectsDir);
+      if (rootChanged) clearAllUnsavedGuards();
       setSettingsState(data);
       setProjectsDir(data.projectsDir);
       if (!await refreshProjects()) return;
-      pushToast("success", `项目保存位置已切换至：${data.projectsDir}，书架已刷新`);
+      const en = useStudioStore.getState().uiLang === "en";
+      pushToast("success", en ? `Projects folder switched to: ${data.projectsDir}; bookshelf refreshed.` : `项目保存位置已切换至：${data.projectsDir}，书架已刷新`);
     } catch (err) {
       pushToast("error", err instanceof Error ? err.message : String(err));
     } finally {

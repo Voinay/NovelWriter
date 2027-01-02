@@ -32,9 +32,12 @@ export async function saveCast(next: CastPlan | null) {
 /** 多人一次性带入新作或追加至当前草案，不覆盖用户写好的戏路。 */
 export async function inviteCast(actors: LaunchCast[]) {
   const state = useStudioStore.getState();
-  if (state.activeDetail?.chapterIndex.length) state.startNewProjectDraft();
+  if (state.activeDetail?.chapterIndex.length) {
+    const ok = await state.startNewProjectDraft();
+    if (!ok) return;
+  }
   const old = useStudioStore.getState().invitation;
   await saveCast({ ...old, actors: [...(old?.actors ?? []), ...actors] });
-  state.setActiveStage("setup");
-  state.setIpVaultModalOpen(false);
+  useStudioStore.getState().setActiveStage("setup");
+  useStudioStore.getState().setIpVaultModalOpen(false);
 }

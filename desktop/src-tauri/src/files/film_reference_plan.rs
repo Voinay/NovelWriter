@@ -319,7 +319,7 @@ pub(crate) fn plan(
         for name in &r.set_dressing {
             p.describe(name);
         }
-        for tag in p.required.iter().chain(&p.optional) {
+        for tag in &p.declared_order {
             if let Some(family) = db.families.get(tag) {
                 p.states.push((family.clone(), tag.clone()));
             }

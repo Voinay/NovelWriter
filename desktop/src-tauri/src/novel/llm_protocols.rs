@@ -11,7 +11,7 @@ use std::time::Instant;
 use crate::novel::json_parser::strip_thinking;
 use crate::novel::llm_errors::redact_error_text;
 use crate::novel::llm_negotiate::{
-    run_with_effort_guard, HttpStepOutcome, PhysicalAttempt, ProtocolOutcome,
+    run_with_policy, HttpStepOutcome, PhysicalAttempt, ProtocolOutcome,
 };
 use crate::novel::llm_stream::{
     read_openai_chat_stream, read_openai_responses_stream, ProtocolReply, StreamCounters,
@@ -45,17 +45,31 @@ pub async fn send_protocol_request_tracked(
     max_tokens: Option<u32>,
     counters: Option<&Arc<StreamCounters>>,
 ) -> ProtocolOutcome {
+    send_protocol_request_with_policy(client, spec, system_prompt, user_prompt, expect_json, max_tokens, counters, true).await
+}
+
+/// 支持关闭协议级 400/422 参数协商重发的物理 HTTP 分发入口（供单次正式交付严格限 1 次请求）。
+pub(crate) async fn send_protocol_request_with_policy(
+    client: &Client,
+    spec: &EndpointSpec,
+    system_prompt: &str,
+    user_prompt: &str,
+    expect_json: bool,
+    max_tokens: Option<u32>,
+    counters: Option<&Arc<StreamCounters>>,
+    allow_negotiate: bool,
+) -> ProtocolOutcome {
     if let Err(e) = crate::security::thinking::validate(&spec.protocol,&spec.model,&spec.thinking) {
         return ProtocolOutcome { result: Err(e.message), attempts: vec![], may_have_billed: false };
     }
     let (eff_max, _) = resolve_effective_max_tokens(spec, max_tokens);
     match spec.protocol.as_str() {
         "openai_responses" => {
-            send_openai_responses(client, spec, system_prompt, user_prompt, expect_json, eff_max, counters).await
+            send_openai_responses(client, spec, system_prompt, user_prompt, expect_json, eff_max, counters, allow_negotiate).await
         }
         "anthropic" => wrap_single_attempt(send_anthropic(client, spec, system_prompt, user_prompt, eff_max)).await,
         "gemini" => wrap_single_attempt(send_gemini_native(client, spec, system_prompt, user_prompt, expect_json, eff_max)).await,
-        _ => send_openai_chat(client, spec, system_prompt, user_prompt, expect_json, eff_max, counters).await,
+        _ => send_openai_chat(client, spec, system_prompt, user_prompt, expect_json, eff_max, counters, allow_negotiate).await,
     }
 }
 
@@ -116,6 +130,7 @@ async fn send_openai_chat(
     expect_json: bool,
     max_tokens: Option<u32>,
     counters: Option<&Arc<StreamCounters>>,
+    allow_negotiate: bool,
 ) -> ProtocolOutcome {
     let url = format!("{}/chat/completions", spec.base_url.trim_end_matches('/'));
     let mut payload = Map::new();
@@ -145,7 +160,7 @@ async fn send_openai_chat(
     crate::security::thinking::apply(spec, &mut payload);
 
     let url_ref = url.as_str();
-    run_with_effort_guard("openai_chat", &spec.model, crate::security::thinking::explicit(&spec.thinking), payload, |body_map| async move {
+    run_with_policy("openai_chat", &spec.model, crate::security::thinking::explicit(&spec.thinking), allow_negotiate, payload, |body_map| async move {
         let before_bytes = counters.map(|c| c.received_bytes.load(Ordering::Relaxed)).unwrap_or(0);
         let resp = match client.post(url_ref).bearer_auth(&spec.api_key).json(&Value::Object(body_map)).send().await {
             Ok(r) => r,
@@ -174,6 +189,7 @@ async fn send_openai_responses(
     expect_json: bool,
     max_tokens: Option<u32>,
     counters: Option<&Arc<StreamCounters>>,
+    allow_negotiate: bool,
 ) -> ProtocolOutcome {
     let url = format!("{}/responses", spec.base_url.trim_end_matches('/'));
     let mut payload = Map::new();
@@ -195,7 +211,7 @@ async fn send_openai_responses(
     crate::security::thinking::apply(spec, &mut payload);
 
     let url_ref = url.as_str();
-    run_with_effort_guard("openai_responses", &spec.model, crate::security::thinking::explicit(&spec.thinking), payload, |body_map| async move {
+    run_with_policy("openai_responses", &spec.model, crate::security::thinking::explicit(&spec.thinking), allow_negotiate, payload, |body_map| async move {
         let before_bytes = counters.map(|c| c.received_bytes.load(Ordering::Relaxed)).unwrap_or(0);
         let resp = match client.post(url_ref).bearer_auth(&spec.api_key).json(&Value::Object(body_map)).send().await {
             Ok(r) => r,

@@ -4,8 +4,8 @@
  * `uiLang` 仅控制软件操作界面在「简体中文」与「English」之间切换，与每部书独立的出海创作语种完全正交。
  */
 
-import { confirmLeaveUnsaved } from "./unsavedGuard";
 import type { ProjectSlice } from "./store.projects";
+import type { WorkspaceSlice } from "./store.workspace";
 import type { StateCreator } from "zustand";
 
 import type { StudioLogEvent, StudioStage, ThemeMode, UILanguage } from "../types";
@@ -87,7 +87,7 @@ export interface UISlice {
   clearRuntimeLogsState: () => void;
 }
 
-export const createUISlice: StateCreator<UISlice & ProjectSlice, [], [], UISlice> = (set) => ({
+export const createUISlice: StateCreator<UISlice & ProjectSlice & WorkspaceSlice, [], [], UISlice> = (set, get) => ({
   activeStage: "setup",
   assetsTab: "characters",
   theme: readInitialTheme(),
@@ -121,21 +121,16 @@ export const createUISlice: StateCreator<UISlice & ProjectSlice, [], [], UISlice
   runtimeLogs: [],
   unreadLogErrors: 0,
 
-  setActiveStage: (activeStage) =>
-    set((state) => {
-      if (state.activeStage !== activeStage && !confirmLeaveUnsaved("切换工作台")) {
-        return {};
-      }
-      return { activeStage };
-    }),
+  setActiveStage: (activeStage) => {
+    void get().requestNavigate({ stage: activeStage }, get().uiLang === "en" ? "switching workspace" : "切换工作台");
+  },
   setAssetsTab: (assetsTab) => set({ assetsTab }),
-  openVoiceStudio: () =>
-    set((state) => {
-      if (state.activeStage !== "assets" && !confirmLeaveUnsaved("打开音色工作台")) {
-        return {};
-      }
-      return { activeStage: "assets", assetsTab: "voices" };
-    }),
+  openVoiceStudio: () => {
+    void get().requestNavigate(
+      { stage: "assets", assetsTab: "voices" },
+      get().uiLang === "en" ? "opening voice studio" : "打开音色工作台",
+    );
+  },
 
   toggleTheme: () =>
     set((state) => {
